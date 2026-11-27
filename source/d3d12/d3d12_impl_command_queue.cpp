@@ -61,7 +61,7 @@ reshade::api::command_queue_type reshade::d3d12::command_queue_impl::get_type() 
 	case D3D12_COMMAND_LIST_TYPE_DIRECT:
 		return api::command_queue_type::graphics | api::command_queue_type::compute | api::command_queue_type::copy;
 	case D3D12_COMMAND_LIST_TYPE_COMPUTE:
-		return api::command_queue_type::compute;
+		return api::command_queue_type::compute | api::command_queue_type::copy;
 	case D3D12_COMMAND_LIST_TYPE_COPY:
 		return api::command_queue_type::copy;
 	default:

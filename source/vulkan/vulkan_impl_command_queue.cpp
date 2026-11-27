@@ -59,12 +59,22 @@ reshade::api::device *reshade::vulkan::command_queue_impl::get_device()
 
 reshade::api::command_queue_type reshade::vulkan::command_queue_impl::get_type() const
 {
-	static_assert(
-		api::command_queue_type::graphics == VK_QUEUE_GRAPHICS_BIT &&
-		api::command_queue_type::compute == VK_QUEUE_COMPUTE_BIT &&
-		api::command_queue_type::copy == VK_QUEUE_TRANSFER_BIT);
-
-	return static_cast<api::command_queue_type>(_queue_family_props.queueFlags);
+	switch (_queue_family_props.queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT))
+	{
+	case VK_QUEUE_GRAPHICS_BIT:
+		return api::command_queue_type::graphics | api::command_queue_type::copy;
+	case VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT:
+	case VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT:
+		// All commands that are allowed on a queue that supports transfer operations are also allowed on a queue that supports either graphics or compute operations
+		return api::command_queue_type::graphics | api::command_queue_type::compute | api::command_queue_type::copy;
+	case VK_QUEUE_COMPUTE_BIT:
+	case VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT:
+		return api::command_queue_type::compute | api::command_queue_type::copy;
+	case VK_QUEUE_TRANSFER_BIT:
+		return api::command_queue_type::copy;
+	default:
+		return static_cast<api::command_queue_type>(0);
+	}
 }
 
 void reshade::vulkan::command_queue_impl::wait_idle() const

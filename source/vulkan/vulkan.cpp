@@ -25,7 +25,7 @@ PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char *p
 		return reinterpret_cast<PFN_vkVoidFunction>(vk##name)
 #define RESHADE_VULKAN_HOOK_PROC_OPTIONAL(name, suffix) \
 	if (0 == std::strcmp(name_without_prefix, #name #suffix) && g_vulkan_devices.at(dispatch_key_from_handle(device))->_dispatch_table.name != nullptr) \
-		return reinterpret_cast<PFN_vkVoidFunction>(vk##name);
+		return reinterpret_cast<PFN_vkVoidFunction>(vk##name)
 
 	// The Vulkan loader gets the 'vkDestroyDevice' function from the device dispatch table
 	RESHADE_VULKAN_HOOK_PROC(DestroyDevice);
