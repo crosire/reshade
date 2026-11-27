@@ -719,28 +719,33 @@ void reshade::opengl::device_context_impl::bind_pipeline_states(uint32_t count, 
 			gl.FrontFace(values[i] ? GL_CCW : GL_CW);
 			break;
 		case api::dynamic_state::depth_bias:
-			{
-				GLfloat prev_depth_bias_slope_scaled = 0.0f;
-				gl.GetFloatv(GL_POLYGON_OFFSET_FACTOR, &prev_depth_bias_slope_scaled);
-
-				gl.PolygonOffset(prev_depth_bias_slope_scaled, *reinterpret_cast<const GLfloat *>(&values[i]));
-			}
-			break;
 		case api::dynamic_state::depth_bias_slope_scaled:
-			if (i + 1 < count &&
-				states[i + 1] == api::dynamic_state::depth_bias)
 			{
-				gl.PolygonOffset(
-					*reinterpret_cast<const GLfloat *>(&values[i + 0]),
-					*reinterpret_cast<const GLfloat *>(&values[i + 1]));
-				i += 1;
-			}
-			else
-			{
-				GLfloat prev_depth_bias = 0.0f;
-				gl.GetFloatv(GL_POLYGON_OFFSET_UNITS, &prev_depth_bias);
+				GLfloat depth_bias = 0.0f;
+				GLfloat depth_bias_slope_scaled = 0.0f;
 
-				gl.PolygonOffset(*reinterpret_cast<const GLfloat *>(&values[i]), prev_depth_bias);
+				if (i + 1 < count &&
+					states[i + 0] == api::dynamic_state::depth_bias_slope_scaled &&
+					states[i + 1] == api::dynamic_state::depth_bias)
+				{
+					depth_bias = *reinterpret_cast<const GLfloat *>(&values[i + 1]);
+					depth_bias_slope_scaled = *reinterpret_cast<const GLfloat *>(&values[i + 0]);
+					i += 1;
+				}
+				else
+				{
+					gl.GetFloatv(GL_POLYGON_OFFSET_UNITS, &depth_bias);
+					gl.GetFloatv(GL_POLYGON_OFFSET_FACTOR, &depth_bias_slope_scaled);
+
+					if (states[i] == api::dynamic_state::depth_bias)
+						depth_bias = *reinterpret_cast<const GLfloat *>(&values[i]);
+					else
+						depth_bias_slope_scaled = *reinterpret_cast<const GLfloat *>(&values[i]);
+				}
+
+				gl.PolygonOffset(depth_bias_slope_scaled, depth_bias);
+				// Polygon offset is only applied while enabled
+				glEnableOrDisable(GL_POLYGON_OFFSET_FILL, depth_bias != 0.0f || depth_bias_slope_scaled != 0.0f);
 			}
 			break;
 		case api::dynamic_state::depth_clip_enable:
