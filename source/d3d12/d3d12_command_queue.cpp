@@ -15,6 +15,7 @@ D3D12CommandQueue::D3D12CommandQueue(D3D12Device *device, ID3D12CommandQueue *or
 	command_queue_impl(device, original)
 {
 	assert(_orig != nullptr && _device != nullptr);
+
 	// Explicitly add a reference to the device, to ensure it stays valid for the lifetime of this queue object
 	static_cast<D3D12Device *>(_device)->AddRef();
 
@@ -100,9 +101,12 @@ HRESULT STDMETHODCALLTYPE D3D12CommandQueue::QueryInterface(REFIID riid, void **
 				_downlevel = new D3D12CommandQueueDownlevel(this, downlevel);
 		}
 
-		if (_downlevel != nullptr)
-			return _downlevel->QueryInterface(riid, ppvObj);
-		return E_NOINTERFACE;
+		if (_downlevel == nullptr)
+			return E_NOINTERFACE;
+
+		_downlevel->AddRef();
+		*ppvObj = _downlevel;
+		return S_OK;
 	}
 
 	return _orig->QueryInterface(riid, ppvObj);

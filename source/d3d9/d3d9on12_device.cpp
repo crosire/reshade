@@ -24,11 +24,7 @@ Direct3DDevice9On12::~Direct3DDevice9On12()
 
 bool Direct3DDevice9On12::check_and_upgrade_interface(REFIID riid)
 {
-	if (riid == __uuidof(this) ||
-		riid == __uuidof(IDirect3DDevice9On12))
-		return true;
-
-	return false;
+	return riid == __uuidof(IDirect3DDevice9On12);
 }
 
 HRESULT STDMETHODCALLTYPE Direct3DDevice9On12::QueryInterface(REFIID riid, void **ppvObj)

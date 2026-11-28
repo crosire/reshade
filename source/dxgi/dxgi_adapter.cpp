@@ -14,7 +14,7 @@ DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter  *original) :
 	assert(_orig != nullptr && _parent != nullptr);
 	_parent->AddRef();
 
-	// Add proxy object to the private data of the adapter, so that it can be retrieved again when only the original adapter is available
+	// Add proxy object to the private data, so that it can be retrieved again when only the original is available
 	DXGIAdapter *const adapter_proxy = this;
 	_orig->SetPrivateData(__uuidof(DXGIAdapter), sizeof(adapter_proxy), &adapter_proxy);
 }
@@ -25,7 +25,7 @@ DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter1 *original) :
 }
 DXGIAdapter::~DXGIAdapter()
 {
-	// Remove pointer to this proxy object from the private data of the adapter
+	// Remove pointer to this proxy object from the private data
 	_orig->SetPrivateData(__uuidof(DXGIAdapter), 0, nullptr);
 
 	_parent->Release();

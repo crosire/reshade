@@ -86,6 +86,8 @@ ULONG   STDMETHODCALLTYPE D3D11CommandList::Release()
 
 void    STDMETHODCALLTYPE D3D11CommandList::GetDevice(ID3D11Device **ppDevice)
 {
+	assert(ppDevice != nullptr);
+
 	static_cast<D3D11Device *>(_device)->AddRef();
 	*ppDevice = static_cast<D3D11Device *>(_device);
 }

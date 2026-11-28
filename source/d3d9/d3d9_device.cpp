@@ -121,8 +121,9 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice9::QueryInterface(REFIID riid, void **pp
 
 	if (riid == __uuidof(IDirect3DDevice9On12))
 	{
-		if (_d3d9on12_device != nullptr)
-			return _d3d9on12_device->QueryInterface(riid, ppvObj);
+		if (_d3d9on12_device == nullptr)
+			return E_NOINTERFACE;
+		return _d3d9on12_device->QueryInterface(riid, ppvObj);
 	}
 
 	// Unimplemented interfaces:

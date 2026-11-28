@@ -1264,6 +1264,9 @@ uint64_t reshade::opengl::device_impl::get_buffer_size(GLuint object) const
 		GLint64 max_size = 0;
 		gl.GetBufferParameteri64v(GL_COPY_WRITE_BUFFER, GL_BUFFER_SIZE, &max_size);
 #endif
+
+		// The 'GL_COPY_WRITE_BUFFER' target does not affect other OpenGL state, so should be fine to leave it bound
+
 		return max_size;
 	}
 }

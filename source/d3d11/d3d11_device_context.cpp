@@ -151,8 +151,7 @@ ULONG   STDMETHODCALLTYPE D3D11DeviceContext::Release()
 
 void    STDMETHODCALLTYPE D3D11DeviceContext::GetDevice(ID3D11Device **ppDevice)
 {
-	if (ppDevice == nullptr)
-		return;
+	assert(ppDevice != nullptr);
 
 	static_cast<D3D11Device *>(_device)->AddRef();
 	*ppDevice = static_cast<D3D11Device *>(_device);

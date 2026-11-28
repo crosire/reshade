@@ -13,7 +13,7 @@ DXGIFactory::DXGIFactory(IDXGIFactory  *original) :
 {
 	assert(_orig != nullptr);
 
-	// Add proxy object to the private data of the factory, so that it can be retrieved again when only the original factory is available
+	// Add proxy object to the private data, so that it can be retrieved again when only the original is available
 	DXGIFactory *const factory_proxy = this;
 	_orig->SetPrivateData(__uuidof(DXGIFactory), sizeof(factory_proxy), &factory_proxy);
 }
@@ -24,7 +24,7 @@ DXGIFactory::DXGIFactory(IDXGIFactory2 *original) :
 }
 DXGIFactory::~DXGIFactory()
 {
-	// Remove pointer to this proxy object from the private data of the factory
+	// Remove pointer to this proxy object from the private data
 	_orig->SetPrivateData(__uuidof(DXGIFactory), 0, nullptr);
 }
 

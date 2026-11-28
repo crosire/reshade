@@ -126,7 +126,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::QueryInterface(REFIID riid, void **ppvObj
 	// Special case for d3d12on7
 	if (riid == __uuidof(ID3D12DeviceDownlevel)) // {74EAEE3F-2F4B-476D-82BA-2B85CB49E310}
 	{
-		if (nullptr == _downlevel)
+		if (_downlevel == nullptr)
 		{
 			// Not a 'com_ptr' since D3D12DeviceDownlevel will take ownership
 			ID3D12DeviceDownlevel *downlevel = nullptr;

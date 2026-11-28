@@ -165,10 +165,9 @@ HRESULT STDMETHODCALLTYPE D3D11Device::QueryInterface(REFIID riid, void **ppvObj
 		riid == __uuidof(ID3D11On12Device1) || // {BDB64DF4-EA2F-4C70-B861-AAAB1258BB5D}
 		riid == __uuidof(ID3D11On12Device2))   // {DC90F331-4740-43FA-866E-67F12CB58223}
 	{
-		if (_d3d11on12_device != nullptr)
-			return _d3d11on12_device->QueryInterface(riid, ppvObj);
-		else
+		if (_d3d11on12_device == nullptr)
 			return E_NOINTERFACE;
+		return _d3d11on12_device->QueryInterface(riid, ppvObj);
 	}
 
 	// Unimplemented interfaces:

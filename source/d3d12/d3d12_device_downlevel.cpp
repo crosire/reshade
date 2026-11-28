@@ -19,8 +19,7 @@ HRESULT STDMETHODCALLTYPE D3D12DeviceDownlevel::QueryInterface(REFIID riid, void
 		return E_POINTER;
 
 	// IUnknown is handled by D3D12Device
-	if (riid == __uuidof(this) ||
-		riid == __uuidof(ID3D12DeviceDownlevel))
+	if (riid == __uuidof(ID3D12DeviceDownlevel))
 	{
 		AddRef();
 		*ppvObj = this;

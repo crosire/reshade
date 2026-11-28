@@ -25,9 +25,6 @@ D3D11On12Device::~D3D11On12Device()
 
 bool D3D11On12Device::check_and_upgrade_interface(REFIID riid)
 {
-	if (riid == __uuidof(this))
-		return true;
-
 	static constexpr IID iid_lookup[] = {
 		__uuidof(ID3D11On12Device),
 		__uuidof(ID3D11On12Device1),

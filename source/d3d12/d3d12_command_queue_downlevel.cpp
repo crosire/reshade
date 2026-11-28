@@ -40,8 +40,7 @@ HRESULT STDMETHODCALLTYPE D3D12CommandQueueDownlevel::QueryInterface(REFIID riid
 		return E_POINTER;
 
 	// IUnknown is handled by D3D12CommandQueue
-	if (riid == __uuidof(this) ||
-		riid == __uuidof(ID3D12CommandQueueDownlevel))
+	if (riid == __uuidof(ID3D12CommandQueueDownlevel))
 	{
 		AddRef();
 		*ppvObj = this;
