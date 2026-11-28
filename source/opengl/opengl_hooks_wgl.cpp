@@ -547,13 +547,6 @@ extern "C" BOOL  WINAPI wglSetPixelFormat(HDC hdc, int iPixelFormat, const PIXEL
 
 	desc.present_flags = pfd.dwFlags;
 
-	const auto wglSwapIntervalEXT = reinterpret_cast<BOOL(WINAPI *)(int interval)>(reshade::hooks::call(wglGetProcAddress)("wglSwapIntervalEXT"));
-	const auto wglGetSwapIntervalEXT = reinterpret_cast<int(WINAPI *)()>(reshade::hooks::call(wglGetProcAddress)("wglGetSwapIntervalEXT"));
-	if (wglGetSwapIntervalEXT != nullptr)
-	{
-		desc.sync_interval = wglGetSwapIntervalEXT();
-	}
-
 	if (reshade::invoke_addon_event<reshade::addon_event::create_swapchain>(reshade::api::device_api::opengl, desc, hwnd))
 	{
 		reshade::opengl::convert_pixel_format(desc.back_buffer.texture.format, pfd);
@@ -625,10 +618,7 @@ extern "C" BOOL  WINAPI wglSetPixelFormat(HDC hdc, int iPixelFormat, const PIXEL
 			}
 		}
 
-		if (wglSwapIntervalEXT != nullptr && desc.sync_interval != UINT32_MAX)
-		{
-			wglSwapIntervalEXT(static_cast<int>(desc.sync_interval));
-		}
+		// The swap interval is a property of the render context, which does not yet exist at this point, so cannot use 'wglSwapIntervalEXT' here
 	}
 
 	// This is not great, since it will mean add-ons are loaded/unloaded multiple times, but otherwise they will never be unloaded
