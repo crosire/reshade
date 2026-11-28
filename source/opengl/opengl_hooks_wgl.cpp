@@ -865,20 +865,20 @@ extern "C" BOOL  WINAPI wglDeleteContext(HGLRC hglrc)
 
 			// Set the render context current so its resources can be cleaned up
 			bool hglrc_is_current = true;
-			HWND dummy_window_handle = nullptr;
+			std::pair<HWND, HDC> dummy_window_handle = {};
 
 			const HDC prev_hdc = wglGetCurrentDC();
 			const HGLRC prev_hglrc = wglGetCurrentContext();
 
-			if (prev_hglrc != hglrc && !(prev_hglrc != nullptr && prev_hglrc == s_shared_contexts[hglrc]))
+			if (prev_hglrc != hglrc)
 			{
 				// In case the original was destroyed already, create a dummy window to get a valid context
-				dummy_window_handle = CreateWindow(TEXT("STATIC"), nullptr, 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, 0);
-				const HDC hdc = GetDC(dummy_window_handle);
+				dummy_window_handle.first = CreateWindow(TEXT("STATIC"), nullptr, 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, 0);
+				dummy_window_handle.second = GetDC(dummy_window_handle.first);
 				const PIXELFORMATDESCRIPTOR dummy_pfd = { sizeof(dummy_pfd), 1, PFD_DOUBLEBUFFER | PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL };
-				reshade::hooks::call(wglSetPixelFormat)(hdc, device->get_pixel_format(), &dummy_pfd);
+				reshade::hooks::call(wglSetPixelFormat)(dummy_window_handle.second, device->get_pixel_format(), &dummy_pfd);
 
-				hglrc_is_current = reshade::hooks::call(wglMakeCurrent)(hdc, hglrc);
+				hglrc_is_current = reshade::hooks::call(wglMakeCurrent)(dummy_window_handle.second, hglrc);
 			}
 
 			if (hglrc_is_current)
@@ -923,8 +923,11 @@ extern "C" BOOL  WINAPI wglDeleteContext(HGLRC hglrc)
 			if (prev_hglrc != hglrc)
 				reshade::hooks::call(wglMakeCurrent)(prev_hdc, prev_hglrc);
 
-			if (dummy_window_handle != nullptr)
-				DestroyWindow(dummy_window_handle);
+			if (dummy_window_handle.first != nullptr)
+			{
+				ReleaseDC(dummy_window_handle.first, dummy_window_handle.second);
+				DestroyWindow(dummy_window_handle.first);
+			}
 
 			// Ensure the render context is not still current after deleting
 			if (it->second == g_opengl_context)
