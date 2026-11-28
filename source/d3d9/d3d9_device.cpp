@@ -11,7 +11,9 @@
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "com_utils.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 using reshade::d3d9::to_handle;
 

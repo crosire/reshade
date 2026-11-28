@@ -10,7 +10,9 @@
 #include "opengl_hooks.hpp"
 #include "dll_log.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "runtime_manager.hpp"
 #include <shared_mutex>
 #include <unordered_map>

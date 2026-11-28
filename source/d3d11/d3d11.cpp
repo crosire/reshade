@@ -9,7 +9,9 @@
 #include "dxgi/dxgi_adapter.hpp"
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 extern thread_local bool g_in_dxgi_runtime;
 

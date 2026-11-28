@@ -9,7 +9,9 @@
 #include "d3d11_impl_type_convert.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 using reshade::d3d11::to_handle;
 

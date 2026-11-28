@@ -8,7 +8,9 @@
 #include "d3d9_impl_type_convert.hpp"
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "runtime_manager.hpp"
 #include <algorithm> // std::find
 

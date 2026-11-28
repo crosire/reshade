@@ -12,13 +12,17 @@
 #ifdef RESHADE_TEST_APPLICATION
 #include "hook_manager.hpp"
 #endif
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "lockfree_linear_map.hpp"
 #include <cstring> // std::strcmp, std::strncmp
 #include <algorithm> // std::find_if, std::min
 
+#ifdef _WIN32
 // Set during Vulkan device creation and presentation, to avoid hooking internal D3D devices created e.g. by NVIDIA Ansel, Optimus or layered DXGI swap chain
 extern thread_local bool g_in_dxgi_runtime;
+#endif
 
 extern lockfree_linear_map<void *, vulkan_instance, 16> g_vulkan_instances;
 lockfree_linear_map<void *, reshade::vulkan::device_impl *, 8> g_vulkan_devices;
@@ -319,9 +323,11 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 		}
 		else
 		{
+#ifdef _WIN32
 			// No Man's Sky initializes OpenVR before loading Vulkan (and therefore before loading ReShade), so need to manually install OpenVR hooks now when used
 			extern void check_and_init_openvr_hooks();
 			check_and_init_openvr_hooks();
+#endif
 
 #if VK_KHR_swapchain_mutable_format
 			add_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, true);
@@ -480,10 +486,14 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 	#pragma endregion
 
 	// Continue calling down the chain
+#ifdef _WIN32
 	assert(!g_in_dxgi_runtime);
 	g_in_dxgi_runtime = true;
+#endif
 	const VkResult result = trampoline(physicalDevice, &create_info, pAllocator, pDevice);
+#ifdef _WIN32
 	g_in_dxgi_runtime = false;
+#endif
 	if (result < VK_SUCCESS)
 	{
 		reshade::log::message(reshade::log::level::warning, "vkCreateDevice failed with error code %d.", static_cast<int>(result));

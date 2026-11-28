@@ -15,7 +15,9 @@
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "com_utils.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include <cwchar> // std::wcslen
 #include <algorithm> // std::find_if
 #include <unordered_map>

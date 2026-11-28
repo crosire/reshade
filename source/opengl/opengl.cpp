@@ -8,7 +8,9 @@
 #include "opengl_impl_type_convert.hpp"
 #include "opengl_hooks.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include <cstring> // std::memset, std::strlen
 
 #define gl static_cast<reshade::opengl::device_impl *>(g_opengl_context->get_device())->_dispatch_table

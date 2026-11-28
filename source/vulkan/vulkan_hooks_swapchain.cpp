@@ -9,14 +9,18 @@
 #include "vulkan_impl_swapchain.hpp"
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "runtime_manager.hpp"
 #include "lockfree_linear_map.hpp"
 #include <algorithm> // std::fill_n, std::sort, std::unique
 
 #define vk device_impl->_dispatch_table
 
+#ifdef _WIN32
 extern thread_local bool g_in_dxgi_runtime;
+#endif
 
 extern lockfree_linear_map<VkSurfaceKHR, HWND, 16> g_vulkan_surfaces;
 extern lockfree_linear_map<void *, reshade::vulkan::device_impl *, 8> g_vulkan_devices;
@@ -77,9 +81,9 @@ static std::string color_space_to_string(VkColorSpaceKHR color_space)
 
 static void dump_and_modify_swapchain_desc(VkSwapchainCreateInfoKHR &create_info,
 #if VK_EXT_full_screen_exclusive
-	VkSurfaceFullScreenExclusiveInfoEXT &fullscreen_info,
+	[[maybe_unused]] VkSurfaceFullScreenExclusiveInfoEXT &fullscreen_info,
 #endif
-	HWND window)
+	[[maybe_unused]] HWND window = nullptr)
 {
 	reshade::log::message(reshade::log::level::info, "> Dumping swap chain description:");
 	reshade::log::message(reshade::log::level::info, "  +-----------------------------------------+-----------------------------------------+");
@@ -269,10 +273,14 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	// Ensure all swap chain images have their memory bound immediately, since default views are created for them below
 	create_info.flags &= ~VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_KHR;
 
+#ifdef _WIN32
 	assert(!g_in_dxgi_runtime);
 	g_in_dxgi_runtime = true;
+#endif
 	const VkResult result = trampoline(device, &create_info, pAllocator, pSwapchain);
+#ifdef _WIN32
 	g_in_dxgi_runtime = false;
+#endif
 	if (result < VK_SUCCESS)
 	{
 		reshade::log::message(reshade::log::level::warning, "vkCreateSwapchainKHR failed with error code %d.", static_cast<int>(result));
@@ -561,10 +569,14 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 	}
 
 	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(QueuePresentKHR, device_impl);
+#ifdef _WIN32
 	assert(!g_in_dxgi_runtime);
 	g_in_dxgi_runtime = true;
+#endif
 	const VkResult result = trampoline(queue, &present_info);
+#ifdef _WIN32
 	g_in_dxgi_runtime = false;
+#endif
 
 #if RESHADE_ADDON
 	if (result >= VK_SUCCESS && reshade::has_addon_event<reshade::addon_event::finish_present>())
