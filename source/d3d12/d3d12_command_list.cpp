@@ -350,6 +350,9 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegion(const D3D12_T
 
 		if (pSrcBox != nullptr)
 		{
+			// TODO: Compute full source offset including the box coordinates
+			assert(pSrcBox->left == 0 && pSrcBox->top == 0 && pSrcBox->front == 0);
+
 			dst_box.right = dst_box.left + pSrcBox->right - pSrcBox->left;
 			dst_box.bottom = dst_box.top + pSrcBox->bottom - pSrcBox->top;
 			dst_box.back = dst_box.front + pSrcBox->back - pSrcBox->front;
@@ -376,6 +379,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegion(const D3D12_T
 	if (pSrc->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && pDst->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT &&
 		reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
 	{
+		// TODO: Compute full destination offset including the box coordinates
 		assert(DstX == 0 && DstY == 0 && DstZ == 0);
 
 		if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_to_buffer>(
@@ -1419,13 +1423,19 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyBufferRegions(UINT NumReg
 	assert(_interface_version >= 12);
 
 #if RESHADE_ADDON >= 2
-	for (UINT i = 0; i < NumRegions; ++i)
+	if (reshade::has_addon_event<reshade::addon_event::copy_buffer_region>())
 	{
-		if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_region>(this, to_handle(ppSourceBuffers[i]), pSourceOffsets[i], to_handle(ppDestBuffers[i]), pDestOffsets[i], pSizes[i]))
-			continue;
-	}
-#endif
+		for (UINT i = 0; i < NumRegions; ++i)
+		{
+			if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_region>(this, to_handle(ppSourceBuffers[i]), pSourceOffsets[i], to_handle(ppDestBuffers[i]), pDestOffsets[i], pSizes[i]))
+				continue;
 
+			// Handle each region separately, so that they can be individually skipped
+			static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyBufferRegions(1, &ppDestBuffers[i], &pDestOffsets[i], &ppSourceBuffers[i], &pSourceOffsets[i], &pSizes[i]);
+		}
+	}
+	else
+#endif
 	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyBufferRegions(NumRegions, ppDestBuffers, pDestOffsets, ppSourceBuffers, pSourceOffsets, pSizes);
 }
 void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegions(UINT NumCopyDescs, const D3D12_TEXTURE_COPY_DESC *pCopyDescs)
@@ -1433,126 +1443,132 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegions(UINT NumCo
 	assert(_interface_version >= 12);
 
 #if RESHADE_ADDON >= 2
-	for (UINT i = 0; i < NumCopyDescs; ++i)
+	if (reshade::has_addon_event<reshade::addon_event::copy_texture_region>() ||
+		reshade::has_addon_event<reshade::addon_event::copy_buffer_to_texture>() ||
+		reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
 	{
-		const D3D12_TEXTURE_COPY_DESC &copy_desc = pCopyDescs[i];
-
-		switch (copy_desc.Type)
+		for (UINT i = 0; i < NumCopyDescs; ++i)
 		{
-		case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_TEXTURE:
-			if (reshade::has_addon_event<reshade::addon_event::copy_texture_region>())
+			const D3D12_TEXTURE_COPY_DESC &copy_desc = pCopyDescs[i];
+
+			for (UINT k = 0; k < copy_desc.NumRegions; ++k)
 			{
-				for (UINT k = 0; k < copy_desc.NumRegions; ++k)
+				const D3D12_TEXTURE_COPY_REGION &copy_region = copy_desc.pCopyRegions[k];
+
+				switch (copy_desc.Type)
 				{
-					const D3D12_TEXTURE_COPY_REGION &copy_region = copy_desc.pCopyRegions[k];
-
-					// Destination region is only the whole subresource if the entire source subresource is copied to the origin
-					const bool use_dst_box = copy_region.pSourceBox != nullptr || copy_region.DestX != 0 || copy_region.DestY != 0 || copy_region.DestZ != 0;
-					reshade::api::subresource_box dst_box;
-
-					if (use_dst_box)
+				case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_TEXTURE:
+					if (reshade::has_addon_event<reshade::addon_event::copy_texture_region>())
 					{
+						// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+						const bool use_dst_box = copy_region.pSourceBox != nullptr || copy_region.DestX != 0 || copy_region.DestY != 0 || copy_region.DestZ != 0;
+						reshade::api::subresource_box dst_box;
+
+						if (use_dst_box)
+						{
+							dst_box.left = copy_region.DestX;
+							dst_box.top = copy_region.DestY;
+							dst_box.front = copy_region.DestZ;
+
+							if (copy_region.pSourceBox != nullptr)
+							{
+								dst_box.right = dst_box.left + copy_region.pSourceBox->right - copy_region.pSourceBox->left;
+								dst_box.bottom = dst_box.top + copy_region.pSourceBox->bottom - copy_region.pSourceBox->top;
+								dst_box.back = dst_box.front + copy_region.pSourceBox->back - copy_region.pSourceBox->front;
+							}
+							else
+							{
+								dst_box.right = dst_box.left;
+								dst_box.bottom = dst_box.top;
+								dst_box.back = dst_box.front;
+
+								const D3D12_RESOURCE_DESC desc = copy_desc.TextureTextureCopy.pSource->GetDesc();
+
+								dst_box.right += std::max(1u, static_cast<UINT>(desc.Width) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
+								dst_box.bottom += std::max(1u, desc.Height >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
+								dst_box.back += (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) ? std::max(1u, static_cast<UINT>(desc.DepthOrArraySize) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels)) : 1u;
+							}
+						}
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_region>(
+								this,
+								to_handle(copy_desc.TextureTextureCopy.pSource),
+								copy_desc.TextureTextureCopy.SourceSubresourceIndex,
+								reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
+								to_handle(copy_desc.TextureTextureCopy.pDest),
+								copy_desc.TextureTextureCopy.DestSubresourceIndex,
+								use_dst_box ? &dst_box : nullptr,
+								reshade::api::filter_mode::min_mag_mip_point))
+							continue;
+					}
+					break;
+				case D3D12_TEXTURE_COPY_DESC_TYPE_BUFFER_TO_TEXTURE:
+					if (reshade::has_addon_event<reshade::addon_event::copy_buffer_to_texture>())
+					{
+						reshade::api::subresource_box dst_box;
 						dst_box.left = copy_region.DestX;
 						dst_box.top = copy_region.DestY;
 						dst_box.front = copy_region.DestZ;
 
 						if (copy_region.pSourceBox != nullptr)
 						{
+							// TODO: Compute full source offset including the box coordinates
+							assert(copy_region.pSourceBox->left == 0 && copy_region.pSourceBox->top == 0 && copy_region.pSourceBox->front == 0);
+
 							dst_box.right = dst_box.left + copy_region.pSourceBox->right - copy_region.pSourceBox->left;
 							dst_box.bottom = dst_box.top + copy_region.pSourceBox->bottom - copy_region.pSourceBox->top;
 							dst_box.back = dst_box.front + copy_region.pSourceBox->back - copy_region.pSourceBox->front;
 						}
 						else
 						{
-							dst_box.right = dst_box.left;
-							dst_box.bottom = dst_box.top;
-							dst_box.back = dst_box.front;
-
-							const D3D12_RESOURCE_DESC desc = copy_desc.TextureTextureCopy.pSource->GetDesc();
-
-							dst_box.right += std::max(1u, static_cast<UINT>(desc.Width) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
-							dst_box.bottom += std::max(1u, desc.Height >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
-							dst_box.back += (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) ? std::max(1u, static_cast<UINT>(desc.DepthOrArraySize) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels)) : 1u;
+							dst_box.right = dst_box.left + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width;
+							dst_box.bottom = dst_box.top + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height;
+							dst_box.back = dst_box.front + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Depth;
 						}
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_to_texture>(
+								this,
+								to_handle(copy_desc.BufferTextureCopy.pBuffer),
+								copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height,
+								to_handle(copy_desc.BufferTextureCopy.pTexture),
+								copy_desc.BufferTextureCopy.SubresourceIndex,
+								&dst_box))
+							continue;
 					}
-
-					if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_region>(
-							this,
-							to_handle(copy_desc.TextureTextureCopy.pSource),
-							copy_desc.TextureTextureCopy.SourceSubresourceIndex,
-							reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
-							to_handle(copy_desc.TextureTextureCopy.pDest),
-							copy_desc.TextureTextureCopy.DestSubresourceIndex,
-							use_dst_box ? &dst_box : nullptr,
-							reshade::api::filter_mode::min_mag_mip_point))
-						continue;
-				}
-			}
-			break;
-		case D3D12_TEXTURE_COPY_DESC_TYPE_BUFFER_TO_TEXTURE:
-			if (reshade::has_addon_event<reshade::addon_event::copy_buffer_to_texture>())
-			{
-				for (UINT k = 0; k < copy_desc.NumRegions; ++k)
-				{
-					const D3D12_TEXTURE_COPY_REGION &copy_region = copy_desc.pCopyRegions[k];
-
-					reshade::api::subresource_box dst_box;
-					dst_box.left = copy_region.DestX;
-					dst_box.top = copy_region.DestY;
-					dst_box.front = copy_region.DestZ;
-
-					if (copy_region.pSourceBox != nullptr)
+					break;
+				case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_BUFFER:
+					if (reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
 					{
-						dst_box.right = dst_box.left + copy_region.pSourceBox->right - copy_region.pSourceBox->left;
-						dst_box.bottom = dst_box.top + copy_region.pSourceBox->bottom - copy_region.pSourceBox->top;
-						dst_box.back = dst_box.front + copy_region.pSourceBox->back - copy_region.pSourceBox->front;
+						// TODO: Compute full destination offset including the box coordinates
+						assert(copy_region.DestX == 0 && copy_region.DestY == 0 && copy_region.DestZ == 0);
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_to_buffer>(
+								this,
+								to_handle(copy_desc.BufferTextureCopy.pTexture),
+								copy_desc.BufferTextureCopy.SubresourceIndex,
+								reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
+								to_handle(copy_desc.BufferTextureCopy.pBuffer),
+								copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height))
+							continue;
 					}
-					else
-					{
-						dst_box.right = dst_box.left + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width;
-						dst_box.bottom = dst_box.top + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height;
-						dst_box.back = dst_box.front + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Depth;
-					}
-
-					if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_to_texture>(
-							this,
-							to_handle(copy_desc.BufferTextureCopy.pBuffer),
-							copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
-							copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
-							copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height,
-							to_handle(copy_desc.BufferTextureCopy.pTexture),
-							copy_desc.BufferTextureCopy.SubresourceIndex,
-							&dst_box))
-						continue;
+					break;
 				}
-			}
-			break;
-		case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_BUFFER:
-			if (reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
-			{
-				for (UINT k = 0; k < copy_desc.NumRegions; ++k)
-				{
-					const D3D12_TEXTURE_COPY_REGION &copy_region = copy_desc.pCopyRegions[k];
 
-					assert(copy_region.DestX == 0 && copy_region.DestY == 0 && copy_region.DestZ == 0);
+				// Handle each region separately, so that they can be individually skipped
+				D3D12_TEXTURE_COPY_DESC region_copy_desc = copy_desc;
+				region_copy_desc.NumRegions = 1;
+				region_copy_desc.pCopyRegions = &copy_region;
 
-					if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_to_buffer>(
-							this,
-							to_handle(copy_desc.BufferTextureCopy.pTexture),
-							copy_desc.BufferTextureCopy.SubresourceIndex,
-							reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
-							to_handle(copy_desc.BufferTextureCopy.pBuffer),
-							copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
-							copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
-							copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height))
-						continue;
-				}
+				static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyTextureRegions(1, &region_copy_desc);
 			}
-			break;
 		}
 	}
+	else
 #endif
-
 	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyTextureRegions(NumCopyDescs, pCopyDescs);
 }
 void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyResources(UINT NumSourceDestPairs, ID3D12Resource *const *ppDestResources, ID3D12Resource *const *ppSourceResources)
@@ -1560,13 +1576,19 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyResources(UINT NumSourceD
 	assert(_interface_version >= 12);
 
 #if RESHADE_ADDON >= 2
-	for (UINT i = 0; i < NumSourceDestPairs; ++i)
+	if (reshade::has_addon_event<reshade::addon_event::copy_resource>())
 	{
-		if (reshade::invoke_addon_event<reshade::addon_event::copy_resource>(this, to_handle(ppSourceResources[i]), to_handle(ppDestResources[i])))
-			continue;
-	}
-#endif
+		for (UINT i = 0; i < NumSourceDestPairs; ++i)
+		{
+			if (reshade::invoke_addon_event<reshade::addon_event::copy_resource>(this, to_handle(ppSourceResources[i]), to_handle(ppDestResources[i])))
+				continue;
 
+			// Handle each resource pair separately, so that they can be individually skipped
+			static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyResources(1, &ppDestResources[i], &ppSourceResources[i]);
+		}
+	}
+	else
+#endif
 	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyResources(NumSourceDestPairs, ppDestResources, ppSourceResources);
 }
 void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTilesAsync(ID3D12Resource *pTiledResource, const D3D12_TILED_RESOURCE_COORDINATE *pTileRegionStartCoordinate, const D3D12_TILE_REGION_SIZE *pTileRegionSize, ID3D12Resource *pBuffer, UINT64 BufferOffset, D3D12_TILE_COPY_FLAGS Flags)
