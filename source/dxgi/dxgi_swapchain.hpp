@@ -30,7 +30,6 @@ MIDL_INTERFACE("8C803E30-9E41-4DDF-B206-46F28E90E405") IDXGISwapChainTest : IUnk
 
 class DECLSPEC_UUID("1F445F9F-9887-4C4C-9055-4E3BADAFCCA8") DXGISwapChain final : public IDXGISwapChain4
 {
-public:
 	DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISwapChain  *original);
 	DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISwapChain1 *original);
 	DXGISwapChain(IDXGIFactory *factory, D3D11Device *device, IDXGISwapChain  *original);
@@ -40,6 +39,15 @@ public:
 
 	DXGISwapChain(const DXGISwapChain &) = delete;
 	DXGISwapChain &operator=(const DXGISwapChain &) = delete;
+
+public:
+	template <typename U, typename T>
+	static DXGISwapChain *wrap(IDXGIFactory *factory, U *device, T *original)
+	{
+		return new DXGISwapChain(factory, device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -98,8 +106,6 @@ public:
 	#pragma region IDXGISwapChain4
 	HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type, UINT Size, void *pMetaData) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	IDXGISwapChain *_orig;
 	LONG _ref = 1;

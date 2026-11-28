@@ -1127,7 +1127,7 @@ HRESULT STDMETHODCALLTYPE D3D11DeviceContext::FinishCommandList(BOOL RestoreDefe
 	{
 		assert(ppCommandList != nullptr);
 
-		const auto command_list_proxy = new D3D11CommandList(static_cast<D3D11Device *>(_device), *ppCommandList);
+		const auto command_list_proxy = D3D11CommandList::wrap(static_cast<D3D11Device *>(_device), *ppCommandList);
 		*ppCommandList = command_list_proxy;
 
 #if RESHADE_ADDON

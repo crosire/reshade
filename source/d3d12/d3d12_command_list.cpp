@@ -22,6 +22,7 @@ D3D12GraphicsCommandList::D3D12GraphicsCommandList(D3D12Device *device, ID3D12Gr
 
 #if RESHADE_ADDON
 	reshade::invoke_addon_event<reshade::addon_event::init_command_list>(this);
+	reshade::invoke_addon_event<reshade::addon_event::reset_command_list>(this);
 #endif
 }
 D3D12GraphicsCommandList::~D3D12GraphicsCommandList()
@@ -31,9 +32,30 @@ D3D12GraphicsCommandList::~D3D12GraphicsCommandList()
 #endif
 }
 
-bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
+D3D12GraphicsCommandList *D3D12GraphicsCommandList::wrap(D3D12Device *device, ID3D12GraphicsCommandList *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12GraphicsCommandList object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	const auto command_list_proxy = new D3D12GraphicsCommandList(device, original);
+	command_list_proxy->check_and_upgrade_interface(riid);
+
+	return command_list_proxy;
+}
+
+bool D3D12GraphicsCommandList::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12GraphicsCommandList) ||
 		riid == __uuidof(IUnknown) ||
 		riid == __uuidof(ID3D12Object) ||
 		riid == __uuidof(ID3D12DeviceChild) ||
@@ -56,11 +78,18 @@ bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
 		__uuidof(ID3D12GraphicsCommandList12), // {9524EA5E-C1B0-4FE5-A203-A75ABC5D8E3A}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;

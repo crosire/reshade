@@ -9,13 +9,17 @@
 
 class DECLSPEC_UUID("019778D4-A03A-7AF4-B889-E92362D20238") DXGIFactory final : public IDXGIFactory7
 {
-public:
-	DXGIFactory(IDXGIFactory  *original);
-	DXGIFactory(IDXGIFactory2 *original);
+	DXGIFactory(IDXGIFactory *original);
 	~DXGIFactory();
 
 	DXGIFactory(const DXGIFactory &) = delete;
 	DXGIFactory &operator=(const DXGIFactory &) = delete;
+
+public:
+	static DXGIFactory *wrap(IDXGIFactory *original, REFIID riid = __uuidof(IDXGIFactory));
+
+	static bool check_interface(REFIID riid, unsigned short &interface_version);
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -69,10 +73,6 @@ public:
 	HRESULT STDMETHODCALLTYPE RegisterAdaptersChangedEvent(HANDLE hEvent, DWORD *pdwCookie) override;
 	HRESULT STDMETHODCALLTYPE UnregisterAdaptersChangedEvent(DWORD dwCookie) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
-
-	void check_and_proxy_adapter_interface(REFIID riid, void **original_adapter);
 
 	IDXGIFactory *_orig;
 	LONG _ref = 1;

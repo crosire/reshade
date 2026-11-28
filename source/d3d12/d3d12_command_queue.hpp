@@ -14,9 +14,14 @@ class DECLSPEC_UUID("2C576D2A-0C1C-4D1D-AD7C-BC4FAEC15ABC") D3D12CommandQueue fi
 {
 	friend class D3D12CommandQueueDownlevel;
 
-public:
 	D3D12CommandQueue(D3D12Device *device, ID3D12CommandQueue *original);
 	~D3D12CommandQueue();
+
+public:
+	static D3D12CommandQueue *wrap(D3D12Device *device, ID3D12CommandQueue *original, REFIID riid = __uuidof(ID3D12CommandQueue));
+
+	static bool check_interface(REFIID riid, unsigned short &interface_version);
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -51,8 +56,6 @@ public:
 	HRESULT STDMETHODCALLTYPE SetGlobalPriority(D3D12_COMMAND_QUEUE_GLOBAL_PRIORITY Priority) override;
 	HRESULT STDMETHODCALLTYPE GetGlobalPriority(D3D12_COMMAND_QUEUE_GLOBAL_PRIORITY *pOutValue) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using command_queue_impl::_orig;
 	using command_queue_impl::_device;

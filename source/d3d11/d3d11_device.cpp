@@ -1275,7 +1275,7 @@ HRESULT STDMETHODCALLTYPE D3D11Device::CreateDeferredContext(UINT ContextFlags, 
 	const HRESULT hr = _orig->CreateDeferredContext(ContextFlags, ppDeferredContext);
 	if (SUCCEEDED(hr))
 	{
-		const auto device_context_proxy = new D3D11DeviceContext(this, *ppDeferredContext);
+		const auto device_context_proxy = D3D11DeviceContext::wrap(this, *ppDeferredContext);
 		*ppDeferredContext = device_context_proxy;
 
 #if RESHADE_VERBOSE_LOG
@@ -1454,7 +1454,7 @@ HRESULT STDMETHODCALLTYPE D3D11Device::CreateDeferredContext1(UINT ContextFlags,
 	const HRESULT hr = static_cast<ID3D11Device1 *>(_orig)->CreateDeferredContext1(ContextFlags, ppDeferredContext);
 	if (SUCCEEDED(hr))
 	{
-		const auto device_context_proxy = new D3D11DeviceContext(this, *ppDeferredContext);
+		const auto device_context_proxy = D3D11DeviceContext::wrap(this, *ppDeferredContext);
 		*ppDeferredContext = device_context_proxy;
 
 #if RESHADE_VERBOSE_LOG
@@ -1787,7 +1787,7 @@ HRESULT STDMETHODCALLTYPE D3D11Device::CreateDeferredContext2(UINT ContextFlags,
 	const HRESULT hr = static_cast<ID3D11Device2 *>(_orig)->CreateDeferredContext2(ContextFlags, ppDeferredContext);
 	if (SUCCEEDED(hr))
 	{
-		const auto device_context_proxy = new D3D11DeviceContext(this, *ppDeferredContext);
+		const auto device_context_proxy = D3D11DeviceContext::wrap(this, *ppDeferredContext);
 		*ppDeferredContext = device_context_proxy;
 
 #if RESHADE_VERBOSE_LOG
@@ -2171,7 +2171,7 @@ HRESULT STDMETHODCALLTYPE D3D11Device::CreateDeferredContext3(UINT ContextFlags,
 	const HRESULT hr = static_cast<ID3D11Device3 *>(_orig)->CreateDeferredContext3(ContextFlags, ppDeferredContext);
 	if (SUCCEEDED(hr))
 	{
-		const auto device_context_proxy = new D3D11DeviceContext(this, *ppDeferredContext);
+		const auto device_context_proxy = D3D11DeviceContext::wrap(this, *ppDeferredContext);
 		*ppDeferredContext = device_context_proxy;
 
 #if RESHADE_VERBOSE_LOG

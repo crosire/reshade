@@ -11,9 +11,14 @@ class D3D12Device;
 
 class DECLSPEC_UUID("479B29E3-9A2C-11D0-B696-00A0C903487A") D3D12GraphicsCommandList final : public ID3D12GraphicsCommandList12, public reshade::d3d12::command_list_impl
 {
-public:
 	D3D12GraphicsCommandList(D3D12Device *device, ID3D12GraphicsCommandList *original);
 	~D3D12GraphicsCommandList();
+
+public:
+	static D3D12GraphicsCommandList *wrap(D3D12Device *device, ID3D12GraphicsCommandList *original, REFIID riid = __uuidof(ID3D12GraphicsCommandList));
+
+	static bool check_interface(REFIID riid, unsigned short &interface_version);
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -147,8 +152,6 @@ public:
 	void   STDMETHODCALLTYPE ClearTextureSubresources(UINT NumClearDescs, const D3D12_CLEAR_TEXTURE_DESC *pClearDescs) override;
 	void   STDMETHODCALLTYPE FillBuffers(UINT NumFillDescs, const D3D12_FILL_BUFFER_DESC *pFillDescs) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using command_list_impl::_orig;
 	LONG _ref = 1;

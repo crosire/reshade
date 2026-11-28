@@ -16,9 +16,16 @@ class DECLSPEC_UUID("72299288-2C68-4AD8-945D-2BFB5AA9C609") D3D11Device final : 
 	friend class D3D11On12Device;
 	friend class D3D11DeviceContext;
 
-public:
 	D3D11Device(IDXGIAdapter *adapter, IDXGIDevice1 *original_dxgi_device, ID3D11Device *original);
 	~D3D11Device();
+
+public:
+	static D3D11Device *wrap(IDXGIAdapter *adapter, IDXGIDevice1 *original_dxgi_device, ID3D11Device *original)
+	{
+		return new D3D11Device(adapter, original_dxgi_device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -103,8 +110,6 @@ public:
 	HRESULT STDMETHODCALLTYPE OpenSharedFence(HANDLE hFence, REFIID ReturnedInterface, void **ppFence) override;
 	HRESULT STDMETHODCALLTYPE CreateFence(UINT64 InitialValue, D3D11_FENCE_FLAG Flags, REFIID ReturnedInterface, void **ppFence) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using device_impl::_orig;
 	LONG _ref = 1;

@@ -7,8 +7,11 @@
 #include "dxgi_adapter.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#include <mutex>
 
-DXGIFactory::DXGIFactory(IDXGIFactory  *original) :
+extern std::recursive_mutex g_dxgi_adapter_mutex;
+
+DXGIFactory::DXGIFactory(IDXGIFactory *original) :
 	_orig(original)
 {
 	assert(_orig != nullptr);
@@ -17,20 +20,44 @@ DXGIFactory::DXGIFactory(IDXGIFactory  *original) :
 	DXGIFactory *const factory_proxy = this;
 	_orig->SetPrivateData(__uuidof(DXGIFactory), sizeof(factory_proxy), &factory_proxy);
 }
-DXGIFactory::DXGIFactory(IDXGIFactory2 *original) :
-	DXGIFactory(static_cast<IDXGIFactory *>(original))
-{
-	_interface_version = 2;
-}
 DXGIFactory::~DXGIFactory()
 {
 	// Remove pointer to this proxy object from the private data
 	_orig->SetPrivateData(__uuidof(DXGIFactory), 0, nullptr);
 }
 
-bool DXGIFactory::check_and_upgrade_interface(REFIID riid)
+DXGIFactory *DXGIFactory::wrap(IDXGIFactory *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for IDXGIFactory object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
+	DXGIFactory *factory_proxy = get_private_pointer_d3dx<DXGIFactory>(original);
+	if (factory_proxy &&
+		factory_proxy->_orig == original)
+		InterlockedIncrement(&factory_proxy->_ref);
+	else
+		factory_proxy = new DXGIFactory(original);
+
+	factory_proxy->check_and_upgrade_interface(riid);
+
+	return factory_proxy;
+}
+
+bool DXGIFactory::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(DXGIFactory) ||
 		riid == __uuidof(IUnknown) ||
 		riid == __uuidof(IDXGIObject))
 		return true;
@@ -46,11 +73,18 @@ bool DXGIFactory::check_and_upgrade_interface(REFIID riid)
 		__uuidof(IDXGIFactory7), // {A4966EED-76DB-44DA-84C1-EE9A7AFB20A8}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool DXGIFactory::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
@@ -68,51 +102,6 @@ bool DXGIFactory::check_and_upgrade_interface(REFIID riid)
 	}
 
 	return false;
-}
-
-void DXGIFactory::check_and_proxy_adapter_interface(REFIID riid, void **out_adapter)
-{
-	IDXGIAdapter *const adapter = static_cast<IDXGIAdapter *>(*out_adapter);
-
-	if (auto adapter_proxy = get_private_pointer_d3dx<DXGIAdapter>(adapter))
-	{
-		if (adapter_proxy->check_and_upgrade_interface(riid))
-		{
-			adapter_proxy->AddRef();
-			adapter->Release();
-			*out_adapter = adapter_proxy;
-
-#if RESHADE_VERBOSE_LOG
-			reshade::log::message(
-				reshade::log::level::debug,
-				"Returning IDXGIAdapter%hu object %p (%p).",
-				adapter_proxy->_interface_version, adapter_proxy, adapter_proxy->_orig);
-#endif
-		}
-	}
-	else
-	{
-		adapter_proxy = new DXGIAdapter(this, adapter);
-
-		if (adapter_proxy->check_and_upgrade_interface(riid))
-		{
-			*out_adapter = adapter_proxy;
-
-#if RESHADE_VERBOSE_LOG
-			reshade::log::message(
-				reshade::log::level::debug,
-				"Returning IDXGIAdapter%hu object %p (%p).",
-				adapter_proxy->_interface_version, adapter_proxy, adapter_proxy->_orig);
-#endif
-		}
-		else
-		{
-#if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::warning, "Unknown interface %s in IDXGIFactory4::EnumAdapterByLuid.", reshade::log::iid_to_string(riid).c_str());
-#endif
-			delete adapter_proxy;
-		}
-	}
 }
 
 HRESULT STDMETHODCALLTYPE DXGIFactory::QueryInterface(REFIID riid, void **ppvObj)
@@ -144,6 +133,8 @@ ULONG   STDMETHODCALLTYPE DXGIFactory::AddRef()
 }
 ULONG   STDMETHODCALLTYPE DXGIFactory::Release()
 {
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
 	const ULONG ref = InterlockedDecrement(&_ref);
 	if (ref != 0)
 	{
@@ -192,7 +183,7 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapters(UINT Adapter, IDXGIAdapter *
 
 	const HRESULT hr = _orig->EnumAdapters(Adapter, ppAdapter);
 	if (SUCCEEDED(hr))
-		check_and_proxy_adapter_interface(IID_PPV_ARGS(ppAdapter));
+		*ppAdapter = DXGIAdapter::wrap(this, *ppAdapter);
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGIFactory::MakeWindowAssociation(HWND WindowHandle, UINT Flags)
@@ -228,7 +219,7 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapters1(UINT Adapter, IDXGIAdapter1
 
 	const HRESULT hr = static_cast<IDXGIFactory1 *>(_orig)->EnumAdapters1(Adapter, ppAdapter);
 	if (SUCCEEDED(hr))
-		check_and_proxy_adapter_interface(IID_PPV_ARGS(ppAdapter));
+		*ppAdapter = static_cast<IDXGIAdapter1 *>(DXGIAdapter::wrap(this, *ppAdapter, __uuidof(**ppAdapter)));
 	return hr;
 }
 BOOL    STDMETHODCALLTYPE DXGIFactory::IsCurrent()
@@ -334,7 +325,7 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapterByLuid(LUID AdapterLuid, REFII
 
 	const HRESULT hr = static_cast<IDXGIFactory4 *>(_orig)->EnumAdapterByLuid(AdapterLuid, riid, ppvAdapter);
 	if (SUCCEEDED(hr))
-		check_and_proxy_adapter_interface(riid, ppvAdapter);
+		*ppvAdapter = DXGIAdapter::wrap(this, static_cast<IDXGIAdapter *>(*ppvAdapter), riid);
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGIFactory::EnumWarpAdapter(REFIID riid, void **ppvAdapter)
@@ -364,7 +355,7 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapterByGpuPreference(UINT Adapter, 
 
 	const HRESULT hr = static_cast<IDXGIFactory6 *>(_orig)->EnumAdapterByGpuPreference(Adapter, GpuPreference, riid, ppvAdapter);
 	if (SUCCEEDED(hr))
-		check_and_proxy_adapter_interface(riid, ppvAdapter);
+		*ppvAdapter = DXGIAdapter::wrap(this, static_cast<IDXGIAdapter *>(*ppvAdapter), riid);
 	return hr;
 }
 

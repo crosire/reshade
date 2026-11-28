@@ -213,7 +213,7 @@ HRESULT STDMETHODCALLTYPE D3D12DXVKInteropDevice::CreateInteropCommandQueue(cons
 	{
 		assert(ppCommandQueue != nullptr);
 
-		const auto command_queue_proxy = new D3D12CommandQueue(_parent_device, *ppCommandQueue);
+		const auto command_queue_proxy = D3D12CommandQueue::wrap(_parent_device, *ppCommandQueue);
 
 #if RESHADE_VERBOSE_LOG
 		reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);

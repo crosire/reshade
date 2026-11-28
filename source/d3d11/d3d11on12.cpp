@@ -80,7 +80,7 @@ extern "C" HRESULT WINAPI D3D11On12CreateDevice(IUnknown *pDevice, UINT Flags, C
 
 	reshade::log::message(reshade::log::level::info, "Using feature level %x.", feature_level);
 
-	auto device = *ppDevice;
+	ID3D11Device *&device = *ppDevice;
 	// Query for the DXGI device, D3D11on12 device and immediate device context since we need to reference them in the proxy device
 	com_ptr<IDXGIDevice1> dxgi_device;
 	hr = device->QueryInterface(&dxgi_device);
@@ -96,8 +96,8 @@ extern "C" HRESULT WINAPI D3D11On12CreateDevice(IUnknown *pDevice, UINT Flags, C
 	// Only create proxy factory when not using vtable hooking for 'IDXGIFactory::CreateSwapChain'
 	if (!reshade::hooks::is_hooked(reshade::hooks::vtable_from_instance(factory.get()) + 10))
 	{
-		factory = com_ptr<IDXGIFactory>(new DXGIFactory(factory.release()), true);
-		adapter = com_ptr<IDXGIAdapter>(new DXGIAdapter(factory.get(), adapter.release()), true);
+		factory = com_ptr<IDXGIFactory>(DXGIFactory::wrap(factory.release()), true);
+		adapter = com_ptr<IDXGIAdapter>(DXGIAdapter::wrap(factory.get(), adapter.release()), true);
 	}
 
 	ID3D11On12Device *d3d11on12_device = nullptr;
@@ -107,9 +107,11 @@ extern "C" HRESULT WINAPI D3D11On12CreateDevice(IUnknown *pDevice, UINT Flags, C
 	ID3D11DeviceContext *device_context = nullptr;
 	device->GetImmediateContext(&device_context);
 
-	const auto device_proxy = new D3D11Device(adapter.get(), dxgi_device.get(), device);
+	D3D11Device *device_proxy = D3D11Device::wrap(adapter.get(), dxgi_device.get(), device);
 	device_proxy->_d3d11on12_device = new D3D11On12Device(device_proxy, device_proxy_12.get(), d3d11on12_device);
-	device_proxy->_immediate_context = new D3D11DeviceContext(device_proxy, device_context);
+	device_proxy->_immediate_context = D3D11DeviceContext::wrap(device_proxy, device_context);
+
+	device = device_proxy;
 
 #if RESHADE_VERBOSE_LOG
 	reshade::log::message(
@@ -118,7 +120,6 @@ extern "C" HRESULT WINAPI D3D11On12CreateDevice(IUnknown *pDevice, UINT Flags, C
 		static_cast<ID3D11Device *>(device_proxy), device_proxy->_orig,
 		static_cast<IDXGIDevice1 *>(device_proxy), static_cast<DXGIDevice *>(device_proxy)->_orig);
 #endif
-	*ppDevice = device_proxy;
 
 	if (ppImmediateContext != nullptr)
 	{

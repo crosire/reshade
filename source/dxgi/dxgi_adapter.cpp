@@ -6,8 +6,11 @@
 #include "dxgi_adapter.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#include <mutex>
 
-DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter  *original) :
+extern std::recursive_mutex g_dxgi_adapter_mutex;
+
+DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter *original) :
 	_orig(original),
 	_parent(factory)
 {
@@ -18,11 +21,6 @@ DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter  *original) :
 	DXGIAdapter *const adapter_proxy = this;
 	_orig->SetPrivateData(__uuidof(DXGIAdapter), sizeof(adapter_proxy), &adapter_proxy);
 }
-DXGIAdapter::DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter1 *original) :
-	DXGIAdapter(factory, static_cast<IDXGIAdapter *>(original))
-{
-	_interface_version = 1;
-}
 DXGIAdapter::~DXGIAdapter()
 {
 	// Remove pointer to this proxy object from the private data
@@ -31,9 +29,38 @@ DXGIAdapter::~DXGIAdapter()
 	_parent->Release();
 }
 
-bool DXGIAdapter::check_and_upgrade_interface(REFIID riid)
+IDXGIAdapter *DXGIAdapter::wrap(IDXGIFactory *factory, IDXGIAdapter *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for IDXGIAdapter object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return original;
+	}
+
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
+	DXGIAdapter *adapter_proxy = get_private_pointer_d3dx<DXGIAdapter>(original);
+	if (adapter_proxy &&
+		adapter_proxy->_orig == original)
+		InterlockedIncrement(&adapter_proxy->_ref);
+	else
+		adapter_proxy = new DXGIAdapter(factory, original);
+
+	adapter_proxy->check_and_upgrade_interface(riid);
+
+	return adapter_proxy;
+}
+
+bool DXGIAdapter::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(DXGIAdapter) ||
 		riid == __uuidof(IUnknown) ||
 		riid == __uuidof(IDXGIObject))
 		return true;
@@ -46,11 +73,18 @@ bool DXGIAdapter::check_and_upgrade_interface(REFIID riid)
 		__uuidof(IDXGIAdapter4), // {3C8D99D1-4FBF-4181-A82C-AF66BF7BD24E}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool DXGIAdapter::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
@@ -99,6 +133,8 @@ ULONG   STDMETHODCALLTYPE DXGIAdapter::AddRef()
 }
 ULONG   STDMETHODCALLTYPE DXGIAdapter::Release()
 {
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
 	const ULONG ref = InterlockedDecrement(&_ref);
 	if (ref != 0)
 	{

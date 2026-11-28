@@ -117,7 +117,7 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, 
 
 	reshade::log::message(reshade::log::level::info, "Using feature level %x.", feature_level);
 
-	auto device = *ppDevice;
+	ID3D11Device *&device = *ppDevice;
 	// Query for the DXGI device and immediate device context since we need to reference them in the proxy device
 	com_ptr<IDXGIDevice1> dxgi_device;
 	hr = device->QueryInterface(&dxgi_device);
@@ -136,8 +136,8 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, 
 		// Only create proxy factory when not using vtable hooking for 'IDXGIFactory::CreateSwapChain'
 		if (!reshade::hooks::is_hooked(reshade::hooks::vtable_from_instance(factory.get()) + 10))
 		{
-			factory = com_ptr<IDXGIFactory>(new DXGIFactory(factory.release()), true);
-			adapter = com_ptr<IDXGIAdapter>(new DXGIAdapter(factory.get(), adapter.release()), true);
+			factory = com_ptr<IDXGIFactory>(DXGIFactory::wrap(factory.release()), true);
+			adapter = com_ptr<IDXGIAdapter>(DXGIAdapter::wrap(factory.get(), adapter.release()), true);
 		}
 	}
 	else
@@ -165,13 +165,15 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, 
 		ID3D11DeviceContext *device_context = nullptr;
 		device->GetImmediateContext(&device_context);
 
-		// Change device to proxy for swap chain creation below
-		device = device_proxy = new D3D11Device(adapter.get(), dxgi_device.get(), device);
-		device_proxy->_immediate_context = new D3D11DeviceContext(device_proxy, device_context);
+		device_proxy = D3D11Device::wrap(adapter.get(), dxgi_device.get(), device);
+		device_proxy->_immediate_context = D3D11DeviceContext::wrap(device_proxy, device_context);
 #if RESHADE_ADDON >= 2
 		if (feature_level > orig_feature_level)
 			device_proxy->_orig_feature_level = orig_feature_level;
 #endif
+
+		// Change device to proxy for swap chain creation below
+		device = device_proxy;
 	}
 
 	// Swap chain creation is piped through the 'IDXGIFactory::CreateSwapChain' function hook
@@ -200,7 +202,6 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, 
 				static_cast<ID3D11Device *>(device_proxy), device_proxy->_orig,
 				static_cast<IDXGIDevice1 *>(device_proxy), static_cast<DXGIDevice *>(device_proxy)->_orig);
 #endif
-			*ppDevice = device_proxy;
 		}
 
 		if (ppImmediateContext != nullptr)
@@ -211,9 +212,9 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, 
 	}
 	else
 	{
-		*ppDevice = nullptr;
 		// Swap chain creation failed, so do clean up
 		device->Release();
+		device = nullptr;
 	}
 
 	return hr;

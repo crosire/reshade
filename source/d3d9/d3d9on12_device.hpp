@@ -19,6 +19,8 @@ public:
 	Direct3DDevice9On12(const Direct3DDevice9On12 &) = delete;
 	Direct3DDevice9On12 &operator=(const Direct3DDevice9On12 &) = delete;
 
+	bool check_and_upgrade_interface(REFIID riid);
+
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
 	ULONG   STDMETHODCALLTYPE AddRef() override;
@@ -29,8 +31,6 @@ public:
 	HRESULT STDMETHODCALLTYPE UnwrapUnderlyingResource(IDirect3DResource9 *pResource, ID3D12CommandQueue *pCommandQueue, REFIID riid, void **ppvResource12) override;
 	HRESULT STDMETHODCALLTYPE ReturnUnderlyingResource(IDirect3DResource9 *pResource, UINT NumSync, UINT64 *pSignalValues, ID3D12Fence **ppFences) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	IDirect3DDevice9On12 *_orig;
 

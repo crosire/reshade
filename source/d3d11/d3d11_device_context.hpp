@@ -11,12 +11,22 @@ class D3D11Device;
 
 class DECLSPEC_UUID("27B0246B-2152-4D42-AD11-32489472238F") D3D11DeviceContext final : public ID3D11DeviceContext4, public reshade::d3d11::device_context_impl
 {
-public:
+	friend class D3D11Device;
+
 	D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext  *original);
 	D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext1 *original);
 	D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext2 *original);
 	D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext3 *original);
 	~D3D11DeviceContext();
+
+public:
+	template <typename T>
+	static D3D11DeviceContext *wrap(D3D11Device *device, T *original)
+	{
+		return new D3D11DeviceContext(device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -181,8 +191,6 @@ public:
 	HRESULT STDMETHODCALLTYPE Signal(ID3D11Fence *pFence, UINT64 Value) override;
 	HRESULT STDMETHODCALLTYPE Wait(ID3D11Fence *pFence, UINT64 Value) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using device_context_impl::_orig;
 	LONG _ref = 1;

@@ -25,7 +25,7 @@
 
 using reshade::d3d12::to_handle;
 
-extern std::shared_mutex g_d3d12_adapter_mutex;
+extern std::recursive_mutex g_dxgi_adapter_mutex;
 
 D3D12Device::D3D12Device(ID3D12Device *original) :
 	device_impl(original)
@@ -54,9 +54,38 @@ D3D12Device::~D3D12Device()
 	_orig->SetPrivateData(__uuidof(D3D12Device), 0, nullptr);
 }
 
-bool D3D12Device::check_and_upgrade_interface(REFIID riid)
+D3D12Device *D3D12Device::wrap(ID3D12Device *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s in D3D12CreateDevice.", reshade::log::iid_to_string(riid).c_str());
+		return nullptr;
+	}
+
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
+	// Direct3D 12 devices are singletons per adapter, so first check if one was already created previously
+	D3D12Device *device_proxy = get_private_pointer_d3dx<D3D12Device>(original);
+	if (device_proxy &&
+		device_proxy->_orig == original)
+		InterlockedIncrement(&device_proxy->_ref);
+	else
+		device_proxy = new D3D12Device(original);
+
+	// Upgrade to the actual interface version requested here
+	device_proxy->check_and_upgrade_interface(riid);
+
+	return device_proxy;
+}
+
+bool D3D12Device::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12Device) ||
 		riid == __uuidof(IUnknown) || // This is the IID_IUnknown identity object
 		riid == __uuidof(ID3D12Object))
 		return true;
@@ -81,11 +110,18 @@ bool D3D12Device::check_and_upgrade_interface(REFIID riid)
 		__uuidof(ID3D12Device16), // {B34A50DD-E102-428F-82A0-82294A27BBE6}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool D3D12Device::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
@@ -193,14 +229,12 @@ HRESULT STDMETHODCALLTYPE D3D12Device::QueryInterface(REFIID riid, void **ppvObj
 }
 ULONG   STDMETHODCALLTYPE D3D12Device::AddRef()
 {
-	const std::unique_lock<std::shared_mutex> lock(g_d3d12_adapter_mutex);
-
 	_orig->AddRef();
 	return InterlockedIncrement(&_ref);
 }
 ULONG   STDMETHODCALLTYPE D3D12Device::Release()
 {
-	const std::unique_lock<std::shared_mutex> lock(g_d3d12_adapter_mutex);
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
 	const ULONG ref = InterlockedDecrement(&_ref);
 	if (ref != 0)
@@ -284,22 +318,12 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandQueue(const D3D12_COMMAND_QU
 	{
 		assert(ppCommandQueue != nullptr);
 
-		const auto command_queue_proxy = new D3D12CommandQueue(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue));
-
-		// Upgrade to the actual interface version requested here
-		if (command_queue_proxy->check_and_upgrade_interface(riid))
+		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue), riid))
 		{
 #if RESHADE_VERBOSE_LOG
 			reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
 #endif
 			*ppCommandQueue = command_queue_proxy;
-		}
-		else // Do not hook object if we do not support the requested interface
-		{
-#if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device::CreateCommandQueue.", reshade::log::iid_to_string(riid).c_str());
-#endif
-			delete command_queue_proxy; // Delete instead of release to keep reference count untouched
 		}
 	}
 #if RESHADE_VERBOSE_LOG
@@ -371,28 +395,14 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandList(UINT nodeMask, D3D12_CO
 		// Ignore video command lists ('ID3D12VideoProcessCommandList', 'ID3D12VideoProcessCommandList', ...) in case they are created with the base 'ID3D12CommandList' interface
 		if (type >= D3D12_COMMAND_LIST_TYPE_DIRECT && type <= D3D12_COMMAND_LIST_TYPE_COPY)
 		{
-			const auto command_list_proxy = new D3D12GraphicsCommandList(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList));
-
-			// Upgrade to the actual interface version requested here (and only hook graphics command lists)
-			if (command_list_proxy->check_and_upgrade_interface(riid))
+			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList), riid))
 			{
 				*ppCommandList = command_list_proxy;
-
-#if RESHADE_ADDON
-				// Same implementation as in 'D3D12GraphicsCommandList::Reset'
-				reshade::invoke_addon_event<reshade::addon_event::reset_command_list>(command_list_proxy);
-#endif
 
 #if RESHADE_ADDON >= 2
 				if (pInitialState != nullptr)
 					reshade::invoke_addon_event<reshade::addon_event::bind_pipeline>(command_list_proxy, reshade::api::pipeline_stage::all, to_handle(pInitialState));
 #endif
-			}
-			else // Do not hook object if we do not support the requested interface
-			{
-				reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device::CreateCommandList.", reshade::log::iid_to_string(riid).c_str());
-
-				delete command_list_proxy; // Delete instead of release to keep reference count untouched
 			}
 		}
 	}
@@ -431,9 +441,6 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateDescriptorHeap(const D3D12_DESCRIPT
 			// Upgrade to the actual interface version requested here
 			if (descriptor_heap_proxy->check_and_upgrade_interface(riid))
 			{
-#if RESHADE_VERBOSE_LOG
-				reshade::log::message(reshade::log::level::debug, "Returning ID3D12DescriptorHeap object %p (%p).", descriptor_heap_proxy, descriptor_heap_proxy->_orig);
-#endif
 				*ppvHeap = descriptor_heap_proxy;
 			}
 			else // Do not hook object if we do not support the requested interface
@@ -1286,22 +1293,9 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandList1(UINT nodeMask, D3D12_C
 		// Ignore video command lists ('ID3D12VideoProcessCommandList', 'ID3D12VideoProcessCommandList', ...) in case they are created with the base 'ID3D12CommandList' interface
 		if (type >= D3D12_COMMAND_LIST_TYPE_DIRECT && type <= D3D12_COMMAND_LIST_TYPE_COPY)
 		{
-			const auto command_list_proxy = new D3D12GraphicsCommandList(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList));
-
-			// Upgrade to the actual interface version requested here (and only hook graphics command lists)
-			if (command_list_proxy->check_and_upgrade_interface(riid))
+			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList), riid))
 			{
 				*ppCommandList = command_list_proxy;
-
-#if RESHADE_ADDON
-				reshade::invoke_addon_event<reshade::addon_event::reset_command_list>(command_list_proxy);
-#endif
-			}
-			else // Do not hook object if we do not support the requested interface or this is a compute command list
-			{
-				reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device4::CreateCommandList1.", reshade::log::iid_to_string(riid).c_str());
-
-				delete command_list_proxy; // Delete instead of release to keep reference count untouched
 			}
 		}
 	}
@@ -1727,22 +1721,12 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandQueue1(const D3D12_COMMAND_Q
 	{
 		assert(ppCommandQueue != nullptr);
 
-		const auto command_queue_proxy = new D3D12CommandQueue(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue));
-
-		// Upgrade to the actual interface version requested here
-		if (command_queue_proxy->check_and_upgrade_interface(riid))
+		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue), riid))
 		{
 #if RESHADE_VERBOSE_LOG
 			reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
 #endif
 			*ppCommandQueue = command_queue_proxy;
-		}
-		else // Do not hook object if we do not support the requested interface
-		{
-#if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device9::CreateCommandQueue1.", reshade::log::iid_to_string(riid).c_str());
-#endif
-			delete command_queue_proxy; // Delete instead of release to keep reference count untouched
 		}
 	}
 #if RESHADE_VERBOSE_LOG

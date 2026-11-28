@@ -16,6 +16,8 @@ public:
 	DXGIDevice(const DXGIDevice &) = delete;
 	DXGIDevice &operator=(const DXGIDevice &) = delete;
 
+	bool check_and_upgrade_interface(REFIID riid);
+
 	#pragma region IDXGIObject
 	HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void **ppParent) override;
 	#pragma endregion
@@ -42,8 +44,6 @@ public:
 	HRESULT STDMETHODCALLTYPE OfferResources1(UINT NumResources, IDXGIResource *const *ppResources, DXGI_OFFER_RESOURCE_PRIORITY Priority, UINT Flags) override;
 	HRESULT STDMETHODCALLTYPE ReclaimResources1(UINT NumResources, IDXGIResource *const *ppResources, DXGI_RECLAIM_RESOURCE_RESULTS *pResults) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	IDXGIDevice1 *_orig;
 	unsigned short _interface_version = 0;

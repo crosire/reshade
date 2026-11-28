@@ -17,6 +17,8 @@ public:
 	D3D12PipelineLibrary(const D3D12PipelineLibrary &) = delete;
 	D3D12PipelineLibrary &operator=(const D3D12PipelineLibrary &) = delete;
 
+	bool check_and_upgrade_interface(REFIID riid);
+
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
 	ULONG   STDMETHODCALLTYPE AddRef() override;
@@ -41,8 +43,6 @@ public:
 	#pragma region ID3D12PipelineLibrary1
 	HRESULT STDMETHODCALLTYPE LoadPipeline(LPCWSTR pName, const D3D12_PIPELINE_STATE_STREAM_DESC *pDesc, REFIID riid, void **ppPipelineState) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	ID3D12PipelineLibrary *_orig;
 	LONG _ref = 1;

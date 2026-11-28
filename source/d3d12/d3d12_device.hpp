@@ -15,10 +15,16 @@ class DECLSPEC_UUID("2523AFF4-978B-4939-BA16-8EE876A4CB2A") D3D12Device final : 
 {
 	friend class D3D12DeviceDownlevel;
 	friend class D3D12DescriptorHeap;
+	friend class D3D12PipelineLibrary;
 
-public:
 	D3D12Device(ID3D12Device *original);
 	~D3D12Device();
+
+public:
+	static D3D12Device *wrap(ID3D12Device *original, REFIID riid = __uuidof(ID3D12Device));
+
+	static bool check_interface(REFIID riid, unsigned short &interface_version);
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -163,8 +169,11 @@ public:
 	HRESULT STDMETHODCALLTYPE CheckFeatureSupport1(D3D12_FEATURE Feature, void *pFeatureSupportData, UINT FeatureSupportDataSize, UINT SDKVersion) override;
 	#pragma endregion
 
-	bool check_and_upgrade_interface(REFIID riid);
+	using device_impl::_orig;
+	LONG _ref = 1;
+	unsigned short _interface_version = 0;
 
+private:
 #if RESHADE_ADDON
 	void invoke_init_resource_event(const reshade::api::resource_desc &desc, reshade::api::resource_usage initial_state, ID3D12Resource *resource);
 #endif
@@ -176,11 +185,6 @@ public:
 	bool invoke_create_and_init_pipeline_layout_event(UINT node_mask, const void *blob, size_t blob_size, ID3D12RootSignature *&root_signature, HRESULT &hr);
 #endif
 
-	using device_impl::_orig;
-	LONG _ref = 1;
-	unsigned short _interface_version = 0;
-
-private:
 	D3D12DeviceDownlevel *_downlevel = nullptr;
 #if RESHADE_ADDON >= 2
 	D3D12DeviceExt *_vkd3d_ext = nullptr;
