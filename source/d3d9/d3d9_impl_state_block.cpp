@@ -66,7 +66,7 @@ void reshade::d3d9::state_block::apply_and_release()
 	}
 
 	// This should technically be captured and applied by the state block already ...
-	// But Steam overlay messes it up somehow and this is neceesary to fix the screen darkening in Portal when the Steam overlay is showing a notification popup and the ReShade overlay is open at the same time
+	// But Steam overlay messes it up somehow and this is necessary to fix the screen darkening in Portal when the Steam overlay is showing a notification popup and the ReShade overlay is open at the same time
 	_device->SetRenderState(D3DRS_SRGBWRITEENABLE, _srgb_write);
 	_device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, _srgb_texture);
 

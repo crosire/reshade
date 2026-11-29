@@ -227,6 +227,8 @@ void Direct3DSwapChain9::on_init(bool resize)
 }
 void Direct3DSwapChain9::on_reset(bool resize)
 {
+	_was_still_drawing_last_frame = false;
+
 	// May be called without a previous call to 'on_init' if a device reset had failed
 	if (_is_initialized)
 	{
@@ -254,9 +256,8 @@ void Direct3DSwapChain9::on_present(const RECT *source_rect, [[maybe_unused]] co
 		return;
 
 	// Also skip when the same frame is presented multiple times
-	if ((flags & D3DPRESENT_DONOTWAIT) != 0 && _was_still_drawing_last_frame)
+	if (_was_still_drawing_last_frame)
 		return;
-	assert(!_was_still_drawing_last_frame);
 
 	assert(_is_initialized);
 

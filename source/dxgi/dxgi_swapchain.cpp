@@ -936,6 +936,8 @@ void DXGISwapChain::on_reset(bool resize)
 {
 	const unique_direct3d_device_lock lock(_direct3d_device, _direct3d_version, _direct3d_version == reshade::api::device_api::d3d12 ? static_cast<D3D12CommandQueue *>(_direct3d_command_queue)->_mutex : _impl_mutex);
 
+	_was_still_drawing_last_frame = false;
+
 	if (_is_initialized)
 	{
 		reshade::reset_effect_runtime(_impl);
@@ -959,9 +961,8 @@ void DXGISwapChain::on_present(UINT flags, [[maybe_unused]] const DXGI_PRESENT_P
 		return;
 
 	// Also skip when the same frame is presented multiple times
-	if ((flags & DXGI_PRESENT_DO_NOT_WAIT) != 0 && _was_still_drawing_last_frame)
+	if (_was_still_drawing_last_frame)
 		return;
-	assert(!_was_still_drawing_last_frame);
 
 	assert(_is_initialized);
 
