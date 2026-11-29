@@ -229,8 +229,8 @@ bool reshade::input::handle_window_message(const void *message_data)
 
 			// No 'WM_CHAR' messages are sent if legacy keyboard messages are disabled, so need to generate text input manually here
 			// Cannot use the ToUnicode function always as it seems to reset dead key state and thus calling it can break subsequent application input, should be fine here though since the application is already explicitly using raw input
-			// Since Windows 10 version 1607 this supports the 0x2 flag, which prevents the keyboard state from being changed, so it is not a problem there anymore either way
-			if (WCHAR ch[3] = {}; (raw_data.data.keyboard.Flags & RI_KEY_BREAK) == 0 && ToUnicode(raw_data.data.keyboard.VKey, raw_data.data.keyboard.MakeCode, input->_keys, ch, 2, 0x2))
+			// Since Windows 10 version 1607 this supports setting bit 2 (0x4) in the flags, which prevents the keyboard state from being changed, so it is not a problem there anymore either way
+			if (WCHAR ch[4] = {}; (raw_data.data.keyboard.Flags & RI_KEY_BREAK) == 0 && ToUnicode(raw_data.data.keyboard.VKey, raw_data.data.keyboard.MakeCode, input->_keys, ch, ARRAYSIZE(ch) - 1, 0x4) > 0)
 				input->_text_input += ch;
 			break;
 		}
