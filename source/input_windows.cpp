@@ -145,7 +145,10 @@ bool reshade::input::handle_window_message(const void *message_data)
 	{
 		// Reroute this raw input message to the window with the most rendering
 		input_window = std::max_element(s_windows.begin(), s_windows.end(),
-			[](auto lhs, auto rhs) { return lhs.second.lock()->_frame_count < rhs.second.lock()->_frame_count; });
+			[](const auto &lhs, const auto &rhs) {
+				const std::shared_ptr<input> lhs_input = lhs.second.lock(), rhs_input = rhs.second.lock();
+				return (lhs_input != nullptr ? lhs_input->_frame_count : 0) < (rhs_input != nullptr ? rhs_input->_frame_count : 0);
+			});
 	}
 
 	if (input_window == s_windows.end())
@@ -349,15 +352,18 @@ void reshade::input::next_frame()
 
 	s_block_mouse.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_mouse_input();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_mouse_input();
 		}));
 	s_block_keyboard.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_keyboard_input();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_keyboard_input();
 		}));
 	s_block_cursor_warping.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_mouse_cursor_warping();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_mouse_cursor_warping();
 		}));
 }
 
@@ -387,7 +393,10 @@ bool reshade::input::is_blocking_any_mouse_input(window_handle target)
 
 		return std::any_of(s_windows.cbegin(), s_windows.cend(),
 			[target](const std::pair<HWND, std::weak_ptr<input>> &input_window) {
-				return !input_window.second.expired() && input_window.first == target && input_window.second.lock()->is_blocking_mouse_input();
+				if (input_window.first != target)
+					return false;
+				const std::shared_ptr<input> input = input_window.second.lock();
+				return input != nullptr && input->is_blocking_mouse_input();
 			});
 	}
 
@@ -401,7 +410,10 @@ bool reshade::input::is_blocking_any_keyboard_input(window_handle target)
 
 		return std::any_of(s_windows.cbegin(), s_windows.cend(),
 			[target](const std::pair<HWND, std::weak_ptr<input>> &input_window) {
-				return !input_window.second.expired() && input_window.first == target && input_window.second.lock()->is_blocking_keyboard_input();
+				if (input_window.first != target)
+					return false;
+				const std::shared_ptr<input> input = input_window.second.lock();
+				return input != nullptr && input->is_blocking_keyboard_input();
 			});
 	}
 
@@ -736,7 +748,7 @@ extern "C" UINT WINAPI HookGetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UIN
 				pData->header.hDevice = nullptr;
 				pData->header.wParam = RIM_INPUTSINK;
 
-				// Zero mouse data, to ensure ignore input is ignored even if 'RIM_INPUTSINK' is not respected
+				// Zero mouse data, to ensure input is ignored even if 'RIM_INPUTSINK' is not respected
 				std::memset(&pData->data.mouse, 0, pData->header.dwSize - sizeof(RAWINPUTHEADER));
 			}
 			break;
