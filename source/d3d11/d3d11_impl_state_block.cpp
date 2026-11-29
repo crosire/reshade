@@ -130,7 +130,7 @@ void reshade::d3d11::state_block::apply_and_release()
 
 	_device_context->VSSetShader(_vs.get(), reinterpret_cast<ID3D11ClassInstance *const *>(_vs_class_instances), _vs_num_class_instances);
 	_device_context->VSSetConstantBuffers(0, ARRAYSIZE(_vs_constant_buffers), reinterpret_cast<ID3D11Buffer *const *>(_vs_constant_buffers));
-	_device_context->VSSetSamplers(0, ARRAYSIZE(_vs_sampler_states), reinterpret_cast<ID3D11SamplerState **>(_vs_sampler_states));
+	_device_context->VSSetSamplers(0, ARRAYSIZE(_vs_sampler_states), reinterpret_cast<ID3D11SamplerState *const *>(_vs_sampler_states));
 	_device_context->VSSetShaderResources(0, ARRAYSIZE(_vs_shader_resources), reinterpret_cast<ID3D11ShaderResourceView *const *>(_vs_shader_resources));
 
 	if (_device_feature_level >= D3D_FEATURE_LEVEL_10_0)
@@ -147,7 +147,7 @@ void reshade::d3d11::state_block::apply_and_release()
 
 	_device_context->PSSetShader(_ps.get(), reinterpret_cast<ID3D11ClassInstance *const *>(_ps_class_instances), _ps_num_class_instances);
 	_device_context->PSSetConstantBuffers(0, ARRAYSIZE(_ps_constant_buffers), reinterpret_cast<ID3D11Buffer *const *>(_ps_constant_buffers));
-	_device_context->PSSetSamplers(0, ARRAYSIZE(_ps_sampler_states), reinterpret_cast<ID3D11SamplerState **>(_ps_sampler_states));
+	_device_context->PSSetSamplers(0, ARRAYSIZE(_ps_sampler_states), reinterpret_cast<ID3D11SamplerState *const *>(_ps_sampler_states));
 	_device_context->PSSetShaderResources(0, ARRAYSIZE(_ps_shader_resources), reinterpret_cast<ID3D11ShaderResourceView *const *>(_ps_shader_resources));
 
 	_device_context->OMSetBlendState(_om_blend_state.get(), _om_blend_factor, _om_sample_mask);
@@ -158,7 +158,7 @@ void reshade::d3d11::state_block::apply_and_release()
 	{
 		_device_context->CSSetShader(_cs.get(), reinterpret_cast<ID3D11ClassInstance *const *>(_cs_class_instances), _cs_num_class_instances);
 		_device_context->CSSetConstantBuffers(0, ARRAYSIZE(_cs_constant_buffers), reinterpret_cast<ID3D11Buffer *const *>(_cs_constant_buffers));
-		_device_context->CSSetSamplers(0, ARRAYSIZE(_cs_sampler_states), reinterpret_cast<ID3D11SamplerState **>(_cs_sampler_states));
+		_device_context->CSSetSamplers(0, ARRAYSIZE(_cs_sampler_states), reinterpret_cast<ID3D11SamplerState *const *>(_cs_sampler_states));
 		_device_context->CSSetShaderResources(0, ARRAYSIZE(_cs_shader_resources), reinterpret_cast<ID3D11ShaderResourceView *const *>(_cs_shader_resources));
 		UINT uav_initial_counts[D3D11_1_UAV_SLOT_COUNT];
 		FillMemory(uav_initial_counts, sizeof(uav_initial_counts), -1); // Keep the current offset

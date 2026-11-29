@@ -2758,6 +2758,8 @@ bool reshade::opengl::device_impl::signal(api::fence fence, uint64_t value)
 	const auto impl = reinterpret_cast<fence_impl *>(fence.handle);
 	if (value < impl->current_value)
 		return false;
+	// Sync objects are looked up via the fence value, so this only works if each signal increments the value by one
+	assert(value == impl->current_value + 1);
 	impl->current_value = value;
 
 	GLsync &sync_object = impl->sync_objects[value % std::size(impl->sync_objects)];

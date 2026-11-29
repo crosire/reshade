@@ -1270,13 +1270,15 @@ uint64_t reshade::d3d10::device_impl::get_completed_fence_value(api::fence fence
 
 bool reshade::d3d10::device_impl::wait(api::fence fence, uint64_t value, uint64_t timeout)
 {
-	DWORD timeout_ms = (timeout == UINT64_MAX) ? INFINITE : (timeout / 1000000) & 0xFFFFFFFF;
+	const DWORD timeout_ms = (timeout == UINT64_MAX) ? INFINITE : (timeout / 1000000) & 0xFFFFFFFF;
 
 	if (fence.handle & 1)
 	{
 		const auto impl = reinterpret_cast<fence_impl *>(fence.handle ^ 1);
 		if (value > impl->current_value)
 			return false;
+
+		const ULONGLONG start_time = GetTickCount64();
 
 		while (true)
 		{
@@ -1286,12 +1288,9 @@ bool reshade::d3d10::device_impl::wait(api::fence fence, uint64_t value, uint64_
 			if (hr != S_FALSE)
 				break;
 
-			if (timeout_ms != INFINITE)
-			{
-				if (timeout_ms == 0)
-					break;
-				timeout_ms -= 1;
-			}
+			// Measure elapsed time, since 'Sleep' may sleep longer than requested
+			if (timeout_ms != INFINITE && (GetTickCount64() - start_time) >= timeout_ms)
+				break;
 
 			Sleep(1);
 		}
@@ -1315,6 +1314,8 @@ bool reshade::d3d10::device_impl::signal(api::fence fence, uint64_t value)
 		const auto impl = reinterpret_cast<fence_impl *>(fence.handle ^ 1);
 		if (value < impl->current_value)
 			return false;
+		// Event queries are looked up via the fence value, so this only works if each signal increments the value by one
+		assert(value == impl->current_value + 1);
 		impl->current_value = value;
 
 		impl->event_queries[value % std::size(impl->event_queries)]->End();

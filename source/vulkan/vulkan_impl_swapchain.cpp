@@ -16,6 +16,8 @@ reshade::vulkan::swapchain_impl::swapchain_impl(device_impl *device, VkSwapchain
 	_hwnd(hwnd)
 {
 	_create_info.pNext = nullptr;
+	_create_info.pQueueFamilyIndices = nullptr;
+	_create_info.oldSwapchain = VK_NULL_HANDLE;
 
 	assert(create_info.imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 }

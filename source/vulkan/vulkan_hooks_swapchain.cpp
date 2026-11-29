@@ -285,6 +285,8 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 		swapchain_impl->_orig = *pSwapchain;
 		swapchain_impl->_create_info = create_info;
 		swapchain_impl->_create_info.pNext = nullptr; // Clear out structure chain pointer, since it becomes invalid once leaving the current scope
+		swapchain_impl->_create_info.pQueueFamilyIndices = nullptr;
+		swapchain_impl->_create_info.oldSwapchain = VK_NULL_HANDLE;
 		swapchain_impl->_hwnd = hwnd;
 	}
 

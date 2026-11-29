@@ -41,7 +41,7 @@ bool D3D12PipelineLibrary::check_and_upgrade_interface(REFIID riid)
 			if (FAILED(_orig->QueryInterface(riid, reinterpret_cast<void **>(&new_interface))))
 				return false;
 #if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::debug, "Upgrading ID3D12PipelineLibrary%u object %p to ID3D12PipelineLibrary%u.", _interface_version, this, version);
+			reshade::log::message(reshade::log::level::debug, "Upgrading ID3D12PipelineLibrary%u object %p to ID3D12PipelineLibrary%hu.", _interface_version, this, version);
 #endif
 			_orig->Release();
 			_orig = static_cast<ID3D12PipelineLibrary *>(new_interface);

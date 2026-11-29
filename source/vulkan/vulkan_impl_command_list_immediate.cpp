@@ -115,8 +115,11 @@ reshade::vulkan::command_list_immediate_impl::~command_list_immediate_impl()
 	for (VkSemaphore semaphore : _cmd_semaphores)
 		vk.DestroySemaphore(_device->_orig, semaphore, nullptr);
 
-	vk.FreeCommandBuffers(_device->_orig, _cmd_pool, NUM_COMMAND_FRAMES, _cmd_buffers);
-	vk.DestroyCommandPool(_device->_orig, _cmd_pool, nullptr);
+	if (_cmd_pool != VK_NULL_HANDLE)
+	{
+		vk.FreeCommandBuffers(_device->_orig, _cmd_pool, NUM_COMMAND_FRAMES, _cmd_buffers);
+		vk.DestroyCommandPool(_device->_orig, _cmd_pool, nullptr);
+	}
 
 	// Signal to 'command_list_impl' destructor that this is an immediate command list
 	_orig = VK_NULL_HANDLE;
@@ -278,8 +281,7 @@ bool reshade::vulkan::command_list_immediate_impl::flush(VkSubmitInfo *wait_sema
 			submit_info.pNext = &timeline_semaphore_info;
 		}
 
-		if (wait_semaphore_info->waitSemaphoreCount != 0 ||
-			wait_semaphore_info->signalSemaphoreCount != 0) // Handle case where this is called from 'command_queue_impl::signal'
+		if (wait_semaphore_info->waitSemaphoreCount != 0)
 		{
 			submit_info.signalSemaphoreCount = 1;
 			submit_info.pSignalSemaphores = &_cmd_semaphores[_cmd_index];

@@ -170,6 +170,8 @@ bool reshade::vulkan::command_queue_impl::wait(api::fence fence, uint64_t value)
 }
 bool reshade::vulkan::command_queue_impl::signal(api::fence fence, uint64_t value)
 {
+	flush_immediate_command_list();
+
 	const VkSemaphore signal_semaphore = (VkSemaphore)fence.handle;
 
 	VkTimelineSemaphoreSubmitInfo signal_semaphore_info { VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO };
@@ -179,8 +181,6 @@ bool reshade::vulkan::command_queue_impl::signal(api::fence fence, uint64_t valu
 	VkSubmitInfo submit_info { VK_STRUCTURE_TYPE_SUBMIT_INFO, &signal_semaphore_info };
 	submit_info.signalSemaphoreCount = 1;
 	submit_info.pSignalSemaphores = &signal_semaphore;
-
-	flush_immediate_command_list(&submit_info);
 
 	return vk.QueueSubmit(_orig, 1, &submit_info, VK_NULL_HANDLE) == VK_SUCCESS;
 }
