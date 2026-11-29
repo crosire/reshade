@@ -7,7 +7,15 @@
 #include "d3d11on12_device.hpp"
 #include "d3d12/d3d12_device.hpp"
 #include "d3d12/d3d12_command_queue.hpp"
+#include "d3d11_impl_type_convert.hpp"
+#include "d3d12/d3d12_impl_type_convert.hpp"
 #include "dll_log.hpp"
+#if RESHADE_ADDON
+#include "com_utils.hpp"
+#include "addon_manager.hpp"
+#endif
+
+using reshade::d3d11::to_handle;
 
 D3D11On12Device::D3D11On12Device(D3D11Device *device_11, D3D12Device *device_12, ID3D11On12Device *original) :
 	_orig(original),
@@ -81,7 +89,73 @@ ULONG   STDMETHODCALLTYPE D3D11On12Device::Release()
 
 HRESULT STDMETHODCALLTYPE D3D11On12Device::CreateWrappedResource(IUnknown *pResource12, const D3D11_RESOURCE_FLAGS *pFlags11, D3D12_RESOURCE_STATES InState, D3D12_RESOURCE_STATES OutState, REFIID riid, void **ppResource11)
 {
-	return _orig->CreateWrappedResource(pResource12, pFlags11, InState, OutState, riid, ppResource11);
+	const HRESULT hr = _orig->CreateWrappedResource(pResource12, pFlags11, InState, OutState, riid, ppResource11);
+	if (SUCCEEDED(hr))
+	{
+		assert(ppResource11 != nullptr && *ppResource11 != nullptr);
+
+#if RESHADE_ADDON
+		// The object may be an 'IDXGIResource' interface, which is a different pointer than 'ID3D11Resource', so need to query it first
+		ID3D11Resource *resource = nullptr;
+		reshade::api::resource_desc desc;
+
+		if (com_ptr<ID3D11Buffer> buffer_resource;
+			SUCCEEDED(static_cast<IUnknown *>(*ppResource11)->QueryInterface(&buffer_resource)))
+		{
+			D3D11_BUFFER_DESC internal_desc;
+			buffer_resource->GetDesc(&internal_desc);
+			desc = reshade::d3d11::convert_resource_desc(internal_desc);
+			resource = buffer_resource.get();
+		}
+		else
+		if (com_ptr<ID3D11Texture1D> texture1d_resource;
+			SUCCEEDED(static_cast<IUnknown *>(*ppResource11)->QueryInterface(&texture1d_resource)))
+		{
+			D3D11_TEXTURE1D_DESC internal_desc;
+			texture1d_resource->GetDesc(&internal_desc);
+			desc = reshade::d3d11::convert_resource_desc(internal_desc);
+			resource = texture1d_resource.get();
+		}
+		else
+		if (com_ptr<ID3D11Texture2D> texture2d_resource;
+			SUCCEEDED(static_cast<IUnknown *>(*ppResource11)->QueryInterface(&texture2d_resource)))
+		{
+			D3D11_TEXTURE2D_DESC internal_desc;
+			texture2d_resource->GetDesc(&internal_desc);
+			desc = reshade::d3d11::convert_resource_desc(internal_desc);
+			resource = texture2d_resource.get();
+		}
+		else
+		if (com_ptr<ID3D11Texture3D> texture3d_resource;
+			SUCCEEDED(static_cast<IUnknown *>(*ppResource11)->QueryInterface(&texture3d_resource)))
+		{
+			D3D11_TEXTURE3D_DESC internal_desc;
+			texture3d_resource->GetDesc(&internal_desc);
+			desc = reshade::d3d11::convert_resource_desc(internal_desc);
+			resource = texture3d_resource.get();
+		}
+
+		if (resource != nullptr)
+		{
+			reshade::invoke_addon_event<reshade::addon_event::init_resource>(_parent_device_11, desc, nullptr, reshade::d3d12::convert_resource_states_to_usage(InState), to_handle(resource));
+
+			if (reshade::has_addon_event<reshade::addon_event::destroy_resource>())
+			{
+				register_destruction_callback_d3dx(resource, [device = _parent_device_11, resource]() {
+					reshade::invoke_addon_event<reshade::addon_event::destroy_resource>(device, to_handle(resource));
+				});
+			}
+		}
+#endif
+	}
+#if RESHADE_VERBOSE_LOG
+	else
+	{
+		reshade::log::message(reshade::log::level::warning, "ID3D11On12Device::CreateWrappedResource failed with error code %s.", reshade::log::hr_to_string(hr).c_str());
+	}
+#endif
+
+	return hr;
 }
 void    STDMETHODCALLTYPE D3D11On12Device::ReleaseWrappedResources(ID3D11Resource *const *ppResources, UINT NumResources)
 {
