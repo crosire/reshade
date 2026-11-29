@@ -118,9 +118,10 @@ namespace reshade
 		/// Registers a window using raw input with the input manager.
 		/// </summary>
 		/// <param name="window">Window handle of the target window.</param>
-		/// <param name="no_legacy_keyboard"><c>true</c> if 'RIDEV_NOLEGACY' is set for the keyboard device, <c>false</c> otherwise.</param>
-		/// <param name="no_legacy_mouse"><c>true</c> if 'RIDEV_NOLEGACY' is set for the mouse device, <c>false</c> otherwise.</param>
-		static void register_window_with_raw_input(window_handle window, bool no_legacy_keyboard, bool no_legacy_mouse);
+		/// <param name="keyboard"><c>true</c> if this registration is for the keyboard device, <c>false</c> otherwise.</param>
+		/// <param name="mouse"><c>true</c> if this registration is for the mouse device, <c>false</c> otherwise.</param>
+		/// <param name="no_legacy"><c>true</c> if 'RIDEV_NOLEGACY' is set, <c>false</c> otherwise.</param>
+		static void register_window_with_raw_input(window_handle window, bool keyboard, bool mouse, bool no_legacy);
 		/// <summary>
 		/// Registers a window using normal input window messages with the input manager.
 		/// </summary>

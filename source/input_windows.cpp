@@ -50,19 +50,19 @@ bool reshade::input::is_keyboard_layout_german()
 	return LOBYTE(GetKeyboardLayout(0)) == LANG_GERMAN;
 }
 
-void reshade::input::register_window_with_raw_input(window_handle window, bool no_legacy_keyboard, bool no_legacy_mouse)
+void reshade::input::register_window_with_raw_input(window_handle window, bool keyboard, bool mouse, bool no_legacy)
 {
+	unsigned int mask = (keyboard ? 0x1u : 0u) | (mouse ? 0x2u : 0u);
 	if (is_uwp_app()) // UWP apps never use legacy input messages
-		no_legacy_keyboard = no_legacy_mouse = true;
+		mask = 0x3u, no_legacy = true;
 
 	assert(window != nullptr);
 
 	const std::unique_lock<std::shared_mutex> lock(s_windows_mutex);
 
-	const auto flags = (no_legacy_keyboard ? 0x1u : 0u) | (no_legacy_mouse ? 0x2u : 0u);
-	const auto insert = s_raw_input_windows.emplace(static_cast<HWND>(window), flags);
-
-	if (!insert.second) insert.first->second |= flags;
+	// A new registration for a device replaces the previous one (e.g. when the application toggles the 'RIDEV_NOLEGACY' flag)
+	unsigned int &no_legacy_flags = s_raw_input_windows[static_cast<HWND>(window)];
+	no_legacy_flags = no_legacy ? (no_legacy_flags | mask) : (no_legacy_flags & ~mask);
 }
 
 std::shared_ptr<reshade::input> reshade::input::register_window(window_handle window)
@@ -124,6 +124,8 @@ bool reshade::input::handle_window_message(const void *message_data)
 	// Look up the window in the list of known input windows
 	auto input_window = s_windows.find(details.hwnd);
 	const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
+	// Copy flags, since the raw input windows list may be modified after the lock is released below
+	const unsigned int raw_input_flags = (raw_input_window != s_raw_input_windows.end()) ? raw_input_window->second : 0;
 
 	if (input_window == s_windows.end())
 	{
@@ -184,7 +186,7 @@ bool reshade::input::handle_window_message(const void *message_data)
 		case RIM_TYPEMOUSE:
 			is_mouse_message = true;
 
-			if (raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x2) == 0)
+			if ((raw_input_flags & 0x2) == 0)
 				break; // Input is already handled (since legacy mouse messages are enabled), so nothing to do here
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
@@ -222,7 +224,7 @@ bool reshade::input::handle_window_message(const void *message_data)
 			if (input->is_blocking_keyboard_input() && (raw_data.data.keyboard.Flags & RI_KEY_BREAK) != 0 && raw_data.data.keyboard.VKey < 0xFF && (input->_keys[raw_data.data.keyboard.VKey] & 0x04) == 0)
 				is_keyboard_message = false;
 
-			if (raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x1) == 0)
+			if ((raw_input_flags & 0x1) == 0)
 				break; // Input is already handled by 'WM_KEYDOWN' and friends (since legacy keyboard messages are enabled), so nothing to do here
 
 			// Filter out prefix messages without a key code
@@ -616,7 +618,7 @@ extern "C" BOOL WINAPI HookRegisterRawInputDevices(PCRAWINPUTDEVICE pRawInputDev
 		if (device.usUsagePage != 1 || device.hwndTarget == nullptr)
 			continue;
 
-		reshade::input::register_window_with_raw_input(device.hwndTarget, device.usUsage == 0x06 && (device.dwFlags & RIDEV_NOLEGACY) != 0, device.usUsage == 0x02 && (device.dwFlags & RIDEV_NOLEGACY) != 0);
+		reshade::input::register_window_with_raw_input(device.hwndTarget, device.usUsage == 0x06, device.usUsage == 0x02, (device.dwFlags & RIDEV_NOLEGACY) != 0);
 	}
 
 	static const auto trampoline = reshade::hooks::call(HookRegisterRawInputDevices);
