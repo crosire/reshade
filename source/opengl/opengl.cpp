@@ -370,20 +370,17 @@ static void update_framebuffer_object(GLenum target, GLuint framebuffer = 0)
 	if (!reshade::has_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>())
 		return;
 
-	uint32_t count = 0;
+	uint32_t count = default_attachment != 0 ? 1 : 0;
 	reshade::api::resource_view rtvs[8], dsv;
-	if (default_attachment != 0)
+	rtvs[0] = default_attachment;
+	for (uint32_t i = 1; i < 8; ++i)
 	{
-		rtvs[0] = default_attachment;
-		for (count = 1; count < 8; ++count)
-		{
-			rtvs[count] = device->get_framebuffer_attachment(framebuffer, GL_COLOR, count);
-			if (rtvs[count] == 0)
-				break;
-		}
+		rtvs[i] = device->get_framebuffer_attachment(framebuffer, GL_COLOR, i);
+		if (rtvs[i] != 0)
+			count = i + 1;
 	}
 
-	dsv = device->get_framebuffer_attachment(framebuffer, GL_DEPTH_STENCIL, 0);
+	dsv = device->get_framebuffer_attachment(framebuffer, GL_DEPTH_STENCIL);
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(g_opengl_context, count, rtvs, dsv);
 }
@@ -451,7 +448,7 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 		GLint src_fbo = 0;
 		gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &src_fbo);
 
-		src = device->get_resource_from_view(device->get_framebuffer_attachment(src_fbo, GL_COLOR, src_object - GL_COLOR_ATTACHMENT0));
+		src = device->get_resource_from_view(device->get_framebuffer_attachment(src_fbo, src_object));
 	}
 
 	uint32_t src_subresource = src_level;
@@ -465,7 +462,7 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 		GLint dst_fbo = 0;
 		gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dst_fbo);
 
-		dst = device->get_resource_from_view(device->get_framebuffer_attachment(dst_fbo, GL_COLOR, dst_object - GL_COLOR_ATTACHMENT0));
+		dst = device->get_resource_from_view(device->get_framebuffer_attachment(dst_fbo, dst_object));
 	}
 
 	uint32_t dst_subresource = dst_level;
@@ -831,7 +828,7 @@ extern "C" void APIENTRY glClear(GLbitfield mask)
 			GLfloat color_value[4] = {};
 			gl.GetFloatv(GL_COLOR_CLEAR_VALUE, color_value);
 
-			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask, 0);
+			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask);
 			if (view != 0 &&
 				reshade::invoke_addon_event<reshade::addon_event::clear_render_target_view>(g_opengl_context, view, color_value, 0, nullptr))
 				mask ^= current_mask;
@@ -843,7 +840,7 @@ extern "C" void APIENTRY glClear(GLbitfield mask)
 			GLint   stencil_value = 0;
 			gl.GetIntegerv(GL_STENCIL_CLEAR_VALUE, &stencil_value);
 
-			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask, 0);
+			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask);
 			if (view != 0 &&
 				reshade::invoke_addon_event<reshade::addon_event::clear_depth_stencil_view>(g_opengl_context, view, mask & GL_DEPTH_BUFFER_BIT ? &depth_value : nullptr, mask & GL_STENCIL_BUFFER_BIT ? reinterpret_cast<const uint8_t *>(&stencil_value) : nullptr, 0, nullptr))
 				mask ^= current_mask;
@@ -2785,8 +2782,8 @@ void APIENTRY glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint src
 			if ((mask & flag) != flag)
 				continue;
 
-			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(src_fbo, flag, 0);
-			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(dst_fbo, flag, 0);
+			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(src_fbo, flag == GL_COLOR_BUFFER_BIT ? GL_READ_BUFFER : flag);
+			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(dst_fbo, flag);
 			// Buffers that do not exist in both framebuffers are ignored
 			if (src_view == 0 || dst_view == 0)
 				continue;
@@ -4683,8 +4680,8 @@ void APIENTRY glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuf
 			if ((mask & flag) != flag)
 				continue;
 
-			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(readFramebuffer, flag, 0);
-			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(drawFramebuffer, flag, 0);
+			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(readFramebuffer, flag == GL_COLOR_BUFFER_BIT ? GL_READ_BUFFER : flag);
+			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(drawFramebuffer, flag);
 			// Buffers that do not exist in both framebuffers are ignored
 			if (src_view == 0 || dst_view == 0)
 				continue;

@@ -1480,7 +1480,7 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 	{
 		if (index == 0)
 		{
-			if (type == GL_COLOR || type == GL_COLOR_BUFFER_BIT)
+			if (type == GL_COLOR || type == GL_COLOR_BUFFER_BIT || type == GL_READ_BUFFER || type == GL_DRAW_BUFFER)
 				return make_resource_view_handle(GL_FRAMEBUFFER_DEFAULT, GL_BACK);
 
 			if (_default_depth_format != api::format::unknown)
@@ -1490,12 +1490,24 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 		return { 0 };
 	}
 
-	GLenum attachment;
+	GLuint prev_binding = 0;
+	GLenum attachment = type;
 	switch (type)
 	{
+	case GL_READ_BUFFER:
+	case GL_DRAW_BUFFER:
 	case GL_COLOR:
 	case GL_COLOR_BUFFER_BIT:
-		attachment = GL_COLOR_ATTACHMENT0 + index;
+		gl.GetIntegerv(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_DRAW_FRAMEBUFFER_BINDING, reinterpret_cast<GLint *>(&prev_binding));
+		if (fbo != prev_binding)
+			gl.BindFramebuffer(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER, fbo);
+		gl.GetIntegerv(type == GL_READ_BUFFER ? GL_READ_BUFFER : GL_DRAW_BUFFER0 + index, reinterpret_cast<GLint *>(&attachment));
+		if (fbo != prev_binding)
+			gl.BindFramebuffer(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER, prev_binding);
+		[[fallthrough]];
+	default:
+		if (attachment < GL_COLOR_ATTACHMENT0 || attachment > GL_COLOR_ATTACHMENT31)
+			return { 0 };
 		break;
 	case GL_DEPTH:
 	case GL_DEPTH_BUFFER_BIT:
@@ -1510,8 +1522,6 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 		// Only return the depth attachment in case there are different depth and stencil attachments, since calling 'glGetNamedFramebufferAttachmentParameteriv' with 'GL_DEPTH_STENCIL_ATTACHMENT' would fail in that case
 		attachment = GL_DEPTH_ATTACHMENT;
 		break;
-	default:
-		return { 0 };
 	}
 
 	GLenum target = GL_NONE, object = 0;
@@ -1549,7 +1559,6 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 	}
 	else
 	{
-		GLuint prev_binding = 0;
 		gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, reinterpret_cast<GLint *>(&prev_binding));
 		// Must not bind framebuffer again if this was called from 'glBindFramebuffer' hook, or else black screen occurs in Jak Project for some reason
 		if (fbo != prev_binding)

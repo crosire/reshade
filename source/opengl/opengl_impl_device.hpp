@@ -54,7 +54,7 @@ namespace reshade::opengl
 
 		uint64_t get_resource_view_gpu_address(api::resource_view) const final { return 0; }
 
-		api::resource_view get_framebuffer_attachment(GLuint framebuffer, GLenum type, uint32_t index) const;
+		api::resource_view get_framebuffer_attachment(GLuint framebuffer, GLenum type, uint32_t index = 0) const;
 
 		bool map_buffer_region(api::resource resource, uint64_t offset, uint64_t size, api::map_access access, void **out_data) final;
 		void unmap_buffer_region(api::resource resource) final;
