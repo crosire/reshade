@@ -9,7 +9,9 @@
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "com_utils.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include <intrin.h> // _ReturnAddress
 
 using reshade::d3d10::to_handle;
@@ -353,6 +355,9 @@ void    STDMETHODCALLTYPE D3D10Device::OMSetBlendState(ID3D10BlendState *pBlendS
 #if RESHADE_ADDON >= 2
 	reshade::invoke_addon_event<reshade::addon_event::bind_pipeline>(this, reshade::api::pipeline_stage::output_merger, to_handle(pBlendState));
 
+	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
+		return;
+
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::blend_constant, reshade::api::dynamic_state::sample_mask };
 	const uint32_t values[2] = {
 		(BlendFactor == nullptr) ? 0xFFFFFFFF : // Default blend factor is { 1, 1, 1, 1 }, see D3D10_DEFAULT_BLEND_FACTOR_*
@@ -397,7 +402,7 @@ void    STDMETHODCALLTYPE D3D10Device::SOSetTargets(UINT NumBuffers, ID3D10Buffe
 
 	temp_mem<uint64_t, D3D10_SO_BUFFER_SLOT_COUNT> offsets_64(NumBuffers);
 	for (UINT i = 0; i < NumBuffers; ++i)
-		offsets_64[i] = pOffsets[i];
+		offsets_64[i] = (pOffsets != nullptr && pOffsets[i] != UINT_MAX) ? pOffsets[i] : UINT64_MAX; // Append by default
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_stream_output_buffers>(this, 0, NumBuffers, buffer_handles, offsets_64.p, nullptr, nullptr, nullptr);
 #endif
@@ -474,7 +479,8 @@ void    STDMETHODCALLTYPE D3D10Device::CopySubresourceRegion(ID3D10Resource *pDs
 		}
 		else
 		{
-			const bool use_dst_box = DstX != 0 || DstY != 0 || DstZ != 0;
+			// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+			const bool use_dst_box = pSrcBox != nullptr || DstX != 0 || DstY != 0 || DstZ != 0;
 			reshade::api::subresource_box dst_box;
 
 			if (use_dst_box)
@@ -764,6 +770,7 @@ void    STDMETHODCALLTYPE D3D10Device::ClearState()
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_index_buffer>(this, reshade::api::resource {}, 0, 0);
 	reshade::invoke_addon_event<reshade::addon_event::bind_vertex_buffers>(this, 0, D3D10_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), reinterpret_cast<const uint32_t *>(null_objects));
+	reshade::invoke_addon_event<reshade::addon_event::bind_stream_output_buffers>(this, 0, D3D10_SO_BUFFER_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), nullptr, nullptr, nullptr);
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(this, D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<const reshade::api::resource_view *>(null_objects), reshade::api::resource_view {});
 
@@ -1456,7 +1463,8 @@ HRESULT STDMETHODCALLTYPE D3D10Device::CreateBlendState(const D3D10_BLEND_DESC *
 
 		if (reshade::has_addon_event<reshade::addon_event::destroy_pipeline>() &&
 			// Do not register destruction callback for default blend state, since it is only destroyed during final device release, after 'destroy_device' event has already been called
-			std::memcmp(pBlendStateDesc, &default_blend_desc, sizeof(D3D10_BLEND_DESC)) != 0)
+			// Compare the description of the created object, since the runtime ignores some fields and returns the same object for equivalent descriptions
+			(pipeline->GetDesc(&internal_desc), std::memcmp(&internal_desc, &default_blend_desc, sizeof(D3D10_BLEND_DESC)) != 0))
 		{
 			register_destruction_callback_d3dx(pipeline, [this, pipeline]() {
 				reshade::invoke_addon_event<reshade::addon_event::destroy_pipeline>(this, to_handle(pipeline));
@@ -1524,8 +1532,9 @@ HRESULT STDMETHODCALLTYPE D3D10Device::CreateDepthStencilState(const D3D10_DEPTH
 		reshade::invoke_addon_event<reshade::addon_event::init_pipeline>(this, _global_pipeline_layout, static_cast<uint32_t>(std::size(subobjects)), subobjects, to_handle(pipeline));
 
 		if (reshade::has_addon_event<reshade::addon_event::destroy_pipeline>() &&
-			// Do not register destruction callback for default blend state, since it is only destroyed during final device release, after 'destroy_device' event has already been called
-			std::memcmp(pDepthStencilDesc, &default_depth_stencil_desc, sizeof(D3D10_DEPTH_STENCIL_DESC)) != 0)
+			// Do not register destruction callback for default depth-stencil state, since it is only destroyed during final device release, after 'destroy_device' event has already been called
+			// Compare the description of the created object, since the runtime ignores some fields and returns the same object for equivalent descriptions
+			(pipeline->GetDesc(&internal_desc), std::memcmp(&internal_desc, &default_depth_stencil_desc, sizeof(D3D10_DEPTH_STENCIL_DESC)) != 0))
 		{
 			register_destruction_callback_d3dx(pipeline, [this, pipeline]() {
 				reshade::invoke_addon_event<reshade::addon_event::destroy_pipeline>(this, to_handle(pipeline));
@@ -1596,7 +1605,7 @@ HRESULT STDMETHODCALLTYPE D3D10Device::CreateRasterizerState(const D3D10_RASTERI
 
 		if (reshade::has_addon_event<reshade::addon_event::destroy_pipeline>() &&
 			// Do not register destruction callback for default rasterizer state, since it is only destroyed during final device release, after 'destroy_device' event has already been called
-			std::memcmp(pRasterizerDesc, &default_rasterizer_desc, sizeof(D3D10_RASTERIZER_DESC)) != 0)
+			(pipeline->GetDesc(&internal_desc), std::memcmp(&internal_desc, &default_rasterizer_desc, sizeof(D3D10_RASTERIZER_DESC)) != 0))
 		{
 			register_destruction_callback_d3dx(pipeline, [this, pipeline]() {
 				reshade::invoke_addon_event<reshade::addon_event::destroy_pipeline>(this, to_handle(pipeline));
@@ -1854,7 +1863,8 @@ HRESULT STDMETHODCALLTYPE D3D10Device::CreateBlendState1(const D3D10_BLEND_DESC1
 
 		if (reshade::has_addon_event<reshade::addon_event::destroy_pipeline>() &&
 			// Do not register destruction callback for default blend state, since it is only destroyed during final device release, after 'destroy_device' event has already been called
-			std::memcmp(pBlendStateDesc, &default_blend_desc, sizeof(D3D10_BLEND_DESC1)) != 0)
+			// Compare the description of the created object, since the runtime ignores some fields and returns the same object for equivalent descriptions (other render targets are the same as the first when independent blending is disabled)
+			(pipeline->GetDesc1(&internal_desc), std::memcmp(&internal_desc, &default_blend_desc, offsetof(D3D10_BLEND_DESC1, RenderTarget[1])) != 0))
 		{
 			register_destruction_callback_d3dx(pipeline, [this, pipeline]() {
 				reshade::invoke_addon_event<reshade::addon_event::destroy_pipeline>(this, to_handle(pipeline));

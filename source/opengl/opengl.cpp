@@ -8,7 +8,9 @@
 #include "opengl_impl_type_convert.hpp"
 #include "opengl_hooks.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include <cstring> // std::memset, std::strlen
 
 #define gl static_cast<reshade::opengl::device_impl *>(g_opengl_context->get_device())->_dispatch_table
@@ -368,20 +370,17 @@ static void update_framebuffer_object(GLenum target, GLuint framebuffer = 0)
 	if (!reshade::has_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>())
 		return;
 
-	uint32_t count = 0;
+	uint32_t count = default_attachment != 0 ? 1 : 0;
 	reshade::api::resource_view rtvs[8], dsv;
-	if (default_attachment != 0)
+	rtvs[0] = default_attachment;
+	for (uint32_t i = 1; i < 8; ++i)
 	{
-		rtvs[0] = default_attachment;
-		for (count = 1; count < 8; ++count)
-		{
-			rtvs[count] = device->get_framebuffer_attachment(framebuffer, GL_COLOR, count);
-			if (rtvs[count] == 0)
-				break;
-		}
+		rtvs[i] = device->get_framebuffer_attachment(framebuffer, GL_COLOR, i);
+		if (rtvs[i] != 0)
+			count = i + 1;
 	}
 
-	dsv = device->get_framebuffer_attachment(framebuffer, GL_DEPTH_STENCIL, 0);
+	dsv = device->get_framebuffer_attachment(framebuffer, GL_DEPTH_STENCIL);
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(g_opengl_context, count, rtvs, dsv);
 }
@@ -441,24 +440,34 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 			gl.GetTextureParameteriv(dst_object, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&dst_target));
 	}
 
-	reshade::api::resource src = reshade::opengl::make_resource_handle(src_target, src_object);
+	reshade::api::resource src = reshade::opengl::make_resource_handle(src_target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && src_target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z ? GL_TEXTURE_CUBE_MAP : src_target, src_object);
+
 	// Check if this is actually referencing the default framebuffer, or really an attachment of a framebuffer object
 	if (src_target == GL_FRAMEBUFFER_DEFAULT && (src_object >= GL_COLOR_ATTACHMENT0 && src_object <= GL_COLOR_ATTACHMENT31))
 	{
 		GLint src_fbo = 0;
 		gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &src_fbo);
 
-		src = device->get_resource_from_view(device->get_framebuffer_attachment(src_fbo, GL_COLOR, src_object - GL_COLOR_ATTACHMENT0));
+		src = device->get_resource_from_view(device->get_framebuffer_attachment(src_fbo, src_object));
 	}
 
-	reshade::api::resource dst = reshade::opengl::make_resource_handle(dst_target, dst_object);
+	uint32_t src_subresource = src_level;
+	if (src_target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && src_target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+		src_subresource += (src_target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) * device->get_resource_desc(src).texture.levels;
+
+	reshade::api::resource dst = reshade::opengl::make_resource_handle(dst_target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && dst_target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z ? GL_TEXTURE_CUBE_MAP : dst_target, dst_object);
+
 	if (dst_target == GL_FRAMEBUFFER_DEFAULT && (dst_object >= GL_COLOR_ATTACHMENT0 && dst_object <= GL_COLOR_ATTACHMENT31))
 	{
 		GLint dst_fbo = 0;
 		gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dst_fbo);
 
-		dst = device->get_resource_from_view(device->get_framebuffer_attachment(dst_fbo, GL_COLOR, dst_object - GL_COLOR_ATTACHMENT0));
+		dst = device->get_resource_from_view(device->get_framebuffer_attachment(dst_fbo, dst_object));
 	}
+
+	uint32_t dst_subresource = dst_level;
+	if (dst_target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && dst_target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+		dst_subresource += (dst_target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) * device->get_resource_desc(dst).texture.levels;
 
 	assert(x >= 0 && y >= 0 && z >= 0 && xoffset >= 0 && yoffset >= 0 && zoffset >= 0 && width >= 0 && height >= 0 && depth >= 0);
 
@@ -479,7 +488,7 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 		static_cast<uint32_t>(zoffset + depth)
 	};
 
-	return reshade::invoke_addon_event<reshade::addon_event::copy_texture_region>(g_opengl_context, src, src_level, &src_box, dst, dst_level, &dst_box,
+	return reshade::invoke_addon_event<reshade::addon_event::copy_texture_region>(g_opengl_context, src, src_subresource, &src_box, dst, dst_subresource, &dst_box,
 		(filter == GL_NONE || filter == GL_NEAREST) ? reshade::api::filter_mode::min_mag_mip_point : reshade::api::filter_mode::min_mag_mip_linear);
 }
 static bool update_buffer_region(GLenum target, GLuint object, GLintptr offset, GLsizeiptr size, const void *data)
@@ -520,9 +529,9 @@ static bool update_texture_region(GLenum target, GLuint object, GLint level, GLi
 
 	const reshade::api::resource_desc desc = device->get_resource_desc(dst);
 
-	GLuint subresource = level;
+	uint32_t dst_subresource = level;
 	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
-		subresource += (target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) * desc.texture.levels;
+		dst_subresource += (target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) * desc.texture.levels;
 
 	assert(xoffset >= 0 && yoffset >= 0 && zoffset >= 0 && width >= 0 && height >= 0 && depth >= 0);
 
@@ -544,7 +553,7 @@ static bool update_texture_region(GLenum target, GLuint object, GLint level, GLi
 		if (!data)
 			return false;
 
-		return reshade::invoke_addon_event<reshade::addon_event::update_texture_region>(device, *data, dst, subresource, &dst_box);
+		return reshade::invoke_addon_event<reshade::addon_event::update_texture_region>(device, *data, dst, dst_subresource, &dst_box);
 	}
 	else
 	{
@@ -555,7 +564,7 @@ static bool update_texture_region(GLenum target, GLuint object, GLint level, GLi
 		GLint slice_height = 0;
 		gl.GetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &slice_height);
 
-		return reshade::invoke_addon_event<reshade::addon_event::copy_buffer_to_texture>(g_opengl_context, src, reinterpret_cast<uintptr_t>(pixels), row_length, slice_height, dst, subresource, &dst_box);
+		return reshade::invoke_addon_event<reshade::addon_event::copy_buffer_to_texture>(g_opengl_context, src, reinterpret_cast<uintptr_t>(pixels), row_length, slice_height, dst, dst_subresource, &dst_box);
 	}
 }
 
@@ -819,7 +828,7 @@ extern "C" void APIENTRY glClear(GLbitfield mask)
 			GLfloat color_value[4] = {};
 			gl.GetFloatv(GL_COLOR_CLEAR_VALUE, color_value);
 
-			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask, 0);
+			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask);
 			if (view != 0 &&
 				reshade::invoke_addon_event<reshade::addon_event::clear_render_target_view>(g_opengl_context, view, color_value, 0, nullptr))
 				mask ^= current_mask;
@@ -831,7 +840,7 @@ extern "C" void APIENTRY glClear(GLbitfield mask)
 			GLint   stencil_value = 0;
 			gl.GetIntegerv(GL_STENCIL_CLEAR_VALUE, &stencil_value);
 
-			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask, 0);
+			const reshade::api::resource_view view = device->get_framebuffer_attachment(dst_fbo, current_mask);
 			if (view != 0 &&
 				reshade::invoke_addon_event<reshade::addon_event::clear_depth_stencil_view>(g_opengl_context, view, mask & GL_DEPTH_BUFFER_BIT ? &depth_value : nullptr, mask & GL_STENCIL_BUFFER_BIT ? reinterpret_cast<const uint8_t *>(&stencil_value) : nullptr, 0, nullptr))
 				mask ^= current_mask;
@@ -1320,7 +1329,7 @@ extern "C" void APIENTRY glBindTexture(GLenum target, GLuint texture)
 		reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 	{
 		// Only interested in existing textures that are being bound to the render pipeline
-		if (opengl_init_resource::is_texture_uninitialized(target))
+		if (texture != 0 && opengl_init_resource::is_texture_uninitialized(target))
 			return;
 
 		GLint texunit = GL_TEXTURE0;
@@ -2773,8 +2782,8 @@ void APIENTRY glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint src
 			if ((mask & flag) != flag)
 				continue;
 
-			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(src_fbo, flag, 0);
-			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(dst_fbo, flag, 0);
+			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(src_fbo, flag == GL_COLOR_BUFFER_BIT ? GL_READ_BUFFER : flag);
+			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(dst_fbo, flag);
 			// Buffers that do not exist in both framebuffers are ignored
 			if (src_view == 0 || dst_view == 0)
 				continue;
@@ -4671,8 +4680,8 @@ void APIENTRY glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuf
 			if ((mask & flag) != flag)
 				continue;
 
-			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(readFramebuffer, flag, 0);
-			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(drawFramebuffer, flag, 0);
+			const reshade::api::resource_view src_view = device->get_framebuffer_attachment(readFramebuffer, flag == GL_COLOR_BUFFER_BIT ? GL_READ_BUFFER : flag);
+			const reshade::api::resource_view dst_view = device->get_framebuffer_attachment(drawFramebuffer, flag);
 			// Buffers that do not exist in both framebuffers are ignored
 			if (src_view == 0 || dst_view == 0)
 				continue;

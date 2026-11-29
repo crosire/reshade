@@ -10,9 +10,16 @@
 
 class DECLSPEC_UUID("88399375-734F-4892-A95F-70DD42CE7CDD") D3D10Device final : public DXGIDevice, public ID3D10Device1, public reshade::d3d10::device_impl
 {
-public:
 	D3D10Device(IDXGIAdapter *adapter, IDXGIDevice1 *original_dxgi_device, ID3D10Device1 *original);
 	~D3D10Device();
+
+public:
+	static D3D10Device *wrap(IDXGIAdapter *adapter, IDXGIDevice1 *original_dxgi_device, ID3D10Device1 *original)
+	{
+		return new D3D10Device(adapter, original_dxgi_device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -121,8 +128,6 @@ public:
 	HRESULT STDMETHODCALLTYPE CreateBlendState1(const D3D10_BLEND_DESC1 *pBlendStateDesc, ID3D10BlendState1 **ppBlendState) override;
 	D3D10_FEATURE_LEVEL1 STDMETHODCALLTYPE GetFeatureLevel() override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using device_impl::_orig;
 	LONG _ref = 1;

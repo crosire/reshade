@@ -11,9 +11,16 @@ class D3D11Device;
 
 class DECLSPEC_UUID("592F5E83-A17B-4EEB-A2BF-7568DA2A3728") D3D11CommandList final : public ID3D11CommandList, public reshade::d3d11::command_list_impl
 {
-public:
 	D3D11CommandList(D3D11Device *device, ID3D11CommandList *original);
 	~D3D11CommandList();
+
+public:
+	static D3D11CommandList *wrap(D3D11Device *device, ID3D11CommandList *original)
+	{
+		return new D3D11CommandList(device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -29,8 +36,6 @@ public:
 	#pragma region ID3D11CommandList
 	UINT    STDMETHODCALLTYPE GetContextFlags() override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	using command_list_impl::_orig;
 	LONG _ref = 1;

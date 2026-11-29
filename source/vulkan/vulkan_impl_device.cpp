@@ -16,12 +16,14 @@ reshade::vulkan::device_impl::device_impl(
 	VkDevice device,
 	VkPhysicalDevice physical_device,
 	VkInstance instance,
-	uint32_t api_version,
-	const GladVulkanContext &dispatch_table, const VkPhysicalDeviceFeatures &enabled_features) :
+	const GladVulkanContext &dispatch_table,
+	const VkPhysicalDeviceFeatures &enabled_features,
+	uint32_t api_version) :
 	api_object_impl(device),
 	_physical_device(physical_device),
 	_dispatch_table(dispatch_table),
-	_enabled_features(enabled_features)
+	_enabled_features(enabled_features),
+	_api_version(api_version)
 {
 	{	VmaVulkanFunctions functions;
 		functions.vkGetPhysicalDeviceProperties = dispatch_table.GetPhysicalDeviceProperties;
@@ -41,19 +43,26 @@ reshade::vulkan::device_impl::device_impl(
 		functions.vkCreateImage = dispatch_table.CreateImage;
 		functions.vkDestroyImage = dispatch_table.DestroyImage;
 		functions.vkCmdCopyBuffer = dispatch_table.CmdCopyBuffer;
-#if VMA_VULKAN_VERSION >= 1001000
+#if VMA_DEDICATED_ALLOCATION || VMA_VULKAN_VERSION >= 1001000
 		functions.vkGetBufferMemoryRequirements2KHR = dispatch_table.GetBufferMemoryRequirements2;
 		functions.vkGetImageMemoryRequirements2KHR = dispatch_table.GetImageMemoryRequirements2;
+#endif
+#if VMA_BIND_MEMORY2 || VMA_VULKAN_VERSION >= 1001000
 		functions.vkBindBufferMemory2KHR = dispatch_table.BindBufferMemory2;
 		functions.vkBindImageMemory2KHR = dispatch_table.BindImageMemory2;
+#endif
+#if VMA_GET_PHYSICAL_DEVICE_PROPERTIES2
 		functions.vkGetPhysicalDeviceMemoryProperties2KHR = dispatch_table.GetPhysicalDeviceMemoryProperties2;
 #endif
-#if VMA_VULKAN_VERSION >= 1003000
+#if VMA_KHR_MAINTENANCE4 || VMA_VULKAN_VERSION >= 1003000
 		functions.vkGetDeviceBufferMemoryRequirements = dispatch_table.GetDeviceBufferMemoryRequirements;
 		functions.vkGetDeviceImageMemoryRequirements = dispatch_table.GetDeviceImageMemoryRequirements;
 #endif
 #if VMA_EXTERNAL_MEMORY_WIN32 && VK_KHR_external_memory_win32
 		functions.vkGetMemoryWin32HandleKHR = dispatch_table.GetMemoryWin32HandleKHR;
+#endif
+#if VMA_GET_PHYSICAL_DEVICE_PROPERTIES2
+		functions.vkGetPhysicalDeviceProperties2KHR = dispatch_table.GetPhysicalDeviceProperties2;
 #endif
 
 		VmaAllocatorCreateInfo create_info = {};
@@ -68,6 +77,8 @@ reshade::vulkan::device_impl::device_impl(
 		if (vk.KHR_buffer_device_address)
 			create_info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 #endif
+		if (vk.KHR_maintenance5)
+			create_info.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
 #if VMA_EXTERNAL_MEMORY_WIN32 && VK_KHR_external_memory_win32
 		if (vk.KHR_external_memory_win32)
 			create_info.flags |= VMA_ALLOCATOR_CREATE_KHR_EXTERNAL_MEMORY_WIN32_BIT;
@@ -127,9 +138,8 @@ reshade::vulkan::device_impl::~device_impl()
 
 bool reshade::vulkan::device_impl::get_property(api::device_properties property, void *data) const
 {
-	VkPhysicalDeviceProperties2 device_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
 	VkPhysicalDeviceIDProperties device_id_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-	device_props.pNext = &device_id_props;
+	VkPhysicalDeviceProperties2 device_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &device_id_props };
 #if VK_KHR_ray_tracing_pipeline
 	VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray_tracing_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR };
 	device_id_props.pNext = &ray_tracing_props;
@@ -139,27 +149,10 @@ bool reshade::vulkan::device_impl::get_property(api::device_properties property,
 	switch (property)
 	{
 	case api::device_properties::api_version:
-		// First check the API version the instance was created with
-		if (!_dispatch_table.VERSION_1_2)
-		{
-			*static_cast<uint32_t *>(data) = (1 << 12) | (1 << 8);
-			return true;
-		}
-		if (!_dispatch_table.VERSION_1_3)
-		{
-			*static_cast<uint32_t *>(data) = (1 << 12) | (2 << 8);
-			return true;
-		}
-		if (!_dispatch_table.VERSION_1_4)
-		{
-			*static_cast<uint32_t *>(data) = (1 << 12) | (3 << 8);
-			return true;
-		}
-
-		// Fall back to reporting the highest API version supported by the physical device
+		assert(_api_version <= device_props.properties.apiVersion);
 		*static_cast<uint32_t *>(data) =
-			VK_API_VERSION_MAJOR(device_props.properties.apiVersion) << 12 |
-			VK_API_VERSION_MINOR(device_props.properties.apiVersion) <<  8;
+			VK_API_VERSION_MAJOR(_api_version) << 12 |
+			VK_API_VERSION_MINOR(_api_version) <<  8;
 		return true;
 	case api::device_properties::driver_version:
 	{
@@ -424,6 +417,7 @@ bool reshade::vulkan::device_impl::create_resource(const api::resource_desc &des
 		break;
 	case api::memory_heap::readback:
 		alloc_info.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
+		alloc_info.requiredFlags |= VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 		break;
 	case api::memory_heap::scratch:
 		alloc_info.usage = VMA_MEMORY_USAGE_CPU_ONLY;
@@ -518,6 +512,7 @@ bool reshade::vulkan::device_impl::create_resource(const api::resource_desc &des
 							reqs, dedicated_allocation, prefers_dedicated_allocation,
 							object, VK_NULL_HANDLE,
 							VmaBufferImageUsage(create_info, _alloc->m_UseKhrMaintenance5),
+							nullptr,
 							alloc_info,
 							VMA_SUBALLOCATION_TYPE_BUFFER,
 							1, &allocation) != VK_SUCCESS ||
@@ -587,11 +582,6 @@ bool reshade::vulkan::device_impl::create_resource(const api::resource_desc &des
 			// Initial data upload requires the image to be transferable to
 			if (create_info.usage == 0 || initial_data != nullptr)
 				create_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-#if VK_EXT_host_image_copy
-			// Only use host image copy for host-coherent images
-			if (desc.heap == api::memory_heap::upload && (desc.usage & api::resource_usage::copy_dest) != 0 && vk.EXT_host_image_copy)
-				create_info.usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
-#endif
 			// Default view creation for resolving requires image to have a usage usable for view creation
 			if (desc.heap != api::memory_heap::unknown && !is_shared && (desc.usage & (api::resource_usage::resolve_source | api::resource_usage::resolve_dest)) != 0)
 				create_info.usage |= (aspect_flags_from_format(create_info.format) & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0 ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -630,7 +620,8 @@ bool reshade::vulkan::device_impl::create_resource(const api::resource_desc &des
 					if (_alloc->AllocateMemory(
 							reqs, dedicated_allocation, prefers_dedicated_allocation,
 							VK_NULL_HANDLE, object,
-							VmaBufferImageUsage(create_info),
+							VmaBufferImageUsage(create_info, false),
+							nullptr,
 							alloc_info,
 							create_info.tiling == VK_IMAGE_TILING_OPTIMAL ? VMA_SUBALLOCATION_TYPE_IMAGE_OPTIMAL : VMA_SUBALLOCATION_TYPE_IMAGE_LINEAR,
 							1, &allocation) != VK_SUCCESS ||
@@ -858,8 +849,8 @@ bool reshade::vulkan::device_impl::create_resource_view(api::resource resource, 
 			if (create_info.subresourceRange.levelCount == VK_REMAINING_MIP_LEVELS)
 				data.create_info.subresourceRange.levelCount = resource_data->create_info.mipLevels - create_info.subresourceRange.baseMipLevel;
 			if (create_info.subresourceRange.layerCount == VK_REMAINING_ARRAY_LAYERS)
-				// Base layer of views of a 3D image may refer to depth slices, rather than array layers
-				data.create_info.subresourceRange.layerCount = resource_data->create_info.arrayLayers - (resource_data->create_info.imageType != VK_IMAGE_TYPE_3D ? create_info.subresourceRange.baseArrayLayer : 0);
+				// Layers of 2D views of a 3D image refer to depth slices, rather than array layers
+				data.create_info.subresourceRange.layerCount = (resource_data->create_info.imageType == VK_IMAGE_TYPE_3D && create_info.viewType != VK_IMAGE_VIEW_TYPE_3D ? std::max(1u, resource_data->create_info.extent.depth >> create_info.subresourceRange.baseMipLevel) : resource_data->create_info.arrayLayers) - create_info.subresourceRange.baseArrayLayer;
 			data.image_extent.width  = std::max(1u, resource_data->create_info.extent.width  >> create_info.subresourceRange.baseMipLevel);
 			data.image_extent.height = std::max(1u, resource_data->create_info.extent.height >> create_info.subresourceRange.baseMipLevel);
 			data.image_extent.depth  = std::max(1u, resource_data->create_info.extent.depth  >> create_info.subresourceRange.baseMipLevel);
@@ -1162,6 +1153,10 @@ void reshade::vulkan::device_impl::update_texture_region(const api::subresource_
 	if (data.data == nullptr)
 		return;
 
+	const auto immediate_command_list = get_immediate_command_list();
+	if (immediate_command_list == nullptr)
+		return; // No point in creating upload buffer when it cannot be uploaded
+
 	const auto resource_data = get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>((VkImage)dst.handle);
 	if (resource_data == nullptr)
 		return;
@@ -1177,24 +1172,6 @@ void reshade::vulkan::device_impl::update_texture_region(const api::subresource_
 	const bool packed_data_layout =
 		(row_pitch == data.row_pitch || region.imageExtent.height == 1) &&
 		(slice_pitch == data.slice_pitch || region.imageExtent.depth == 1);
-
-#if VK_EXT_host_image_copy
-	if (vk.EXT_host_image_copy && (resource_data->create_info.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT) != 0 && packed_data_layout)
-	{
-		VkCopyMemoryToImageInfo copy_info { VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO };
-		copy_info.dstImage = (VkImage)dst.handle;
-		copy_info.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		copy_info.regionCount = 1;
-		copy_info.pRegions = &region;
-
-		vk.CopyMemoryToImage(_orig, &copy_info);
-		return;
-	}
-#endif
-
-	const auto immediate_command_list = get_immediate_command_list();
-	if (immediate_command_list == nullptr)
-		return; // No point in creating upload buffer when it cannot be uploaded
 
 	// Allocate host memory for upload
 	api::resource intermediate;
@@ -2141,10 +2118,10 @@ bool reshade::vulkan::device_impl::create_pipeline(api::pipeline_layout layout, 
 			VkSubpassDependency subdep = {};
 			subdep.srcSubpass = VK_SUBPASS_EXTERNAL;
 			subdep.dstSubpass = 0;
-			subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 			subdep.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-			subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 			VkSubpassDescription subpass = {};
 			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;

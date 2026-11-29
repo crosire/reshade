@@ -550,7 +550,8 @@ void reshade::d3d12::device_impl::destroy_resource_view(api::resource_view view)
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
+
 	_views.erase(descriptor_handle.ptr);
 
 	for (UINT i = 0; i < D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES; ++i)
@@ -563,7 +564,7 @@ reshade::api::resource reshade::d3d12::device_impl::get_resource_from_view(api::
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 		return to_handle(it->second.first);
@@ -576,7 +577,7 @@ reshade::api::resource_view_desc reshade::d3d12::device_impl::get_resource_view_
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 		return it->second.second;
@@ -595,7 +596,7 @@ uint64_t reshade::d3d12::device_impl::get_resource_view_gpu_address(api::resourc
 {
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 	{
@@ -1244,14 +1245,11 @@ bool reshade::d3d12::device_impl::create_pipeline(api::pipeline_layout layout, u
 			if (com_ptr<ID3D12PipelineState> pipeline;
 				SUCCEEDED(device2->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&pipeline))))
 			{
-				if (topology != api::primitive_topology::undefined)
-				{
-					pipeline_extra_data extra_data;
-					extra_data.topology = convert_primitive_topology(topology);
-					std::copy_n(blend_desc.blend_constant, 4, extra_data.blend_constant);
+				pipeline_extra_data extra_data;
+				extra_data.topology = convert_primitive_topology(topology);
+				std::copy_n(blend_desc.blend_constant, 4, extra_data.blend_constant);
 
-					pipeline->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
-				}
+				pipeline->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
 
 				*out_pipeline = to_handle(pipeline.release());
 				return true;
@@ -2058,42 +2056,7 @@ bool reshade::d3d12::device_impl::signal(api::fence fence, uint64_t value)
 void reshade::d3d12::device_impl::get_acceleration_structure_size(api::acceleration_structure_type type, api::acceleration_structure_build_flags flags, uint32_t input_count, const api::acceleration_structure_build_input *inputs, uint64_t *out_size, uint64_t *out_build_scratch_size, uint64_t *out_update_scratch_size) const
 {
 	com_ptr<ID3D12Device5> device5;
-	if (SUCCEEDED(_orig->QueryInterface(&device5)))
-	{
-		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS desc;
-		desc.Type = convert_acceleration_structure_type(type);
-		desc.Flags = convert_acceleration_structure_build_flags(flags, api::acceleration_structure_build_mode::build);
-		desc.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-
-		std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometries(input_count);
-		if (type == api::acceleration_structure_type::top_level)
-		{
-			assert(input_count == 1 && inputs->type == api::acceleration_structure_build_input_type::instances);
-
-			desc.NumDescs = inputs->instances.count;
-			desc.DescsLayout = inputs->instances.array_of_pointers ? D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS : D3D12_ELEMENTS_LAYOUT_ARRAY;
-			desc.InstanceDescs = get_resource_gpu_address(inputs->instances.buffer) + inputs->instances.offset;
-		}
-		else
-		{
-			for (uint32_t i = 0; i < input_count; ++i)
-				convert_acceleration_structure_build_input(inputs[i], geometries[i]);
-
-			desc.NumDescs = static_cast<UINT>(geometries.size());
-			desc.pGeometryDescs = geometries.data();
-		}
-
-		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
-		device5->GetRaytracingAccelerationStructurePrebuildInfo(&desc, &info);
-
-		if (out_size != nullptr)
-			*out_size = info.ResultDataMaxSizeInBytes;
-		if (out_build_scratch_size != nullptr)
-			*out_build_scratch_size = info.ScratchDataSizeInBytes;
-		if (out_update_scratch_size != nullptr)
-			*out_update_scratch_size = info.UpdateScratchDataSizeInBytes;
-	}
-	else
+	if (FAILED(_orig->QueryInterface(&device5)))
 	{
 		if (out_size != nullptr)
 			*out_size = 0;
@@ -2101,7 +2064,41 @@ void reshade::d3d12::device_impl::get_acceleration_structure_size(api::accelerat
 			*out_build_scratch_size = 0;
 		if (out_update_scratch_size != nullptr)
 			*out_update_scratch_size = 0;
+		return;
 	}
+
+	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS desc = {};
+	desc.Type = convert_acceleration_structure_type(type);
+	desc.Flags = convert_acceleration_structure_build_flags(flags, api::acceleration_structure_build_mode::build);
+	desc.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+
+	std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometries(input_count);
+	if (type == api::acceleration_structure_type::top_level)
+	{
+		assert(input_count == 1 && inputs->type == api::acceleration_structure_build_input_type::instances);
+
+		desc.NumDescs = inputs->instances.count;
+		desc.DescsLayout = inputs->instances.array_of_pointers ? D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS : D3D12_ELEMENTS_LAYOUT_ARRAY;
+		desc.InstanceDescs = inputs->instances.gpu_address;
+	}
+	else
+	{
+		for (uint32_t i = 0; i < input_count; ++i)
+			convert_acceleration_structure_build_input(inputs[i], geometries[i]);
+
+		desc.NumDescs = static_cast<UINT>(geometries.size());
+		desc.pGeometryDescs = geometries.data();
+	}
+
+	D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+	device5->GetRaytracingAccelerationStructurePrebuildInfo(&desc, &info);
+
+	if (out_size != nullptr)
+		*out_size = info.ResultDataMaxSizeInBytes;
+	if (out_build_scratch_size != nullptr)
+		*out_build_scratch_size = info.ScratchDataSizeInBytes;
+	if (out_update_scratch_size != nullptr)
+		*out_update_scratch_size = info.UpdateScratchDataSizeInBytes;
 }
 
 bool reshade::d3d12::device_impl::get_pipeline_shader_group_handles(api::pipeline pipeline, uint32_t first, uint32_t count, void *out_handles)
@@ -2147,7 +2144,7 @@ void reshade::d3d12::device_impl::register_resource(ID3D12Resource *resource, [[
 		if (start_address == 0)
 			return;
 
-		const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+		const std::unique_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
 		// Placed resources may overwrite old resources
 		_buffer_gpu_addresses.insert_or_assign(
@@ -2166,7 +2163,7 @@ void reshade::d3d12::device_impl::unregister_resource(ID3D12Resource *resource)
 	{
 		const D3D12_GPU_VIRTUAL_ADDRESS start_address = resource->GetGPUVirtualAddress();
 
-		const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+		const std::unique_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
 		if (const auto it = _buffer_gpu_addresses.find(start_address);
 			it != _buffer_gpu_addresses.end() && std::get<ID3D12Resource *>(it->second) == resource)
@@ -2175,7 +2172,7 @@ void reshade::d3d12::device_impl::unregister_resource(ID3D12Resource *resource)
 #endif
 
 #if 0
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	// Remove all views that referenced this resource
 	for (auto it = _views.begin(); it != _views.end();)
@@ -2194,12 +2191,13 @@ void reshade::d3d12::device_impl::register_resource_view(D3D12_CPU_DESCRIPTOR_HA
 	if (resource != nullptr && desc.type == api::resource_view_type::unknown)
 		desc = convert_resource_view_desc(resource->GetDesc());
 
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
+
 	_views.insert_or_assign(handle.ptr, std::make_pair(resource, std::move(desc)));
 }
 void reshade::d3d12::device_impl::register_resource_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, D3D12_CPU_DESCRIPTOR_HANDLE source_handle)
 {
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(source_handle.ptr); it != _views.end())
 		_views.insert_or_assign(handle.ptr, it->second);
@@ -2224,42 +2222,57 @@ reshade::d3d12::command_list_immediate_impl *reshade::d3d12::device_impl::get_im
 }
 
 #if RESHADE_ADDON >= 2
-bool reshade::d3d12::device_impl::resolve_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address, api::resource *out_resource, uint64_t *out_offset, bool *out_acceleration_structure) const
+bool reshade::d3d12::device_impl::resolve_gpu_addresses(UINT count, const D3D12_GPU_VIRTUAL_ADDRESS *addresses, size_t address_stride, api::resource *out_resources, uint64_t *out_offsets, bool *out_acceleration_structures) const
 {
-	assert(out_offset != nullptr && out_resource != nullptr);
+	assert(out_offsets != nullptr && out_resources != nullptr);
 
-	*out_offset = 0;
-	*out_resource = { 0 };
-	if (out_acceleration_structure != nullptr)
-		*out_acceleration_structure = false;
+	const std::shared_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
-	if (!address)
-		return true;
+	for (UINT i = 0; i < count; ++i)
+	{
+		const D3D12_GPU_VIRTUAL_ADDRESS address = *reinterpret_cast<const D3D12_GPU_VIRTUAL_ADDRESS *>(reinterpret_cast<const uint8_t *>(addresses) + i * address_stride);
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+		if (!address)
+		{
+			out_offsets[i] = 0;
+			out_resources[i] = { 0 };
+			continue;
+		}
 
-	// Find next resource placed above this address
-	auto it = _buffer_gpu_addresses.upper_bound(address);
-	if (_buffer_gpu_addresses.empty() || it == _buffer_gpu_addresses.begin()) // There is no entry, or all entries are greater than the address
-		return false;
+		// Find next resource placed above this address
+		auto it = _buffer_gpu_addresses.upper_bound(address);
+		if (_buffer_gpu_addresses.empty() || it == _buffer_gpu_addresses.begin()) // There is no entry, or all entries are greater than the address
+			return false;
 
-	// Go down to the resource before, which would be the one containing the address
-	--it;
+		// Go down to the resource before, which would be the one containing the address
+		--it;
 
-	const D3D12_GPU_VIRTUAL_ADDRESS start_address = it->first;
-	const std::tuple<UINT64, ID3D12Resource *, bool> &buffer_info = it->second;
+		const D3D12_GPU_VIRTUAL_ADDRESS start_address = it->first;
+		const std::tuple<UINT64, ID3D12Resource *, bool> &buffer_info = it->second;
 
-	// Verify that the address is actually within the address range of that resource
-	const UINT64 address_offset = address - start_address;
-	if (address_offset >= std::get<UINT64>(buffer_info))
-		return false;
+		// Verify that the address is actually within the address range of that resource
+		const UINT64 address_offset = address - start_address;
+		if (address_offset >= std::get<UINT64>(buffer_info))
+			return false;
 
-	*out_offset = address_offset;
-	*out_resource = to_handle(std::get<ID3D12Resource *>(buffer_info));
-	if (out_acceleration_structure != nullptr)
-		*out_acceleration_structure = std::get<bool>(buffer_info);
+		out_offsets[i] = address_offset;
+		out_resources[i] = to_handle(std::get<ID3D12Resource *>(buffer_info));
+		if (out_acceleration_structures != nullptr)
+			out_acceleration_structures[i] = std::get<bool>(buffer_info);
+	}
 
 	return true;
+}
+bool reshade::d3d12::device_impl::is_acceleration_structure_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address) const
+{
+	// Avoid any lookup when the address does not have the alignment required for acceleration structures
+	if ((address % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT) != 0)
+		return false;
+
+	api::resource resource;
+	uint64_t offset;
+	bool acceleration_structure = false;
+	return resolve_gpu_addresses(1, &address, 0, &resource, &offset, &acceleration_structure) && acceleration_structure;
 }
 
 void reshade::d3d12::device_impl::register_descriptor_heap(D3D12DescriptorHeap *heap)

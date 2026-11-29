@@ -9,18 +9,21 @@
 #include "d3d11_impl_type_convert.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 using reshade::d3d11::to_handle;
 
 D3D11DeviceContext::D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext  *original) :
-	device_context_impl(device, original)
+	device_context_impl(device, original),
+	_immediate(original->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
 {
 	assert(_orig != nullptr && _device != nullptr);
 
 #if RESHADE_ADDON
 	reshade::invoke_addon_event<reshade::addon_event::init_command_list>(this);
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		reshade::invoke_addon_event<reshade::addon_event::init_command_queue>(this);
 #endif
 }
@@ -42,7 +45,7 @@ D3D11DeviceContext::D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext3
 D3D11DeviceContext::~D3D11DeviceContext()
 {
 #if RESHADE_ADDON
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		reshade::invoke_addon_event<reshade::addon_event::destroy_command_queue>(this);
 	reshade::invoke_addon_event<reshade::addon_event::destroy_command_list>(this);
 #endif
@@ -118,7 +121,7 @@ HRESULT STDMETHODCALLTYPE D3D11DeviceContext::QueryInterface(REFIID riid, void *
 ULONG   STDMETHODCALLTYPE D3D11DeviceContext::AddRef()
 {
 	// The immediate device context is tightly coupled with its device, so simply use the device reference count
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		return static_cast<D3D11Device *>(_device)->AddRef() - 1;
 
 	_orig->AddRef();
@@ -126,7 +129,7 @@ ULONG   STDMETHODCALLTYPE D3D11DeviceContext::AddRef()
 }
 ULONG   STDMETHODCALLTYPE D3D11DeviceContext::Release()
 {
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		return static_cast<D3D11Device *>(_device)->Release() - 1;
 
 	const ULONG ref = InterlockedDecrement(&_ref);
@@ -151,8 +154,7 @@ ULONG   STDMETHODCALLTYPE D3D11DeviceContext::Release()
 
 void    STDMETHODCALLTYPE D3D11DeviceContext::GetDevice(ID3D11Device **ppDevice)
 {
-	if (ppDevice == nullptr)
-		return;
+	assert(ppDevice != nullptr);
 
 	static_cast<D3D11Device *>(_device)->AddRef();
 	*ppDevice = static_cast<D3D11Device *>(_device);
@@ -476,6 +478,9 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::OMSetBlendState(ID3D11BlendState *
 #if RESHADE_ADDON >= 2
 	reshade::invoke_addon_event<reshade::addon_event::bind_pipeline>(this, reshade::api::pipeline_stage::output_merger, to_handle(pBlendState));
 
+	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
+		return;
+
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::blend_constant, reshade::api::dynamic_state::sample_mask };
 	const uint32_t values[2] = {
 		(BlendFactor == nullptr) ? 0xFFFFFFFF : // Default blend factor is { 1, 1, 1, 1 }, see D3D11_DEFAULT_BLEND_FACTOR_*
@@ -520,7 +525,7 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::SOSetTargets(UINT NumBuffers, ID3D
 
 	temp_mem<uint64_t, D3D11_SO_BUFFER_SLOT_COUNT> offsets_64(NumBuffers);
 	for (UINT i = 0; i < NumBuffers; ++i)
-		offsets_64[i] = pOffsets[i];
+		offsets_64[i] = (pOffsets != nullptr && pOffsets[i] != UINT_MAX) ? pOffsets[i] : UINT64_MAX; // Append by default
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_stream_output_buffers>(this, 0, NumBuffers, buffer_handles, offsets_64.p, nullptr, nullptr, nullptr);
 #endif
@@ -615,7 +620,8 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::CopySubresourceRegion(ID3D11Resour
 		}
 		else
 		{
-			const bool use_dst_box = DstX != 0 || DstY != 0 || DstZ != 0;
+			// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+			const bool use_dst_box = pSrcBox != nullptr || DstX != 0 || DstY != 0 || DstZ != 0;
 			reshade::api::subresource_box dst_box;
 
 			if (use_dst_box)
@@ -700,7 +706,7 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::UpdateSubresource(ID3D11Resource *
 #if RESHADE_ADDON >= 2
 	assert(pDstResource != nullptr);
 
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 	{
 		if (reshade::has_addon_event<reshade::addon_event::update_buffer_region>() ||
 			reshade::has_addon_event<reshade::addon_event::update_texture_region>())
@@ -770,22 +776,6 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::UpdateSubresource(ID3D11Resource *
 }
 void    STDMETHODCALLTYPE D3D11DeviceContext::CopyStructureCount(ID3D11Buffer *pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView *pSrcView)
 {
-#if RESHADE_ADDON >= 2
-	assert(pSrcView != nullptr);
-
-	if (reshade::has_addon_event<reshade::addon_event::copy_buffer_region>())
-	{
-		D3D11_UNORDERED_ACCESS_VIEW_DESC desc;
-		pSrcView->GetDesc(&desc);
-		com_ptr<ID3D11Resource> src;
-		pSrcView->GetResource(&src);
-
-		if (desc.ViewDimension == D3D11_UAV_DIMENSION_BUFFER &&
-			reshade::invoke_addon_event<reshade::addon_event::copy_buffer_region>(this, to_handle(src.get()), desc.Buffer.FirstElement, to_handle(pDstBuffer), DstAlignedByteOffset, desc.Buffer.NumElements))
-			return;
-	}
-#endif
-
 	_orig->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
 void    STDMETHODCALLTYPE D3D11DeviceContext::ClearRenderTargetView(ID3D11RenderTargetView *pRenderTargetView, const FLOAT ColorRGBA[4])
@@ -1120,7 +1110,7 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::ClearState()
 void    STDMETHODCALLTYPE D3D11DeviceContext::Flush()
 {
 #if RESHADE_ADDON
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		reshade::invoke_addon_event<reshade::addon_event::execute_command_list>(this, this);
 #endif
 
@@ -1141,7 +1131,7 @@ HRESULT STDMETHODCALLTYPE D3D11DeviceContext::FinishCommandList(BOOL RestoreDefe
 	{
 		assert(ppCommandList != nullptr);
 
-		const auto command_list_proxy = new D3D11CommandList(static_cast<D3D11Device *>(_device), *ppCommandList);
+		const auto command_list_proxy = D3D11CommandList::wrap(static_cast<D3D11Device *>(_device), *ppCommandList);
 		*ppCommandList = command_list_proxy;
 
 #if RESHADE_ADDON
@@ -1160,7 +1150,8 @@ HRESULT STDMETHODCALLTYPE D3D11DeviceContext::FinishCommandList(BOOL RestoreDefe
 }
 D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE D3D11DeviceContext::GetType()
 {
-	return _orig->GetType();
+	assert(_orig->GetType() == (_immediate ? D3D11_DEVICE_CONTEXT_IMMEDIATE : D3D11_DEVICE_CONTEXT_DEFERRED));
+	return _immediate ? D3D11_DEVICE_CONTEXT_IMMEDIATE : D3D11_DEVICE_CONTEXT_DEFERRED;
 }
 
 void    STDMETHODCALLTYPE D3D11DeviceContext::CopySubresourceRegion1(ID3D11Resource *pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ, ID3D11Resource *pSrcResource, UINT SrcSubresource, const D3D11_BOX *pSrcBox, UINT CopyFlags)
@@ -1191,7 +1182,8 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::CopySubresourceRegion1(ID3D11Resou
 		}
 		else
 		{
-			const bool use_dst_box = DstX != 0 || DstY != 0 || DstZ != 0;
+			// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+			const bool use_dst_box = pSrcBox != nullptr || DstX != 0 || DstY != 0 || DstZ != 0;
 			reshade::api::subresource_box dst_box;
 
 			if (use_dst_box)
@@ -1268,7 +1260,7 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::UpdateSubresource1(ID3D11Resource 
 #if RESHADE_ADDON >= 2
 	assert(pDstResource != nullptr);
 
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 	{
 		if (reshade::has_addon_event<reshade::addon_event::update_buffer_region>() ||
 			reshade::has_addon_event<reshade::addon_event::update_texture_region>())
@@ -1553,7 +1545,7 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::Flush1(D3D11_CONTEXT_TYPE ContextT
 	assert(_interface_version >= 3);
 
 #if RESHADE_ADDON
-	if (_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (_immediate)
 		reshade::invoke_addon_event<reshade::addon_event::execute_command_list>(this, this);
 #endif
 
@@ -1604,6 +1596,7 @@ void D3D11DeviceContext::invoke_bind_default_state_events()
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_index_buffer>(this, reshade::api::resource {}, 0, 0);
 	reshade::invoke_addon_event<reshade::addon_event::bind_vertex_buffers>(this, 0, D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), reinterpret_cast<const uint32_t *>(null_objects));
+	reshade::invoke_addon_event<reshade::addon_event::bind_stream_output_buffers>(this, 0, D3D11_SO_BUFFER_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), nullptr, nullptr, nullptr);
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(this, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<const reshade::api::resource_view *>(null_objects), reshade::api::resource_view {});
 
@@ -1687,15 +1680,23 @@ void D3D11DeviceContext::invoke_bind_constant_buffers_event(reshade::api::shader
 	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 		return;
 
-	temp_mem<reshade::api::buffer_range, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> descriptors_mem(count);
-	for (UINT i = 0; i < count; ++i)
-		descriptors_mem[i] = { to_handle(objects[i]), (first_constant != nullptr) ? static_cast<uint64_t>(first_constant[i]) * 16 : 0, (constant_count != nullptr) ? static_cast<uint64_t>(constant_count[i]) * 16 : UINT64_MAX };
-	const auto descriptors = descriptors_mem.p;
+	temp_mem<reshade::api::buffer_range, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> descriptors(count);
+	if (first_constant == nullptr && constant_count == nullptr)
+	{
+		for (UINT i = 0; i < count; ++i)
+			descriptors[i] = { to_handle(objects[i]), 0, UINT64_MAX };
+	}
+	else
+	{
+		// 'pFirstConstant' and 'pNumConstants' must either both be set or both be nullptr (see https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-vssetconstantbuffers1#remarks)
+		for (UINT i = 0; i < count; ++i)
+			descriptors[i] = { to_handle(objects[i]), static_cast<uint64_t>(first_constant[i]) * 16, static_cast<uint64_t>(constant_count[i]) * 16 };
+	}
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
 		stage,
 		static_cast<D3D11Device *>(_device)->_global_pipeline_layout, 2,
-		reshade::api::descriptor_table_update { {}, first, 0, count, reshade::api::descriptor_type::constant_buffer, descriptors });
+		reshade::api::descriptor_table_update { {}, first, 0, count, reshade::api::descriptor_type::constant_buffer, descriptors.p });
 }
 #endif

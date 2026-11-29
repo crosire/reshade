@@ -183,10 +183,10 @@ void reshade::vulkan::command_list_impl::begin_render_pass2(uint32_t count, cons
 			VkSubpassDependency subdep = {};
 			subdep.srcSubpass = VK_SUBPASS_EXTERNAL;
 			subdep.dstSubpass = 0;
-			subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 			subdep.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-			subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 			VkSubpassDescription subpass = {};
 			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -234,7 +234,7 @@ void reshade::vulkan::command_list_impl::begin_render_pass2(uint32_t count, cons
 					VkAttachmentDescription &attach_desc = attach_descs[attach_ref.attachment];
 					attach_desc.flags = 0;
 					attach_desc.format = view_data->create_info.format;
-					attach_desc.samples = VK_SAMPLE_COUNT_1_BIT;
+					attach_desc.samples = _device->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(view_data->create_info.image)->create_info.samples;
 					attach_desc.loadOp = convert_render_pass_load_op(rts[i].load_op);
 					attach_desc.storeOp = convert_render_pass_store_op(rts[i].store_op);
 					attach_desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -275,7 +275,7 @@ void reshade::vulkan::command_list_impl::begin_render_pass2(uint32_t count, cons
 					VkAttachmentDescription &attach_desc = attach_descs[attach_ref.attachment];
 					attach_desc.flags = 0;
 					attach_desc.format = view_data->create_info.format;
-					attach_desc.samples = VK_SAMPLE_COUNT_1_BIT;
+					attach_desc.samples = _device->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(view_data->create_info.image)->create_info.samples;
 					attach_desc.loadOp = convert_render_pass_load_op(ds->depth_load_op);
 					attach_desc.storeOp = convert_render_pass_store_op(ds->depth_store_op);
 					attach_desc.stencilLoadOp = convert_render_pass_load_op(ds->stencil_load_op);
@@ -911,10 +911,10 @@ void reshade::vulkan::command_list_impl::resolve_texture_region(api::resource sr
 		region.dstSubresource.layerCount = region.srcSubresource.layerCount;
 		region.dstOffset = { static_cast<int32_t>(dst_x), static_cast<int32_t>(dst_y), static_cast<int32_t>(dst_z) };
 
-		VkPhysicalDeviceDepthStencilResolveProperties resolve_properties { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES };
-		VkPhysicalDeviceProperties2 properties { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &resolve_properties };
-		vk.GetPhysicalDeviceProperties2(_device->_physical_device, &properties);
-		if (resolve_properties.independentResolveNone)
+		VkPhysicalDeviceDepthStencilResolveProperties resolve_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES };
+		VkPhysicalDeviceProperties2 device_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &resolve_props };
+		vk.GetPhysicalDeviceProperties2(_device->_physical_device, &device_props);
+		if (resolve_props.independentResolveNone)
 		{
 			if (format == api::format::r24_unorm_x8_uint || format == api::format::r32_float_x8_uint)
 				aspect_flags = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -929,7 +929,7 @@ void reshade::vulkan::command_list_impl::resolve_texture_region(api::resource sr
 		{
 			// Prefer average depth resolve mode when supported
 			resolve_mode_info.resolveMode =
-				(resolve_properties.supportedDepthResolveModes & VK_RESOLVE_MODE_AVERAGE_BIT) != 0 && ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) == 0 || resolve_properties.independentResolve) ?
+				(resolve_props.supportedDepthResolveModes & VK_RESOLVE_MODE_AVERAGE_BIT) != 0 && ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) == 0 || resolve_props.independentResolve) ?
 				VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
 		}
 		if ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) != 0)
@@ -1210,27 +1210,7 @@ void reshade::vulkan::command_list_impl::build_acceleration_structure(api::accel
 	std::vector<VkAccelerationStructureGeometryKHR> geometries(input_count, { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR });
 	std::vector<VkAccelerationStructureBuildRangeInfoKHR> range_infos(input_count);
 	for (uint32_t i = 0; i < input_count; ++i)
-	{
-		const api::acceleration_structure_build_input &input = inputs[i];
-		VkAccelerationStructureGeometryKHR &geometry = geometries[i];
-
-		convert_acceleration_structure_build_input(input, geometry, range_infos[i]);
-
-		switch (geometry.geometryType)
-		{
-		case VK_GEOMETRY_TYPE_TRIANGLES_KHR:
-			geometry.geometry.triangles.vertexData.deviceAddress += _device->get_resource_gpu_address(input.triangles.vertex_buffer);
-			geometry.geometry.triangles.indexData.deviceAddress += _device->get_resource_gpu_address(input.triangles.index_buffer);
-			geometry.geometry.triangles.transformData.deviceAddress += _device->get_resource_gpu_address(input.triangles.transform_buffer);
-			break;
-		case VK_GEOMETRY_TYPE_AABBS_KHR:
-			geometry.geometry.aabbs.data.deviceAddress += _device->get_resource_gpu_address(input.aabbs.buffer);
-			break;
-		case VK_GEOMETRY_TYPE_INSTANCES_KHR:
-			geometry.geometry.instances.data.deviceAddress += _device->get_resource_gpu_address(input.instances.buffer);
-			break;
-		}
-	}
+		convert_acceleration_structure_build_input(inputs[i], geometries[i], range_infos[i]);
 
 	VkAccelerationStructureBuildGeometryInfoKHR build_info { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
 	build_info.type = convert_acceleration_structure_type(type);

@@ -10,7 +10,7 @@
 class D3D11Device;
 class D3D12Device;
 
-class DECLSPEC_UUID("6BE8CF18-2108-4506-AAA0-AD5A29812A31") D3D11On12Device final : public ID3D11On12Device2
+class D3D11On12Device final : public ID3D11On12Device2
 {
 public:
 	D3D11On12Device(D3D11Device *device_11, D3D12Device *device_12, ID3D11On12Device *original);
@@ -18,6 +18,8 @@ public:
 
 	D3D11On12Device(const D3D11On12Device &) = delete;
 	D3D11On12Device &operator=(const D3D11On12Device &) = delete;
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -36,8 +38,6 @@ public:
 	HRESULT STDMETHODCALLTYPE UnwrapUnderlyingResource(ID3D11Resource *pResource11, ID3D12CommandQueue *pCommandQueue, REFIID riid, void **ppvResource12) override;
 	HRESULT STDMETHODCALLTYPE ReturnUnderlyingResource(ID3D11Resource *pResource11, UINT NumSync, UINT64 *pSignalValues, ID3D12Fence **ppFences) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	ID3D11On12Device *_orig;
 	unsigned short _interface_version = 0;

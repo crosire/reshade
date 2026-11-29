@@ -30,7 +30,6 @@ MIDL_INTERFACE("8C803E30-9E41-4DDF-B206-46F28E90E405") IDXGISwapChainTest : IUnk
 
 class DECLSPEC_UUID("1F445F9F-9887-4C4C-9055-4E3BADAFCCA8") DXGISwapChain final : public IDXGISwapChain4
 {
-public:
 	DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISwapChain  *original);
 	DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISwapChain1 *original);
 	DXGISwapChain(IDXGIFactory *factory, D3D11Device *device, IDXGISwapChain  *original);
@@ -40,6 +39,15 @@ public:
 
 	DXGISwapChain(const DXGISwapChain &) = delete;
 	DXGISwapChain &operator=(const DXGISwapChain &) = delete;
+
+public:
+	template <typename U, typename T>
+	static DXGISwapChain *wrap(IDXGIFactory *factory, U *device, T *original)
+	{
+		return new DXGISwapChain(factory, device, original);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -99,8 +107,6 @@ public:
 	HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type, UINT Size, void *pMetaData) override;
 	#pragma endregion
 
-	bool check_and_upgrade_interface(REFIID riid);
-
 	IDXGISwapChain *_orig;
 	LONG _ref = 1;
 	unsigned short _interface_version = 0;
@@ -120,7 +126,7 @@ private:
 	IUnknown *const _direct3d_command_queue, *_direct3d_command_queue_per_back_buffer[DXGI_MAX_SWAP_CHAIN_BUFFERS] = {};
 	const reshade::api::device_api _direct3d_version;
 
-	IDXGIFactory *const _parent_factory;
+	IDXGIFactory *const _parent;
 
 	std::recursive_mutex _impl_mutex;
 	reshade::api::swapchain *const _impl;
@@ -130,8 +136,7 @@ private:
 #if RESHADE_ADDON
 public:
 	UINT _sync_interval = UINT_MAX;
-	BOOL _current_fullscreen_state = -1;
 	bool _is_desc_modified = false;
-	DXGI_SWAP_CHAIN_DESC _orig_desc = {};
+	DXGI_SWAP_CHAIN_DESC _orig_desc = { {}, {}, 0, 0, nullptr, -1 }; // Fullscreen state is -1 while not overriden by an add-on through the 'set_fullscreen_state' event
 #endif
 };

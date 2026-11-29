@@ -462,6 +462,11 @@ void reshade::d3d12::convert_resource_desc(const api::resource_desc &desc, D3D12
 	// D3D12_RESOURCE_DESC1 is a superset of D3D12_RESOURCE_DESC
 	convert_resource_desc(desc, reinterpret_cast<D3D12_RESOURCE_DESC &>(internal_desc), heap_props, heap_flags);
 }
+void reshade::d3d12::convert_resource_desc(const api::resource_desc &desc, D3D12_RESOURCE_DESC2 &internal_desc, D3D12_HEAP_PROPERTIES &heap_props, D3D12_HEAP_FLAGS &heap_flags)
+{
+	// D3D12_RESOURCE_DESC2 is a superset of D3D12_RESOURCE_DESC
+	convert_resource_desc(desc, reinterpret_cast<D3D12_RESOURCE_DESC &>(internal_desc), heap_props, heap_flags);
+}
 reshade::api::resource_desc reshade::d3d12::convert_resource_desc(const D3D12_RESOURCE_DESC &internal_desc, const D3D12_HEAP_PROPERTIES &heap_props, D3D12_HEAP_FLAGS heap_flags)
 {
 	api::resource_desc desc = {};
@@ -563,6 +568,11 @@ reshade::api::resource_desc reshade::d3d12::convert_resource_desc(const D3D12_RE
 reshade::api::resource_desc reshade::d3d12::convert_resource_desc(const D3D12_RESOURCE_DESC1 &internal_desc, const D3D12_HEAP_PROPERTIES &heap_props, D3D12_HEAP_FLAGS heap_flags)
 {
 	// D3D12_RESOURCE_DESC1 is a superset of D3D12_RESOURCE_DESC
+	return convert_resource_desc(reinterpret_cast<const D3D12_RESOURCE_DESC &>(internal_desc), heap_props, heap_flags);
+}
+reshade::api::resource_desc reshade::d3d12::convert_resource_desc(const D3D12_RESOURCE_DESC2 &internal_desc, const D3D12_HEAP_PROPERTIES &heap_props, D3D12_HEAP_FLAGS heap_flags)
+{
+	// D3D12_RESOURCE_DESC2 is a superset of D3D12_RESOURCE_DESC
 	return convert_resource_desc(reinterpret_cast<const D3D12_RESOURCE_DESC &>(internal_desc), heap_props, heap_flags);
 }
 
@@ -2208,18 +2218,18 @@ void reshade::d3d12::convert_acceleration_structure_build_input(const api::accel
 	switch (geometry.Type)
 	{
 	case D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES:
-		geometry.Triangles.Transform3x4 = (build_input.triangles.transform_buffer != 0 ? reinterpret_cast<ID3D12Resource *>(build_input.triangles.transform_buffer.handle)->GetGPUVirtualAddress() : 0) + build_input.triangles.transform_offset;
+		geometry.Triangles.Transform3x4 = build_input.triangles.transform_gpu_address;
 		geometry.Triangles.IndexFormat = convert_format(build_input.triangles.index_format);
 		geometry.Triangles.VertexFormat = convert_format(build_input.triangles.vertex_format);
 		geometry.Triangles.IndexCount = build_input.triangles.index_count;
 		geometry.Triangles.VertexCount = build_input.triangles.vertex_count;
-		geometry.Triangles.IndexBuffer = (build_input.triangles.index_buffer != 0 ? reinterpret_cast<ID3D12Resource *>(build_input.triangles.index_buffer.handle)->GetGPUVirtualAddress() : 0) + build_input.triangles.index_offset;
-		geometry.Triangles.VertexBuffer.StartAddress = (build_input.triangles.vertex_buffer != 0 ? reinterpret_cast<ID3D12Resource *>(build_input.triangles.vertex_buffer.handle)->GetGPUVirtualAddress() : 0) + build_input.triangles.vertex_offset;
+		geometry.Triangles.IndexBuffer = build_input.triangles.index_gpu_address;
+		geometry.Triangles.VertexBuffer.StartAddress = build_input.triangles.vertex_gpu_address;
 		geometry.Triangles.VertexBuffer.StrideInBytes = build_input.triangles.vertex_stride;
 		break;
 	case D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS:
 		geometry.AABBs.AABBCount = build_input.aabbs.count;
-		geometry.AABBs.AABBs.StartAddress = (build_input.aabbs.buffer != 0 ? reinterpret_cast<ID3D12Resource *>(build_input.aabbs.buffer.handle)->GetGPUVirtualAddress() : 0) + build_input.aabbs.offset;
+		geometry.AABBs.AABBs.StartAddress = build_input.aabbs.gpu_address;
 		geometry.AABBs.AABBs.StrideInBytes = build_input.aabbs.stride;
 		break;
 	}
@@ -2234,17 +2244,17 @@ reshade::api::acceleration_structure_build_input reshade::d3d12::convert_acceler
 	switch (geometry.Type)
 	{
 	case D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES:
-		result.triangles.vertex_offset = geometry.Triangles.VertexBuffer.StartAddress;
+		result.triangles.vertex_gpu_address = geometry.Triangles.VertexBuffer.StartAddress;
 		result.triangles.vertex_count = geometry.Triangles.VertexCount;
 		result.triangles.vertex_stride = geometry.Triangles.VertexBuffer.StrideInBytes;
 		result.triangles.vertex_format = convert_format(geometry.Triangles.VertexFormat);
-		result.triangles.index_offset = geometry.Triangles.IndexBuffer;
+		result.triangles.index_gpu_address = geometry.Triangles.IndexBuffer;
 		result.triangles.index_count = geometry.Triangles.IndexCount;
 		result.triangles.index_format = convert_format(geometry.Triangles.IndexFormat);
-		result.triangles.transform_offset = geometry.Triangles.Transform3x4;
+		result.triangles.transform_gpu_address = geometry.Triangles.Transform3x4;
 		break;
 	case D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS:
-		result.aabbs.offset = geometry.AABBs.AABBs.StartAddress;
+		result.aabbs.gpu_address = geometry.AABBs.AABBs.StartAddress;
 		assert(geometry.AABBs.AABBCount <= std::numeric_limits<uint32_t>::max());
 		result.aabbs.count = static_cast<uint32_t>(geometry.AABBs.AABBCount);
 		result.aabbs.stride = geometry.AABBs.AABBs.StrideInBytes;

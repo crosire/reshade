@@ -8,7 +8,9 @@
 #include "vulkan_impl_command_list.hpp"
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "lockfree_linear_map.hpp"
 #include <cstring> // std::memcpy, std::memset
 #include <algorithm> // std::copy_n, std::max, std::min, std::swap
@@ -196,7 +198,20 @@ VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer commandBuffer, const Vk
 
 	// Begin does perform an implicit reset if command pool was created with 'VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT'
 	reshade::invoke_addon_event<reshade::addon_event::reset_command_list>(cmd_impl);
+#endif
 
+	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(BeginCommandBuffer, device_impl);
+	const VkResult result = trampoline(commandBuffer, pBeginInfo);
+	if (result < VK_SUCCESS)
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "vkBeginCommandBuffer failed with error code %d.", static_cast<int>(result));
+#endif
+		return result;
+	}
+
+	// Only invoke render pass events after the command buffer is in the recording state, so that add-ons can record commands in them
+#if RESHADE_ADDON
 	assert(cmd_impl->current_render_pass == VK_NULL_HANDLE);
 
 	if (pBeginInfo->pInheritanceInfo != nullptr && (pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) != 0)
@@ -233,14 +248,6 @@ VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer commandBuffer, const Vk
 	}
 #endif
 
-	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(BeginCommandBuffer, device_impl);
-	const VkResult result = trampoline(commandBuffer, pBeginInfo);
-#if RESHADE_VERBOSE_LOG
-	if (result < VK_SUCCESS)
-	{
-		reshade::log::message(reshade::log::level::warning, "vkBeginCommandBuffer failed with error code %d.", static_cast<int>(result));
-	}
-#endif
 	return result;
 }
 VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer commandBuffer)
@@ -822,6 +829,7 @@ void VKAPI_CALL vkCmdClearColorImage(VkCommandBuffer commandBuffer, VkImage imag
 
 #if RESHADE_ADDON
 	if (reshade::has_addon_event<reshade::addon_event::clear_render_target_view>())
+	if (const VkImageView default_view = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(image)->default_view)
 	{
 		reshade::vulkan::command_list_impl *const cmd_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_COMMAND_BUFFER>(commandBuffer);
 
@@ -840,9 +848,6 @@ void VKAPI_CALL vkCmdClearColorImage(VkCommandBuffer commandBuffer, VkImage imag
 
 		// The 'clear_render_target_view' event assumes the resource to be in 'resource_usage::render_target' state, so need to transition here
 		device_impl->_dispatch_table.CmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, rangeCount, transitions.p);
-
-		const VkImageView default_view = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(image)->default_view;
-		assert(default_view != VK_NULL_HANDLE); // A default view is created for every image that can potentially be cleared, see 'create_default_view' in vulkan_hooks_device.cpp
 
 		const bool skip = reshade::invoke_addon_event<reshade::addon_event::clear_render_target_view>(cmd_impl, reshade::api::resource_view { (uint64_t)default_view }, pColor->float32, 0, nullptr);
 
@@ -865,6 +870,7 @@ void VKAPI_CALL vkCmdClearDepthStencilImage(VkCommandBuffer commandBuffer, VkIma
 
 #if RESHADE_ADDON
 	if (reshade::has_addon_event<reshade::addon_event::clear_depth_stencil_view>())
+	if (const VkImageView default_view = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(image)->default_view)
 	{
 		reshade::vulkan::command_list_impl *const cmd_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_COMMAND_BUFFER>(commandBuffer);
 
@@ -902,9 +908,6 @@ void VKAPI_CALL vkCmdClearDepthStencilImage(VkCommandBuffer commandBuffer, VkIma
 
 		// The 'clear_depth_stencil_view' event assumes the resource to be in 'resource_usage::depth_stencil' state, so need to transition here
 		device_impl->_dispatch_table.CmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, num_transitions, transitions.p);
-
-		const VkImageView default_view = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE>(image)->default_view;
-		assert(default_view != VK_NULL_HANDLE); // A default view is created for every image that can potentially be cleared, see 'create_default_view' in vulkan_hooks_device.cpp
 
 		const bool skip = reshade::invoke_addon_event<reshade::addon_event::clear_depth_stencil_view>(
 			cmd_impl,

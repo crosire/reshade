@@ -6,11 +6,12 @@
 #include "d3d12_device.hpp"
 #include "dxgi/dxgi_adapter.hpp"
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
-#include "com_utils.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
-std::shared_mutex g_d3d12_adapter_mutex;
+std::recursive_mutex g_dxgi_adapter_mutex;
 
 extern thread_local bool g_in_dxgi_runtime;
 
@@ -22,8 +23,8 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 	if (g_in_dxgi_runtime)
 		return trampoline(pAdapter, MinimumFeatureLevel, riid, ppDevice);
 
-	// Need to lock during device creation to ensure an existing device proxy cannot be destroyed in while it is queried below
-	const std::unique_lock<std::shared_mutex> lock(g_d3d12_adapter_mutex);
+	// Need to lock during device creation to ensure an existing device proxy cannot be destroyed before it may be returned again (since Direct3D 12 devices are singletons per adapter)
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
 	reshade::log::message(
 		reshade::log::level::info,
@@ -55,7 +56,9 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 
 	// Skip calls that only check feature level support
 	if (ppDevice == nullptr)
+	{
 		return hr;
+	}
 
 	if (FAILED(hr))
 	{
@@ -67,29 +70,14 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 		return hr;
 	}
 
-	// The returned device should alway implement the 'ID3D12Device' base interface
-	const auto device = static_cast<ID3D12Device *>(*ppDevice);
-
-	// Direct3D 12 devices are singletons per adapter, so first check if one was already created previously
-	D3D12Device *device_proxy = nullptr;
-	D3D12Device *const device_proxy_existing = get_private_pointer_d3dx<D3D12Device>(device);
-	if (device_proxy_existing != nullptr && device_proxy_existing->_orig == device)
-	{
-		InterlockedIncrement(&device_proxy_existing->_ref);
-		device_proxy = device_proxy_existing;
-	}
-	else
-	{
-		device_proxy = new D3D12Device(device);
-	}
+	D3D12Device *device_proxy = D3D12Device::wrap(static_cast<ID3D12Device *>(*ppDevice), riid);
 
 #if RESHADE_ADDON >= 2
 	// Device proxy was created at this point, which increased the add-on manager reference count, so can release the reference added above again
 	reshade::unload_addons();
 #endif
 
-	// Upgrade to the actual interface version requested here
-	if (device_proxy->check_and_upgrade_interface(riid))
+	if (device_proxy != nullptr)
 	{
 #if RESHADE_VERBOSE_LOG
 		reshade::log::message(
@@ -98,15 +86,6 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 			device_proxy->_interface_version, device_proxy, device_proxy->_orig);
 #endif
 		*ppDevice = device_proxy;
-	}
-	else // Do not hook object if we do not support the requested interface
-	{
-		reshade::log::message(reshade::log::level::warning, "Unknown interface %s in D3D12CreateDevice.", reshade::log::iid_to_string(riid).c_str());
-
-		if (device_proxy != device_proxy_existing)
-			delete device_proxy; // Delete instead of release to keep reference count untouched
-		else
-			InterlockedDecrement(&device_proxy->_ref); // Undo the reference added above, since the existing proxy is not returned
 	}
 
 	return hr;

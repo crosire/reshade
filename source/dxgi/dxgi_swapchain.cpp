@@ -14,7 +14,9 @@
 #include "d3d12/d3d12_impl_swapchain.hpp"
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 #include "runtime_manager.hpp"
 
 #if RESHADE_ADDON
@@ -22,13 +24,10 @@ extern bool modify_swapchain_desc(reshade::api::device_api api, DXGI_SWAP_CHAIN_
 extern bool modify_swapchain_desc(reshade::api::device_api api, DXGI_SWAP_CHAIN_DESC1 &desc, UINT &sync_interval, DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc, HWND window);
 #endif
 
-extern reshade::api::device_api query_device(IUnknown *&device, com_ptr<IUnknown> &device_proxy);
+extern reshade::api::device_api get_device_proxy_d3dx(IUnknown *&device, com_ptr<IUnknown> &device_proxy);
 
 // Needs to be set whenever a DXGI call can end up in 'CDXGISwapChain::EnsureChildDeviceInternal', to avoid hooking internal D3D device creation
 thread_local bool g_in_dxgi_runtime = false;
-
-// SpecialK uses this private data GUID to track the current swap chain color space, so do the same
-inline constexpr GUID SKID_SwapChainColorSpace = { 0x18b57e4, 0x1493, 0x4953, { 0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5 } }; // {018B57E4-1493-4953-ADF2-DE6D99CC05E5}
 
 DXGISwapChain::DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISwapChain  *original) :
 	_orig(original),
@@ -36,11 +35,11 @@ DXGISwapChain::DXGISwapChain(IDXGIFactory *factory, D3D10Device *device, IDXGISw
 	_direct3d_device(static_cast<ID3D10Device *>(device)),
 	_direct3d_command_queue(nullptr),
 	_direct3d_version(reshade::api::device_api::d3d10),
-	_parent_factory(factory),
+	_parent(factory),
 	_impl(new reshade::d3d10::swapchain_impl(device, original))
 {
-	assert(_orig != nullptr && _direct3d_device != nullptr && _parent_factory != nullptr);
-	_parent_factory->AddRef();
+	assert(_orig != nullptr && _direct3d_device != nullptr && _parent != nullptr);
+	_parent->AddRef();
 	// Explicitly add a reference to the device, to ensure it stays valid for the lifetime of this swap chain object
 	_direct3d_device->AddRef();
 
@@ -61,11 +60,11 @@ DXGISwapChain::DXGISwapChain(IDXGIFactory *factory, D3D11Device *device, IDXGISw
 	_direct3d_device(static_cast<ID3D11Device *>(device)),
 	_direct3d_command_queue(nullptr),
 	_direct3d_version(reshade::api::device_api::d3d11),
-	_parent_factory(factory),
+	_parent(factory),
 	_impl(new reshade::d3d11::swapchain_impl(device, original))
 {
-	assert(_orig != nullptr && _direct3d_device != nullptr && _parent_factory != nullptr);
-	_parent_factory->AddRef();
+	assert(_orig != nullptr && _direct3d_device != nullptr && _parent != nullptr);
+	_parent->AddRef();
 	_direct3d_device->AddRef();
 
 	DXGISwapChain *const swapchain_proxy = this;
@@ -84,11 +83,11 @@ DXGISwapChain::DXGISwapChain(IDXGIFactory *factory, D3D12CommandQueue *command_q
 	_direct3d_device(static_cast<ID3D12Device *>(static_cast<D3D12Device *>(command_queue->_device))), // Get the device instead of the command queue, so that 'IDXGISwapChain::GetDevice' works
 	_direct3d_command_queue(command_queue),
 	_direct3d_version(reshade::api::device_api::d3d12),
-	_parent_factory(factory),
+	_parent(factory),
 	_impl(new reshade::d3d12::swapchain_impl(command_queue->_device, original))
 {
-	assert(_orig != nullptr && _direct3d_device != nullptr && _direct3d_command_queue != nullptr && _parent_factory != nullptr);
-	_parent_factory->AddRef();
+	assert(_orig != nullptr && _direct3d_device != nullptr && _direct3d_command_queue != nullptr && _parent != nullptr);
+	_parent->AddRef();
 	_direct3d_device->AddRef();
 	// Add reference to command queue as well to ensure it is kept alive for the lifetime of the effect runtime
 	_direct3d_command_queue->AddRef();
@@ -126,7 +125,7 @@ DXGISwapChain::~DXGISwapChain()
 	if (_direct3d_command_queue != nullptr)
 		_direct3d_command_queue->Release();
 	_direct3d_device->Release();
-	_parent_factory->Release();
+	_parent->Release();
 }
 
 bool DXGISwapChain::check_and_upgrade_interface(REFIID riid)
@@ -243,7 +242,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::GetPrivateData(REFGUID Name, UINT *pDat
 }
 HRESULT STDMETHODCALLTYPE DXGISwapChain::GetParent(REFIID riid, void **ppParent)
 {
-	return _parent_factory->QueryInterface(riid, ppParent);
+	return _parent->QueryInterface(riid, ppParent);
 }
 
 HRESULT STDMETHODCALLTYPE DXGISwapChain::GetDevice(REFIID riid, void **ppDevice)
@@ -299,7 +298,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetFullscreenState(BOOL Fullscreen, IDX
 		this, Fullscreen ? "TRUE" : "FALSE", pTarget);
 
 #if RESHADE_ADDON
-	_current_fullscreen_state = -1;
+	_orig_desc.Windowed = -1;
 
 	HMONITOR hmonitor = nullptr;
 	if (pTarget != nullptr)
@@ -311,7 +310,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetFullscreenState(BOOL Fullscreen, IDX
 
 	if (reshade::invoke_addon_event<reshade::addon_event::set_fullscreen_state>(_impl, Fullscreen != FALSE, hmonitor))
 	{
-		_current_fullscreen_state = Fullscreen;
+		_orig_desc.Windowed = !Fullscreen;
 		return S_OK;
 	}
 #endif
@@ -325,18 +324,18 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetFullscreenState(BOOL Fullscreen, IDX
 HRESULT STDMETHODCALLTYPE DXGISwapChain::GetFullscreenState(BOOL *pFullscreen, IDXGIOutput **ppTarget)
 {
 #if RESHADE_ADDON
-	if (_current_fullscreen_state >= 0)
+	if (_orig_desc.Windowed >= 0)
 	{
 		if (pFullscreen != nullptr)
 		{
-			*pFullscreen = _current_fullscreen_state;
+			*pFullscreen = !_orig_desc.Windowed;
 		}
 
 		if (ppTarget != nullptr)
 		{
 			*ppTarget = nullptr;
 			// Only set to a pointer to the output target when the mode is fullscreen
-			if (_current_fullscreen_state != 0)
+			if (!_orig_desc.Windowed)
 				GetContainingOutput(ppTarget);
 		}
 
@@ -353,34 +352,38 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::GetFullscreenState(BOOL *pFullscreen, I
 HRESULT STDMETHODCALLTYPE DXGISwapChain::GetDesc(DXGI_SWAP_CHAIN_DESC *pDesc)
 {
 	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
-
-#if RESHADE_ADDON
-	if (_is_desc_modified)
-	{
-		if (pDesc == nullptr)
-			return E_INVALIDARG;
-
-		*pDesc = _orig_desc;
-
-		// Get actual swap chain size
-		if (_orig_desc.BufferDesc.Width == 0 || _orig_desc.BufferDesc.Height == 0)
-		{
-			g_in_dxgi_runtime = true;
-			DXGI_SWAP_CHAIN_DESC desc = {};
-			_orig->GetDesc(&desc);
-			g_in_dxgi_runtime = was_in_dxgi_runtime;
-
-			pDesc->BufferDesc.Width = desc.BufferDesc.Width;
-			pDesc->BufferDesc.Height = desc.BufferDesc.Height;
-		}
-
-		return S_OK;
-	}
-#endif
-
 	g_in_dxgi_runtime = true;
 	const HRESULT hr = _orig->GetDesc(pDesc);
 	g_in_dxgi_runtime = was_in_dxgi_runtime;
+
+#if RESHADE_ADDON
+	if (FAILED(hr))
+		return hr;
+
+	if (_is_desc_modified)
+	{
+		// Keep actual swap chain size if none was specified
+		if (_orig_desc.BufferDesc.Width != 0 && _orig_desc.BufferDesc.Height != 0)
+		{
+			pDesc->BufferDesc.Width = _orig_desc.BufferDesc.Width;
+			pDesc->BufferDesc.Height = _orig_desc.BufferDesc.Height;
+		}
+		pDesc->BufferDesc.RefreshRate = _orig_desc.BufferDesc.RefreshRate;
+		pDesc->BufferDesc.Format = _orig_desc.BufferDesc.Format;
+		pDesc->SampleDesc = _orig_desc.SampleDesc;
+		pDesc->BufferUsage = _orig_desc.BufferUsage;
+		pDesc->BufferCount = _orig_desc.BufferCount;
+		pDesc->OutputWindow = _orig_desc.OutputWindow;
+		pDesc->SwapEffect = _orig_desc.SwapEffect;
+		pDesc->Flags = _orig_desc.Flags;
+	}
+
+	if (_orig_desc.Windowed >= 0)
+	{
+		pDesc->Windowed = _orig_desc.Windowed;
+	}
+#endif
+
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags)
@@ -394,8 +397,8 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers(UINT BufferCount, UINT Wi
 
 	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
 
-	// Handle update of the swap chain description
 #if RESHADE_ADDON
+	// Handle update of the swap chain description
 	const DXGI_SWAP_CHAIN_DESC prev_orig_desc = _orig_desc;
 	const bool prev_is_desc_modified = _is_desc_modified;
 	{
@@ -404,7 +407,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers(UINT BufferCount, UINT Wi
 		_orig->GetDesc(&desc);
 		g_in_dxgi_runtime = was_in_dxgi_runtime;
 
-		// Restore default parameters to tho original values, rather than leaving them at the last values potentially overridden by an add-on
+		// Restore default parameters to the original values, rather than leaving them at the last values potentially overridden by an add-on
 		if (0 == BufferCount)
 			BufferCount = _orig_desc.BufferCount;
 		if (DXGI_FORMAT_UNKNOWN == NewFormat)
@@ -488,47 +491,31 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::GetDesc1(DXGI_SWAP_CHAIN_DESC1 *pDesc)
 	assert(_interface_version >= 1);
 
 	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
+	g_in_dxgi_runtime = true;
+	const HRESULT hr = static_cast<IDXGISwapChain1 *>(_orig)->GetDesc1(pDesc);
+	g_in_dxgi_runtime = was_in_dxgi_runtime;
 
 #if RESHADE_ADDON
+	if (FAILED(hr))
+		return hr;
+
 	if (_is_desc_modified)
 	{
-		if (pDesc == nullptr)
-			return E_INVALIDARG;
-
-		pDesc->Format = _orig_desc.BufferDesc.Format;
-		pDesc->Stereo = FALSE; // For now we don't carry this information
-		pDesc->SampleDesc = _orig_desc.SampleDesc;
-		pDesc->BufferUsage = _orig_desc.BufferUsage;
-		pDesc->BufferCount = _orig_desc.BufferCount;
-		pDesc->Scaling = _orig_desc.BufferDesc.Scaling == DXGI_MODE_SCALING_CENTERED ? DXGI_SCALING_ASPECT_RATIO_STRETCH : DXGI_SCALING_STRETCH;
-		pDesc->SwapEffect = _orig_desc.SwapEffect;
-		pDesc->AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
-		pDesc->Flags = _orig_desc.Flags;
-
-		// Get actual swap chain size
-		if (_orig_desc.BufferDesc.Width == 0 || _orig_desc.BufferDesc.Height == 0)
-		{
-			g_in_dxgi_runtime = true;
-			DXGI_SWAP_CHAIN_DESC desc = {};
-			_orig->GetDesc(&desc);
-			g_in_dxgi_runtime = was_in_dxgi_runtime;
-
-			pDesc->Width = desc.BufferDesc.Width;
-			pDesc->Height = desc.BufferDesc.Height;
-		}
-		else
+		// Keep actual swap chain size if none was specified
+		if (_orig_desc.BufferDesc.Width != 0 && _orig_desc.BufferDesc.Height != 0)
 		{
 			pDesc->Width = _orig_desc.BufferDesc.Width;
 			pDesc->Height = _orig_desc.BufferDesc.Height;
 		}
-
-		return S_OK;
+		pDesc->Format = _orig_desc.BufferDesc.Format;
+		pDesc->SampleDesc = _orig_desc.SampleDesc;
+		pDesc->BufferUsage = _orig_desc.BufferUsage;
+		pDesc->BufferCount = _orig_desc.BufferCount;
+		pDesc->SwapEffect = _orig_desc.SwapEffect;
+		pDesc->Flags = _orig_desc.Flags;
 	}
 #endif
 
-	g_in_dxgi_runtime = true;
-	const HRESULT hr = static_cast<IDXGISwapChain1 *>(_orig)->GetDesc1(pDesc);
-	g_in_dxgi_runtime = was_in_dxgi_runtime;
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGISwapChain::GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pDesc)
@@ -683,29 +670,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE Co
 {
 	assert(_interface_version >= 3);
 
-#if RESHADE_VERBOSE_LOG
-	const char *color_space_string = nullptr;
-	switch (ColorSpace)
-	{
-	case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
-		color_space_string = "DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709";
-		break;
-	case DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709:
-		color_space_string = "DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709";
-		break;
-	case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
-		color_space_string = "DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020";
-		break;
-	case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020:
-		color_space_string = "DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020";
-		break;
-	}
-
-	if (color_space_string != nullptr)
-		reshade::log::message(reshade::log::level::info, "Redirecting IDXGISwapChain3::SetColorSpace1(ColorSpace = %s) ...", color_space_string);
-	else
-#endif
-		reshade::log::message(reshade::log::level::info, "Redirecting IDXGISwapChain3::SetColorSpace1(ColorSpace = %d) ...", static_cast<int>(ColorSpace));
+	reshade::log::message(reshade::log::level::info, "Redirecting IDXGISwapChain3::SetColorSpace1(ColorSpace = %d) ...", static_cast<int>(ColorSpace));
 
 #if RESHADE_ADDON
 	// Skip if an add-on modified the back buffer format, since color space change may fail in that case and cause some games to crash
@@ -764,8 +729,8 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers1(UINT BufferCount, UINT W
 
 	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
 
-	// Handle update of the swap chain description
 #if RESHADE_ADDON
+	// Handle update of the swap chain description
 	const DXGI_SWAP_CHAIN_DESC prev_orig_desc = _orig_desc;
 	const bool prev_is_desc_modified = _is_desc_modified;
 	{
@@ -779,7 +744,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers1(UINT BufferCount, UINT W
 		_orig->GetFullscreenState(&fullscreen, nullptr);
 		g_in_dxgi_runtime = was_in_dxgi_runtime;
 
-		// Restore default parameters to tho original values, rather than leaving them at the last values potentially overridden by an add-on
+		// Restore default parameters to the original values, rather than leaving them at the last values potentially overridden by an add-on
 		if (0 == BufferCount)
 			BufferCount = _orig_desc.BufferCount;
 		if (DXGI_FORMAT_UNKNOWN == NewFormat)
@@ -832,7 +797,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers1(UINT BufferCount, UINT W
 			present_queues[i] = ppPresentQueue[i];
 #endif
 			com_ptr<IUnknown> command_queue_proxy;
-			query_device(present_queues[i], command_queue_proxy);
+			get_device_proxy_d3dx(present_queues[i], command_queue_proxy);
 		}
 		ppPresentQueue = present_queues.p;
 	}
@@ -971,6 +936,8 @@ void DXGISwapChain::on_reset(bool resize)
 {
 	const unique_direct3d_device_lock lock(_direct3d_device, _direct3d_version, _direct3d_version == reshade::api::device_api::d3d12 ? static_cast<D3D12CommandQueue *>(_direct3d_command_queue)->_mutex : _impl_mutex);
 
+	_was_still_drawing_last_frame = false;
+
 	if (_is_initialized)
 	{
 		reshade::reset_effect_runtime(_impl);
@@ -994,9 +961,8 @@ void DXGISwapChain::on_present(UINT flags, [[maybe_unused]] const DXGI_PRESENT_P
 		return;
 
 	// Also skip when the same frame is presented multiple times
-	if ((flags & DXGI_PRESENT_DO_NOT_WAIT) != 0 && _was_still_drawing_last_frame)
+	if (_was_still_drawing_last_frame)
 		return;
-	assert(!_was_still_drawing_last_frame);
 
 	assert(_is_initialized);
 

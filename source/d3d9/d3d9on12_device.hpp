@@ -10,7 +10,7 @@
 class Direct3DDevice9;
 class D3D12Device;
 
-class DECLSPEC_UUID("C09BBC5E-FC80-4D9A-A46E-F67542343008") Direct3DDevice9On12 final : public IDirect3DDevice9On12
+class Direct3DDevice9On12 final : public IDirect3DDevice9On12
 {
 public:
 	Direct3DDevice9On12(Direct3DDevice9 *device_9, D3D12Device *device_12, IDirect3DDevice9On12 *original);
@@ -18,6 +18,8 @@ public:
 
 	Direct3DDevice9On12(const Direct3DDevice9On12 &) = delete;
 	Direct3DDevice9On12 &operator=(const Direct3DDevice9On12 &) = delete;
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -29,8 +31,6 @@ public:
 	HRESULT STDMETHODCALLTYPE UnwrapUnderlyingResource(IDirect3DResource9 *pResource, ID3D12CommandQueue *pCommandQueue, REFIID riid, void **ppvResource12) override;
 	HRESULT STDMETHODCALLTYPE ReturnUnderlyingResource(IDirect3DResource9 *pResource, UINT NumSync, UINT64 *pSignalValues, ID3D12Fence **ppFences) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	IDirect3DDevice9On12 *_orig;
 

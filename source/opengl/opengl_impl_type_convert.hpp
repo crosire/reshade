@@ -105,6 +105,8 @@ namespace reshade::opengl
 	}
 	constexpr auto make_resource_view_handle(GLenum target, GLuint object, bool standalone_object = false) -> api::resource_view
 	{
+		if (!object)
+			return { 0 };
 		return { (static_cast<uint64_t>(target) << 40) | (static_cast<uint64_t>(standalone_object ? 0x1 : 0) << 32) | object };
 	}
 

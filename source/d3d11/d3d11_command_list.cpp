@@ -7,7 +7,9 @@
 #include "d3d11_command_list.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 D3D11CommandList::D3D11CommandList(D3D11Device *device, ID3D11CommandList *original) :
 	command_list_impl(device, original)
@@ -86,6 +88,8 @@ ULONG   STDMETHODCALLTYPE D3D11CommandList::Release()
 
 void    STDMETHODCALLTYPE D3D11CommandList::GetDevice(ID3D11Device **ppDevice)
 {
+	assert(ppDevice != nullptr);
+
 	static_cast<D3D11Device *>(_device)->AddRef();
 	*ppDevice = static_cast<D3D11Device *>(_device);
 }

@@ -7,7 +7,9 @@
 #include "opengl_impl_device_context.hpp"
 #include "opengl_impl_type_convert.hpp"
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 extern thread_local reshade::opengl::device_context_impl *g_opengl_context;
 

@@ -9,13 +9,17 @@
 
 class DECLSPEC_UUID("F978E25F-2217-49E0-A893-CDAFD6EE48B5") DXGIAdapter final : public IDXGIAdapter4
 {
-public:
-	DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter  *original);
-	DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter1 *original);
+	DXGIAdapter(IDXGIFactory *factory, IDXGIAdapter *original);
 	~DXGIAdapter();
 
 	DXGIAdapter(const DXGIAdapter &) = delete;
 	DXGIAdapter &operator=(const DXGIAdapter &) = delete;
+
+public:
+	static IDXGIAdapter *wrap(IDXGIFactory *factory, IDXGIAdapter *original, REFIID riid = __uuidof(IDXGIAdapter));
+
+	static bool check_interface(REFIID riid, unsigned short &interface_version);
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -51,12 +55,10 @@ public:
 	HRESULT STDMETHODCALLTYPE GetDesc3(DXGI_ADAPTER_DESC3 *pDesc) override;
 	#pragma endregion
 
-	bool check_and_upgrade_interface(REFIID riid);
-
 	IDXGIAdapter *_orig;
 	LONG _ref = 1;
 	unsigned short _interface_version = 0;
 
 private:
-	IDXGIFactory *const _parent_factory;
+	IDXGIFactory *const _parent;
 };

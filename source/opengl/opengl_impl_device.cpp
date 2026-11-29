@@ -65,10 +65,9 @@ static GLuint64 get_resource_import_size(const reshade::api::resource_desc &desc
 			VkPhysicalDevice physical_device = VK_NULL_HANDLE;
 			for (uint32_t i = 0; i < num_physical_devices; ++i)
 			{
-				VkPhysicalDeviceProperties2 props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
 				VkPhysicalDeviceIDProperties device_id_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-				props.pNext = &device_id_props;
-				vk.GetPhysicalDeviceProperties2(physical_devices[i], &props);
+				VkPhysicalDeviceProperties2 device_props { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &device_id_props };
+				vk.GetPhysicalDeviceProperties2(physical_devices[i], &device_props);
 
 				if (device_id_props.deviceLUIDValid && std::memcmp(device_id_props.deviceLUID, device_luid, 8) == 0)
 				{
@@ -948,27 +947,30 @@ reshade::api::resource_desc reshade::opengl::device_impl::get_resource_desc(api:
 				gl.GetTextureLevelParameteriv(object, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal_format);
 				gl.GetTextureLevelParameteriv(object, 0, GL_TEXTURE_SAMPLES, &samples);
 
-				// Rectangle and multisample textures do not have mipmaps
-				if (target != GL_TEXTURE_RECTANGLE && target != GL_TEXTURE_2D_MULTISAMPLE && target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
+				// Buffer, rectangle and multisample textures do not have mipmaps
+				if (target != GL_TEXTURE_BUFFER)
 				{
-					gl.GetTextureParameteriv(object, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
-					if (levels == 0)
+					if (target != GL_TEXTURE_RECTANGLE && target != GL_TEXTURE_2D_MULTISAMPLE && target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
 					{
-						// If number of mipmap levels is not immutable, need to walk through the mipmap chain and check how many actually exist
-						GLint max_level = 0;
-						gl.GetTextureParameteriv(object, GL_TEXTURE_MAX_LEVEL, &max_level);
-						for (levels = 1; levels <= max_level; ++levels)
+						gl.GetTextureParameteriv(object, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
+						if (levels == 0)
 						{
-							GLint level_w = 0;
-							// Check if this mipmap level does exist
-							gl.GetTextureLevelParameteriv(object, levels, GL_TEXTURE_WIDTH, &level_w);
-							if (0 == level_w)
-								break;
+							// If number of mipmap levels is not immutable, need to walk through the mipmap chain and check how many actually exist
+							GLint max_level = 0;
+							gl.GetTextureParameteriv(object, GL_TEXTURE_MAX_LEVEL, &max_level);
+							for (levels = 1; levels <= max_level; ++levels)
+							{
+								GLint level_w = 0;
+								// Check if this mipmap level does exist
+								gl.GetTextureLevelParameteriv(object, levels, GL_TEXTURE_WIDTH, &level_w);
+								if (0 == level_w)
+									break;
+							}
 						}
 					}
-				}
 
-				gl.GetTextureParameteriv(object, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+					gl.GetTextureParameteriv(object, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+				}
 			}
 			else
 			{
@@ -987,24 +989,27 @@ reshade::api::resource_desc reshade::opengl::device_impl::get_resource_desc(api:
 				gl.GetTexLevelParameteriv(level_target, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal_format);
 				gl.GetTexLevelParameteriv(level_target, 0, GL_TEXTURE_SAMPLES, &samples);
 
-				if (target != GL_TEXTURE_RECTANGLE && target != GL_TEXTURE_2D_MULTISAMPLE && target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
+				if (target != GL_TEXTURE_BUFFER)
 				{
-					gl.GetTexParameteriv(target, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
-					if (levels == 0)
+					if (target != GL_TEXTURE_RECTANGLE && target != GL_TEXTURE_2D_MULTISAMPLE && target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
 					{
-						GLint max_level = 0;
-						gl.GetTexParameteriv(target, GL_TEXTURE_MAX_LEVEL, &max_level);
-						for (levels = 1; levels <= max_level; ++levels)
+						gl.GetTexParameteriv(target, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
+						if (levels == 0)
 						{
-							GLint level_w = 0;
-							gl.GetTexLevelParameteriv(level_target, levels, GL_TEXTURE_WIDTH, &level_w);
-							if (0 == level_w)
-								break;
+							GLint max_level = 0;
+							gl.GetTexParameteriv(target, GL_TEXTURE_MAX_LEVEL, &max_level);
+							for (levels = 1; levels <= max_level; ++levels)
+							{
+								GLint level_w = 0;
+								gl.GetTexLevelParameteriv(level_target, levels, GL_TEXTURE_WIDTH, &level_w);
+								if (0 == level_w)
+									break;
+							}
 						}
 					}
-				}
 
-				gl.GetTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+					gl.GetTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+				}
 
 				if (object != prev_binding)
 					gl.BindTexture(target, prev_binding);
@@ -1259,6 +1264,9 @@ uint64_t reshade::opengl::device_impl::get_buffer_size(GLuint object) const
 		GLint64 max_size = 0;
 		gl.GetBufferParameteri64v(GL_COPY_WRITE_BUFFER, GL_BUFFER_SIZE, &max_size);
 #endif
+
+		// The 'GL_COPY_WRITE_BUFFER' target does not affect other OpenGL state, so should be fine to leave it bound
+
 		return max_size;
 	}
 }
@@ -1289,7 +1297,8 @@ reshade::api::format reshade::opengl::device_impl::get_resource_format(GLenum ta
 		if (gl.VERSION_4_5)
 		{
 			gl.GetTextureLevelParameteriv(object, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal_format);
-			gl.GetTextureParameteriv(object, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+			if (target != GL_TEXTURE_BUFFER)
+				gl.GetTextureParameteriv(object, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
 		}
 		else
 		{
@@ -1303,7 +1312,8 @@ reshade::api::format reshade::opengl::device_impl::get_resource_format(GLenum ta
 				level_target = GL_TEXTURE_CUBE_MAP_POSITIVE_X;
 
 			gl.GetTexLevelParameteriv(level_target, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal_format);
-			gl.GetTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
+			if (target != GL_TEXTURE_BUFFER)
+				gl.GetTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, swizzle_mask);
 
 			if (object != prev_binding)
 				gl.BindTexture(target, prev_binding);
@@ -1470,7 +1480,7 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 	{
 		if (index == 0)
 		{
-			if (type == GL_COLOR || type == GL_COLOR_BUFFER_BIT)
+			if (type == GL_COLOR || type == GL_COLOR_BUFFER_BIT || type == GL_READ_BUFFER || type == GL_DRAW_BUFFER)
 				return make_resource_view_handle(GL_FRAMEBUFFER_DEFAULT, GL_BACK);
 
 			if (_default_depth_format != api::format::unknown)
@@ -1480,12 +1490,24 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 		return { 0 };
 	}
 
-	GLenum attachment;
+	GLuint prev_binding = 0;
+	GLenum attachment = type;
 	switch (type)
 	{
+	case GL_READ_BUFFER:
+	case GL_DRAW_BUFFER:
 	case GL_COLOR:
 	case GL_COLOR_BUFFER_BIT:
-		attachment = GL_COLOR_ATTACHMENT0 + index;
+		gl.GetIntegerv(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_DRAW_FRAMEBUFFER_BINDING, reinterpret_cast<GLint *>(&prev_binding));
+		if (fbo != prev_binding)
+			gl.BindFramebuffer(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER, fbo);
+		gl.GetIntegerv(type == GL_READ_BUFFER ? GL_READ_BUFFER : GL_DRAW_BUFFER0 + index, reinterpret_cast<GLint *>(&attachment));
+		if (fbo != prev_binding)
+			gl.BindFramebuffer(type == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER, prev_binding);
+		[[fallthrough]];
+	default:
+		if (attachment < GL_COLOR_ATTACHMENT0 || attachment > GL_COLOR_ATTACHMENT31)
+			return { 0 };
 		break;
 	case GL_DEPTH:
 	case GL_DEPTH_BUFFER_BIT:
@@ -1500,8 +1522,6 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 		// Only return the depth attachment in case there are different depth and stencil attachments, since calling 'glGetNamedFramebufferAttachmentParameteriv' with 'GL_DEPTH_STENCIL_ATTACHMENT' would fail in that case
 		attachment = GL_DEPTH_ATTACHMENT;
 		break;
-	default:
-		return { 0 };
 	}
 
 	GLenum target = GL_NONE, object = 0;
@@ -1539,7 +1559,6 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 	}
 	else
 	{
-		GLuint prev_binding = 0;
 		gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, reinterpret_cast<GLint *>(&prev_binding));
 		// Must not bind framebuffer again if this was called from 'glBindFramebuffer' hook, or else black screen occurs in Jak Project for some reason
 		if (fbo != prev_binding)
@@ -1752,7 +1771,10 @@ bool reshade::opengl::device_impl::map_texture_region(api::resource resource, ui
 		else
 			assert(layer == 0);
 
-		gl.GetTexImage(level_target, level, format, type, pixels);
+		if (type != GL_COMPRESSED_TEXTURE_FORMATS)
+			gl.GetTexImage(level_target, level, format, type, pixels);
+		else
+			gl.GetCompressedTexImage(level_target, level, pixels);
 	}
 	else if (gl.VERSION_4_5)
 	{
@@ -1769,7 +1791,10 @@ bool reshade::opengl::device_impl::map_texture_region(api::resource resource, ui
 			break;
 		}
 
-		gl.GetTextureSubImage(object, level, xoffset, yoffset, zoffset, width, height, depth, format, type, static_cast<GLsizei>(total_image_size), pixels);
+		if (type != GL_COMPRESSED_TEXTURE_FORMATS)
+			gl.GetTextureSubImage(object, level, xoffset, yoffset, zoffset, width, height, depth, format, type, static_cast<GLsizei>(total_image_size), pixels);
+		else
+			gl.GetCompressedTextureSubImage(object, level, xoffset, yoffset, zoffset, width, height, depth, static_cast<GLsizei>(total_image_size), pixels);
 	}
 
 	// Restore previous state from application
@@ -1918,9 +1943,10 @@ void reshade::opengl::device_impl::update_texture_region(const api::subresource_
 		depth   = (desc.type == api::resource_type::texture_3d ? std::max(1u, static_cast<uint32_t>(desc.texture.depth_or_layers) >> level) : 1u);
 	}
 
+	// Cube map faces have to be uploaded individually via their face target
 	GLenum level_target = target;
-	if (depth == 1 && target == GL_TEXTURE_CUBE_MAP)
-		level_target = GL_TEXTURE_CUBE_MAP_POSITIVE_X + (layer % 6);
+	if (target == GL_TEXTURE_CUBE_MAP)
+		level_target = GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer + zoffset;
 
 	GLenum type, format = convert_upload_format(desc.texture.format, type);
 
@@ -1981,13 +2007,16 @@ void reshade::opengl::device_impl::update_texture_region(const api::subresource_
 	case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
 	case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
 	case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
-		if (type != GL_COMPRESSED_TEXTURE_FORMATS)
-			gl.TexSubImage2D(level_target, level, xoffset, yoffset, width, height, format, type, pixels);
-		else
-			gl.CompressedTexSubImage2D(level_target, level, xoffset, yoffset, width, height, format, static_cast<GLsizei>(total_image_size), pixels);
+		// Upload multiple cube map faces one after another (depth is 1 for all other targets)
+		for (GLuint z = 0; z < depth; ++z)
+		{
+			if (type != GL_COMPRESSED_TEXTURE_FORMATS)
+				gl.TexSubImage2D(level_target + z, level, xoffset, yoffset, width, height, format, type, pixels + static_cast<size_t>(z) * slice_pitch);
+			else
+				gl.CompressedTexSubImage2D(level_target + z, level, xoffset, yoffset, width, height, format, static_cast<GLsizei>(slice_pitch), pixels + static_cast<size_t>(z) * slice_pitch);
+		}
 		break;
 	case GL_TEXTURE_2D_ARRAY:
-	case GL_TEXTURE_CUBE_MAP:
 	case GL_TEXTURE_CUBE_MAP_ARRAY:
 		zoffset += layer;
 		[[fallthrough]];

@@ -9,7 +9,9 @@
 #include "d3d12_impl_type_convert.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 using reshade::d3d12::to_handle;
 
@@ -20,6 +22,7 @@ D3D12GraphicsCommandList::D3D12GraphicsCommandList(D3D12Device *device, ID3D12Gr
 
 #if RESHADE_ADDON
 	reshade::invoke_addon_event<reshade::addon_event::init_command_list>(this);
+	reshade::invoke_addon_event<reshade::addon_event::reset_command_list>(this);
 #endif
 }
 D3D12GraphicsCommandList::~D3D12GraphicsCommandList()
@@ -29,9 +32,30 @@ D3D12GraphicsCommandList::~D3D12GraphicsCommandList()
 #endif
 }
 
-bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
+D3D12GraphicsCommandList *D3D12GraphicsCommandList::wrap(D3D12Device *device, ID3D12GraphicsCommandList *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12GraphicsCommandList object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	const auto command_list_proxy = new D3D12GraphicsCommandList(device, original);
+	command_list_proxy->check_and_upgrade_interface(riid);
+
+	return command_list_proxy;
+}
+
+bool D3D12GraphicsCommandList::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12GraphicsCommandList) ||
 		riid == __uuidof(IUnknown) ||
 		riid == __uuidof(ID3D12Object) ||
 		riid == __uuidof(ID3D12DeviceChild) ||
@@ -39,24 +63,33 @@ bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
 		return true;
 
 	static constexpr IID iid_lookup[] = {
-		__uuidof(ID3D12GraphicsCommandList),
-		__uuidof(ID3D12GraphicsCommandList1),
-		__uuidof(ID3D12GraphicsCommandList2),
-		__uuidof(ID3D12GraphicsCommandList3),
-		__uuidof(ID3D12GraphicsCommandList4),
-		__uuidof(ID3D12GraphicsCommandList5),
-		__uuidof(ID3D12GraphicsCommandList6),
-		__uuidof(ID3D12GraphicsCommandList7),
-		__uuidof(ID3D12GraphicsCommandList8),
-		__uuidof(ID3D12GraphicsCommandList9),
-		__uuidof(ID3D12GraphicsCommandList10),
+		__uuidof(ID3D12GraphicsCommandList),   // {5B160D0F-AC1B-4185-8BA8-B3AE42A5A455}
+		__uuidof(ID3D12GraphicsCommandList1),  // {553103FB-1FE7-4557-BB38-946D7D0E7CA7}
+		__uuidof(ID3D12GraphicsCommandList2),  // {38C3E585-FF17-412C-9150-4FC6F9D72A28}
+		__uuidof(ID3D12GraphicsCommandList3),  // {6FDA83A7-B84C-4E38-9AC8-C7BD22016B3D}
+		__uuidof(ID3D12GraphicsCommandList4),  // {8754318E-D3A9-4541-98CF-645B50DC4874}
+		__uuidof(ID3D12GraphicsCommandList5),  // {55050859-4024-474c-87f5-6472eaee44ea}
+		__uuidof(ID3D12GraphicsCommandList6),  // {C3827890-E548-4CFA-96CF-5689A9370F80}
+		__uuidof(ID3D12GraphicsCommandList7),  // {DD171223-8B61-4769-90E3-160CCDE4E2C1}
+		__uuidof(ID3D12GraphicsCommandList8),  // {EE936EF9-599D-4D28-938E-23C4AD05CE51}
+		__uuidof(ID3D12GraphicsCommandList9),  // {34ED2808-FFE6-4C2B-B11A-CABD2B0C59E1}
+		__uuidof(ID3D12GraphicsCommandList10), // {7013C015-D161-4B63-A08C-238552DD8ACC}
+		__uuidof(ID3D12GraphicsCommandList11), // {823AEE5B-C932-4B15-B4C4-4A28E7C34DEA}
+		__uuidof(ID3D12GraphicsCommandList12), // {9524EA5E-C1B0-4FE5-A203-A75ABC5D8E3A}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool D3D12GraphicsCommandList::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
@@ -215,6 +248,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::ClearState(ID3D12PipelineState 
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_index_buffer>(this, reshade::api::resource {}, 0, 0);
 	reshade::invoke_addon_event<reshade::addon_event::bind_vertex_buffers>(this, 0, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), reinterpret_cast<const uint32_t *>(null_objects));
+	reshade::invoke_addon_event<reshade::addon_event::bind_stream_output_buffers>(this, 0, D3D12_SO_BUFFER_SLOT_COUNT, reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects), reinterpret_cast<const reshade::api::resource *>(null_objects), reinterpret_cast<const uint64_t *>(null_objects));
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(this, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<const reshade::api::resource_view *>(null_objects), reshade::api::resource_view {});
 
@@ -264,7 +298,8 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegion(const D3D12_T
 	if (pSrc->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && pDst->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX &&
 		reshade::has_addon_event<reshade::addon_event::copy_texture_region>())
 	{
-		const bool use_dst_box = DstX != 0 || DstY != 0 || DstZ != 0;
+		// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+		const bool use_dst_box = pSrcBox != nullptr || DstX != 0 || DstY != 0 || DstZ != 0;
 		reshade::api::subresource_box dst_box;
 
 		if (use_dst_box)
@@ -315,6 +350,9 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegion(const D3D12_T
 
 		if (pSrcBox != nullptr)
 		{
+			// TODO: Compute full source offset including the box coordinates
+			assert(pSrcBox->left == 0 && pSrcBox->top == 0 && pSrcBox->front == 0);
+
 			dst_box.right = dst_box.left + pSrcBox->right - pSrcBox->left;
 			dst_box.bottom = dst_box.top + pSrcBox->bottom - pSrcBox->top;
 			dst_box.back = dst_box.front + pSrcBox->back - pSrcBox->front;
@@ -341,12 +379,14 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegion(const D3D12_T
 	if (pSrc->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && pDst->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT &&
 		reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
 	{
+		// TODO: Compute full destination offset including the box coordinates
 		assert(DstX == 0 && DstY == 0 && DstZ == 0);
 
 		if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_to_buffer>(
 				this,
 				to_handle(pSrc->pResource),
-				pSrc->SubresourceIndex, reinterpret_cast<const reshade::api::subresource_box *>(pSrcBox),
+				pSrc->SubresourceIndex,
+				reinterpret_cast<const reshade::api::subresource_box *>(pSrcBox),
 				to_handle(pDst->pResource),
 				pDst->PlacedFootprint.Offset,
 				pDst->PlacedFootprint.Footprint.Width,
@@ -386,9 +426,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetPrimitiveTopology(D3D12_PR
 	_orig->IASetPrimitiveTopology(PrimitiveTopology);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[1] = { reshade::api::dynamic_state::primitive_topology };
 	const uint32_t values[1] = { static_cast<uint32_t>(reshade::d3d12::convert_primitive_topology(PrimitiveTopology)) };
 
@@ -435,9 +472,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::OMSetStencilRef(UINT StencilRef
 	_orig->OMSetStencilRef(StencilRef);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::front_stencil_reference_value, reshade::api::dynamic_state::back_stencil_reference_value };
 	const uint32_t values[2] = { StencilRef, StencilRef };
 
@@ -480,6 +514,11 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::ResourceBarrier(UINT NumBarrier
 			resources[i] = to_handle(pBarriers[i].UAV.pResource);
 			old_state[i] = reshade::api::resource_usage::unordered_access;
 			new_state[i] = reshade::api::resource_usage::unordered_access;
+			break;
+		default:
+			resources[i] = { 0 };
+			old_state[i] = reshade::api::resource_usage::undefined;
+			new_state[i] = reshade::api::resource_usage::undefined;
 			break;
 		}
 	}
@@ -646,9 +685,8 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootConstantBufferVie
 		return;
 
 	reshade::api::buffer_range buffer_range;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (!_device->resolve_gpu_addresses(1, &BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return;
-	buffer_range.size = UINT64_MAX;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
@@ -667,9 +705,8 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootConstantBufferVi
 		return;
 
 	reshade::api::buffer_range buffer_range;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (!_device->resolve_gpu_addresses(1, &BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return;
-	buffer_range.size = UINT64_MAX;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
@@ -687,11 +724,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootShaderResourceVie
 	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 		return;
 
-	reshade::api::buffer_range buffer_range;
-	bool acceleration_structure;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset, &acceleration_structure))
-		return;
-	buffer_range.size = UINT64_MAX;
+	const bool acceleration_structure = _device->is_acceleration_structure_gpu_address(BufferLocation);
 
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update, when it is not an acceleration structure
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -707,13 +740,18 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootShaderResourceVi
 	_orig->SetGraphicsRootShaderResourceView(RootParameterIndex, BufferLocation);
 
 #if RESHADE_ADDON >= 2
+	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
+		return;
+
+	const bool acceleration_structure = _device->is_acceleration_structure_gpu_address(BufferLocation);
+
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
 		reshade::api::shader_stage::all_graphics,
 		to_handle(_current_root_signature[0]),
 		RootParameterIndex,
-		reshade::api::descriptor_table_update { {}, 0, 0, 1, reshade::api::descriptor_type::buffer_shader_resource_view, &BufferLocation });
+		reshade::api::descriptor_table_update { {}, 0, 0, 1, acceleration_structure ? reshade::api::descriptor_type::acceleration_structure : reshade::api::descriptor_type::buffer_shader_resource_view, &BufferLocation });
 #endif
 }
 void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootUnorderedAccessView(UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
@@ -758,9 +796,10 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetIndexBuffer(const D3D12_IN
 
 	if (pView != nullptr)
 	{
-		if (!_device->resolve_gpu_address(pView->BufferLocation, &buffer, &offset))
+		if (!_device->resolve_gpu_addresses(1, &pView->BufferLocation, sizeof(*pView), &buffer, &offset))
 			return;
-		index_size = pView->Format == DXGI_FORMAT_R16_UINT ? 2 : 4;
+
+		index_size = (pView->Format == DXGI_FORMAT_R16_UINT) ? 2 : 4;
 	}
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_index_buffer>(this, buffer, offset, index_size);
@@ -777,15 +816,17 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetVertexBuffers(UINT StartSl
 	temp_mem<reshade::api::resource, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> buffers(NumViews);
 	temp_mem<uint64_t, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> offsets(NumViews);
 	temp_mem<uint32_t, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> strides(NumViews);
-	for (UINT i = 0; i < NumViews; ++i)
+	if (pViews != nullptr)
 	{
-		if (pViews != nullptr)
-		{
-			if (!_device->resolve_gpu_address(pViews[i].BufferLocation, &buffers[i], &offsets[i]))
-				return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferLocation, sizeof(*pViews), buffers.p, offsets.p))
+			return;
+
+		for (UINT i = 0; i < NumViews; ++i)
 			strides[i] = pViews[i].StrideInBytes;
-		}
-		else
+	}
+	else
+	{
+		for (UINT i = 0; i < NumViews; ++i)
 		{
 			buffers[i] = { 0 };
 			offsets[i] = strides[i] = 0;
@@ -808,17 +849,19 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SOSetTargets(UINT StartSlot, UI
 	temp_mem<uint64_t, D3D12_SO_BUFFER_SLOT_COUNT> max_sizes(NumViews);
 	temp_mem<reshade::api::resource, D3D12_SO_BUFFER_SLOT_COUNT> counter_buffers(NumViews);
 	temp_mem<uint64_t, D3D12_SO_BUFFER_SLOT_COUNT> counter_offsets(NumViews);
-	for (UINT i = 0; i < NumViews; ++i)
+	if (pViews != nullptr)
 	{
-		if (pViews != nullptr && pViews[i].SizeInBytes != 0)
-		{
-			if (!_device->resolve_gpu_address(pViews[i].BufferLocation, &buffers[i], &offsets[i]))
-				return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferLocation, sizeof(*pViews), buffers.p, offsets.p))
+			return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferFilledSizeLocation, sizeof(*pViews), counter_buffers.p, counter_offsets.p))
+			return;
+
+		for (UINT i = 0; i < NumViews; ++i)
 			max_sizes[i] = pViews[i].SizeInBytes;
-			if (!_device->resolve_gpu_address(pViews[i].BufferFilledSizeLocation, &counter_buffers[i], &counter_offsets[i]))
-				return;
-		}
-		else
+	}
+	else
+	{
+		for (UINT i = 0; i < NumViews; ++i)
 		{
 			buffers[i] = counter_buffers[i] = { 0 };
 			offsets[i] = counter_offsets[i] = max_sizes[i] = 0;
@@ -1062,7 +1105,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::BuildRaytracingAccelerationStru
 		std::vector<reshade::api::acceleration_structure_build_input> build_inputs;
 		if (pDesc->Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL)
 		{
-			build_inputs.push_back({ reshade::api::resource {}, pDesc->Inputs.InstanceDescs, pDesc->Inputs.NumDescs, pDesc->Inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS });
+			build_inputs.push_back({ pDesc->Inputs.InstanceDescs, pDesc->Inputs.NumDescs, pDesc->Inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS });
 		}
 		else
 		{
@@ -1099,7 +1142,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::EmitRaytracingAccelerationStruc
 	{
 		reshade::api::resource buffer = {};
 		uint64_t offset = 0;
-		if (_device->resolve_gpu_address(pDesc->DestBuffer, &buffer, &offset))
+		if (_device->resolve_gpu_addresses(1, &pDesc->DestBuffer, 0, &buffer, &offset))
 		{
 			if (const reshade::api::query_type query_type = reshade::d3d12::convert_acceleration_structure_post_build_info_type(pDesc->InfoType);
 				reshade::invoke_addon_event<reshade::addon_event::query_acceleration_structures>(
@@ -1119,6 +1162,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::EmitRaytracingAccelerationStruc
 void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode)
 {
 	assert(_interface_version >= 4);
+
 #if RESHADE_ADDON >= 2
 	if (reshade::invoke_addon_event<reshade::addon_event::copy_acceleration_structure>(
 			this,
@@ -1204,39 +1248,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::Barrier(UINT32 NumBarrierGroups
 	static_cast<ID3D12GraphicsCommandList7 *>(_orig)->Barrier(NumBarrierGroups, pBarrierGroups);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
-		return;
-
-	for (UINT32 k = 0; k < NumBarrierGroups; ++k)
-	{
-		const D3D12_BARRIER_GROUP &group = pBarrierGroups[k];
-
-		temp_mem<reshade::api::resource> resources(group.NumBarriers);
-		temp_mem<reshade::api::resource_usage> old_state(group.NumBarriers), new_state(group.NumBarriers);
-		for (UINT i = 0; i < group.NumBarriers; ++i)
-		{
-			switch (group.Type)
-			{
-			case D3D12_BARRIER_TYPE_GLOBAL:
-				resources[i] = { 0 };
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_TEXTURE:
-				resources[i] = to_handle(group.pTextureBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_BUFFER:
-				resources[i] = to_handle(group.pBufferBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
-				break;
-			}
-		}
-
-		reshade::invoke_addon_event<reshade::addon_event::barrier>(this, group.NumBarriers, resources.p, old_state.p, new_state.p);
-	}
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
 #endif
 }
 
@@ -1247,9 +1259,6 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::OMSetFrontAndBackStencilRef(U
 	static_cast<ID3D12GraphicsCommandList8 *>(_orig)->OMSetFrontAndBackStencilRef(FrontStencilRef, BackStencilRef);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::front_stencil_reference_value, reshade::api::dynamic_state::back_stencil_reference_value };
 	const uint32_t values[2] = { FrontStencilRef, BackStencilRef };
 
@@ -1264,9 +1273,6 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::RSSetDepthBias(FLOAT DepthBia
 	static_cast<ID3D12GraphicsCommandList9 *>(_orig)->RSSetDepthBias(DepthBias, DepthBiasClamp, SlopeScaledDepthBias);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[3] = { reshade::api::dynamic_state::depth_bias, reshade::api::dynamic_state::depth_bias_clamp, reshade::api::dynamic_state::depth_bias_slope_scaled };
 	const uint32_t values[3] = { *reinterpret_cast<const uint32_t *>(&DepthBias), *reinterpret_cast<const uint32_t *>(&DepthBiasClamp), *reinterpret_cast<const uint32_t *>(&SlopeScaledDepthBias) };
 
@@ -1292,3 +1298,327 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::DispatchGraph(const D3D12_DIS
 
 	static_cast<ID3D12GraphicsCommandList10 *>(_orig)->DispatchGraph(pDesc);
 }
+
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::WaitBarrier(UINT NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups, UINT NumFences, ID3D12Fence *const *ppFences, const UINT64 *pFenceValues)
+{
+	assert(_interface_version >= 11);
+
+	static_cast<ID3D12GraphicsCommandList11 *>(_orig)->WaitBarrier(NumBarrierGroups, pBarrierGroups, NumFences, ppFences, pFenceValues);
+
+#if RESHADE_ADDON >= 2
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
+#endif
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::SignalBarrier(UINT NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups, ID3D12Fence *pFence, UINT64 FenceValue)
+{
+	assert(_interface_version >= 11);
+
+	static_cast<ID3D12GraphicsCommandList11 *>(_orig)->SignalBarrier(NumBarrierGroups, pBarrierGroups, pFence, FenceValue);
+
+#if RESHADE_ADDON >= 2
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
+#endif
+}
+
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyBufferRegions(UINT NumRegions, ID3D12Resource *const *ppDestBuffers, const UINT64 *pDestOffsets, ID3D12Resource *const *ppSourceBuffers, const UINT64 *pSourceOffsets, const UINT64 *pSizes)
+{
+	assert(_interface_version >= 12);
+
+#if RESHADE_ADDON >= 2
+	if (reshade::has_addon_event<reshade::addon_event::copy_buffer_region>())
+	{
+		for (UINT i = 0; i < NumRegions; ++i)
+		{
+			if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_region>(this, to_handle(ppSourceBuffers[i]), pSourceOffsets[i], to_handle(ppDestBuffers[i]), pDestOffsets[i], pSizes[i]))
+				continue;
+
+			// Handle each region separately, so that they can be individually skipped
+			static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyBufferRegions(1, &ppDestBuffers[i], &pDestOffsets[i], &ppSourceBuffers[i], &pSourceOffsets[i], &pSizes[i]);
+		}
+	}
+	else
+#endif
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyBufferRegions(NumRegions, ppDestBuffers, pDestOffsets, ppSourceBuffers, pSourceOffsets, pSizes);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTextureRegions(UINT NumCopyDescs, const D3D12_TEXTURE_COPY_DESC *pCopyDescs)
+{
+	assert(_interface_version >= 12);
+
+#if RESHADE_ADDON >= 2
+	if (reshade::has_addon_event<reshade::addon_event::copy_texture_region>() ||
+		reshade::has_addon_event<reshade::addon_event::copy_buffer_to_texture>() ||
+		reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
+	{
+		for (UINT i = 0; i < NumCopyDescs; ++i)
+		{
+			const D3D12_TEXTURE_COPY_DESC &copy_desc = pCopyDescs[i];
+
+			for (UINT k = 0; k < copy_desc.NumRegions; ++k)
+			{
+				const D3D12_TEXTURE_COPY_REGION &copy_region = copy_desc.pCopyRegions[k];
+
+				switch (copy_desc.Type)
+				{
+				case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_TEXTURE:
+					if (reshade::has_addon_event<reshade::addon_event::copy_texture_region>())
+					{
+						// Destination region is only the whole subresource if the entire source subresource is copied to the origin
+						const bool use_dst_box = copy_region.pSourceBox != nullptr || copy_region.DestX != 0 || copy_region.DestY != 0 || copy_region.DestZ != 0;
+						reshade::api::subresource_box dst_box;
+
+						if (use_dst_box)
+						{
+							dst_box.left = copy_region.DestX;
+							dst_box.top = copy_region.DestY;
+							dst_box.front = copy_region.DestZ;
+
+							if (copy_region.pSourceBox != nullptr)
+							{
+								dst_box.right = dst_box.left + copy_region.pSourceBox->right - copy_region.pSourceBox->left;
+								dst_box.bottom = dst_box.top + copy_region.pSourceBox->bottom - copy_region.pSourceBox->top;
+								dst_box.back = dst_box.front + copy_region.pSourceBox->back - copy_region.pSourceBox->front;
+							}
+							else
+							{
+								dst_box.right = dst_box.left;
+								dst_box.bottom = dst_box.top;
+								dst_box.back = dst_box.front;
+
+								const D3D12_RESOURCE_DESC desc = copy_desc.TextureTextureCopy.pSource->GetDesc();
+
+								dst_box.right += std::max(1u, static_cast<UINT>(desc.Width) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
+								dst_box.bottom += std::max(1u, desc.Height >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels));
+								dst_box.back += (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) ? std::max(1u, static_cast<UINT>(desc.DepthOrArraySize) >> (copy_desc.TextureTextureCopy.SourceSubresourceIndex % desc.MipLevels)) : 1u;
+							}
+						}
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_region>(
+								this,
+								to_handle(copy_desc.TextureTextureCopy.pSource),
+								copy_desc.TextureTextureCopy.SourceSubresourceIndex,
+								reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
+								to_handle(copy_desc.TextureTextureCopy.pDest),
+								copy_desc.TextureTextureCopy.DestSubresourceIndex,
+								use_dst_box ? &dst_box : nullptr,
+								reshade::api::filter_mode::min_mag_mip_point))
+							continue;
+					}
+					break;
+				case D3D12_TEXTURE_COPY_DESC_TYPE_BUFFER_TO_TEXTURE:
+					if (reshade::has_addon_event<reshade::addon_event::copy_buffer_to_texture>())
+					{
+						reshade::api::subresource_box dst_box;
+						dst_box.left = copy_region.DestX;
+						dst_box.top = copy_region.DestY;
+						dst_box.front = copy_region.DestZ;
+
+						if (copy_region.pSourceBox != nullptr)
+						{
+							// TODO: Compute full source offset including the box coordinates
+							assert(copy_region.pSourceBox->left == 0 && copy_region.pSourceBox->top == 0 && copy_region.pSourceBox->front == 0);
+
+							dst_box.right = dst_box.left + copy_region.pSourceBox->right - copy_region.pSourceBox->left;
+							dst_box.bottom = dst_box.top + copy_region.pSourceBox->bottom - copy_region.pSourceBox->top;
+							dst_box.back = dst_box.front + copy_region.pSourceBox->back - copy_region.pSourceBox->front;
+						}
+						else
+						{
+							dst_box.right = dst_box.left + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width;
+							dst_box.bottom = dst_box.top + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height;
+							dst_box.back = dst_box.front + copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Depth;
+						}
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_buffer_to_texture>(
+								this,
+								to_handle(copy_desc.BufferTextureCopy.pBuffer),
+								copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height,
+								to_handle(copy_desc.BufferTextureCopy.pTexture),
+								copy_desc.BufferTextureCopy.SubresourceIndex,
+								&dst_box))
+							continue;
+					}
+					break;
+				case D3D12_TEXTURE_COPY_DESC_TYPE_TEXTURE_TO_BUFFER:
+					if (reshade::has_addon_event<reshade::addon_event::copy_texture_to_buffer>())
+					{
+						// TODO: Compute full destination offset including the box coordinates
+						assert(copy_region.DestX == 0 && copy_region.DestY == 0 && copy_region.DestZ == 0);
+
+						if (reshade::invoke_addon_event<reshade::addon_event::copy_texture_to_buffer>(
+								this,
+								to_handle(copy_desc.BufferTextureCopy.pTexture),
+								copy_desc.BufferTextureCopy.SubresourceIndex,
+								reinterpret_cast<const reshade::api::subresource_box *>(copy_region.pSourceBox),
+								to_handle(copy_desc.BufferTextureCopy.pBuffer),
+								copy_desc.BufferTextureCopy.PlacedFootprint.Offset,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Width,
+								copy_desc.BufferTextureCopy.PlacedFootprint.Footprint.Height))
+							continue;
+					}
+					break;
+				}
+
+				// Handle each region separately, so that they can be individually skipped
+				D3D12_TEXTURE_COPY_DESC region_copy_desc = copy_desc;
+				region_copy_desc.NumRegions = 1;
+				region_copy_desc.pCopyRegions = &copy_region;
+
+				static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyTextureRegions(1, &region_copy_desc);
+			}
+		}
+	}
+	else
+#endif
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyTextureRegions(NumCopyDescs, pCopyDescs);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyResources(UINT NumSourceDestPairs, ID3D12Resource *const *ppDestResources, ID3D12Resource *const *ppSourceResources)
+{
+	assert(_interface_version >= 12);
+
+#if RESHADE_ADDON >= 2
+	if (reshade::has_addon_event<reshade::addon_event::copy_resource>())
+	{
+		for (UINT i = 0; i < NumSourceDestPairs; ++i)
+		{
+			if (reshade::invoke_addon_event<reshade::addon_event::copy_resource>(this, to_handle(ppSourceResources[i]), to_handle(ppDestResources[i])))
+				continue;
+
+			// Handle each resource pair separately, so that they can be individually skipped
+			static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyResources(1, &ppDestResources[i], &ppSourceResources[i]);
+		}
+	}
+	else
+#endif
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyResources(NumSourceDestPairs, ppDestResources, ppSourceResources);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyTilesAsync(ID3D12Resource *pTiledResource, const D3D12_TILED_RESOURCE_COORDINATE *pTileRegionStartCoordinate, const D3D12_TILE_REGION_SIZE *pTileRegionSize, ID3D12Resource *pBuffer, UINT64 BufferOffset, D3D12_TILE_COPY_FLAGS Flags)
+{
+	assert(_interface_version >= 12);
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->CopyTilesAsync(pTiledResource, pTileRegionStartCoordinate, pTileRegionSize, pBuffer, BufferOffset, Flags);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::ResolveSubresourceRegionAsync(ID3D12Resource *pDestResource, UINT DestSubresource, UINT DestX, UINT DestY, ID3D12Resource *pSourceResource, UINT SourceSubresource, const D3D12_RECT *pSourceRect, DXGI_FORMAT Format, D3D12_RESOLVE_MODE ResolveMode)
+{
+	assert(_interface_version >= 12);
+
+#if RESHADE_ADDON >= 2
+	assert(pDestResource != nullptr && pSourceResource != nullptr);
+
+	const bool use_src_box = pSourceRect != nullptr;
+	reshade::api::subresource_box src_box;
+
+	if (use_src_box)
+	{
+		src_box.left = static_cast<uint32_t>(pSourceRect->left);
+		src_box.top = static_cast<uint32_t>(pSourceRect->top);
+		src_box.front = 0;
+		src_box.right = static_cast<uint32_t>(pSourceRect->right);
+		src_box.bottom = static_cast<uint32_t>(pSourceRect->bottom);
+		src_box.back = 1;
+	}
+
+	if (reshade::invoke_addon_event<reshade::addon_event::resolve_texture_region>(this, to_handle(pSourceResource), SourceSubresource, use_src_box ? &src_box : nullptr, to_handle(pDestResource), DestSubresource, DestX, DestY, 0, reshade::d3d12::convert_format(Format)))
+		return;
+#endif
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->ResolveSubresourceRegionAsync(pDestResource, DestSubresource, DestX, DestY, pSourceResource, SourceSubresource, pSourceRect, Format, ResolveMode);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::ResolveQueryDataAsync(ID3D12QueryHeap *pQueryHeap, D3D12_QUERY_TYPE Type, UINT StartIndex, UINT NumQueries, ID3D12Resource *pDestBuffer, UINT64 DestOffset)
+{
+	assert(_interface_version >= 12);
+
+#if RESHADE_ADDON >= 2
+	if (const reshade::api::query_type query_type = reshade::d3d12::convert_query_type(Type);
+		reshade::invoke_addon_event<reshade::addon_event::copy_query_heap_results>(this, to_handle(pQueryHeap), query_type, StartIndex, NumQueries, to_handle(pDestBuffer), DestOffset, reshade::d3d12::get_query_size(query_type).first))
+		return;
+#endif
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->ResolveQueryDataAsync(pQueryHeap, Type, StartIndex, NumQueries, pDestBuffer, DestOffset);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::ClearBoundDepthStencilView(D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil, UINT NumRegions, const D3D12_BOX *pRegions)
+{
+	assert(_interface_version >= 12);
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->ClearBoundDepthStencilView(ClearFlags, Depth, Stencil, NumRegions, pRegions);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::ClearBoundRenderTargetViews(UINT RenderTargetMask, const D3D12_CLEAR_DATA *pClearValues, const UINT *pNumRegions, const D3D12_BOX *const *ppRegions)
+{
+	assert(_interface_version >= 12);
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->ClearBoundRenderTargetViews(RenderTargetMask, pClearValues, pNumRegions, ppRegions);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::ClearTextureSubresources(UINT NumClearDescs, const D3D12_CLEAR_TEXTURE_DESC *pClearDescs)
+{
+	assert(_interface_version >= 12);
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->ClearTextureSubresources(NumClearDescs, pClearDescs);
+}
+void   STDMETHODCALLTYPE D3D12GraphicsCommandList::FillBuffers(UINT NumFillDescs, const D3D12_FILL_BUFFER_DESC *pFillDescs)
+{
+	assert(_interface_version >= 12);
+
+	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->FillBuffers(NumFillDescs, pFillDescs);
+}
+
+#if RESHADE_ADDON >= 2
+void D3D12GraphicsCommandList::invoke_barrier_event(UINT count, const D3D12_BARRIER_GROUP *barrier_groups)
+{
+	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
+		return;
+
+	UINT32 num_barriers = 0;
+	for (UINT k = 0; k < count; ++k)
+		num_barriers += barrier_groups[k].NumBarriers;
+	if (num_barriers == 0)
+		return;
+
+	// Report the barriers of all groups in a single event, rather than one event per group
+	temp_mem<reshade::api::resource, 32> resources(num_barriers);
+	temp_mem<reshade::api::resource_usage, 32> old_state(num_barriers), new_state(num_barriers);
+
+	for (UINT k = 0, j = 0; k < count; ++k)
+	{
+		const D3D12_BARRIER_GROUP &group = barrier_groups[k];
+
+		switch (group.Type)
+		{
+		case D3D12_BARRIER_TYPE_GLOBAL:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = { 0 };
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
+			}
+			break;
+		case D3D12_BARRIER_TYPE_TEXTURE:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = to_handle(group.pTextureBarriers[i].pResource);
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
+			}
+			break;
+		case D3D12_BARRIER_TYPE_BUFFER:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = to_handle(group.pBufferBarriers[i].pResource);
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
+			}
+			break;
+		default:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = { 0 };
+				old_state[j] = reshade::api::resource_usage::undefined;
+				new_state[j] = reshade::api::resource_usage::undefined;
+			}
+			break;
+		}
+	}
+
+	reshade::invoke_addon_event<reshade::addon_event::barrier>(this, num_barriers, resources.p, old_state.p, new_state.p);
+}
+#endif

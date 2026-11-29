@@ -17,10 +17,18 @@ class DECLSPEC_UUID("F1006E9A-1C51-4AF4-ACEF-3605D2D4C8EE") Direct3DDevice9 fina
 	friend class Direct3DDevice9On12;
 	friend class Direct3DDepthStencilSurface9;
 
-public:
 	Direct3DDevice9(IDirect3DDevice9   *original, bool use_software_rendering);
 	Direct3DDevice9(IDirect3DDevice9Ex *original, bool use_software_rendering);
 	~Direct3DDevice9();
+
+public:
+	template <typename T>
+	static Direct3DDevice9 *wrap(T *original, bool use_software_rendering)
+	{
+		return new Direct3DDevice9(original, use_software_rendering);
+	}
+
+	bool check_and_upgrade_interface(REFIID riid);
 
 	#pragma region IUnknown
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObj) override;
@@ -162,8 +170,6 @@ public:
 	HRESULT STDMETHODCALLTYPE ResetEx(D3DPRESENT_PARAMETERS *pPresentationParameters, D3DDISPLAYMODEEX *pFullscreenDisplayMode) override;
 	HRESULT STDMETHODCALLTYPE GetDisplayModeEx(UINT iSwapChain, D3DDISPLAYMODEEX *pMode, D3DDISPLAYROTATION *pRotation) override;
 	#pragma endregion
-
-	bool check_and_upgrade_interface(REFIID riid);
 
 	LONG _ref = 1;
 	LONG _resource_ref = 0;

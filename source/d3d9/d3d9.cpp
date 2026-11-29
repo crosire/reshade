@@ -8,7 +8,9 @@
 #include "d3d9_impl_type_convert.hpp"
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "hook_manager.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 // These are defined in d3d9.h, but are used as function names below
 #undef IDirect3D9_CreateDevice
@@ -239,8 +241,8 @@ static void init_device_proxy(T *&device, D3DDEVTYPE device_type, HWND device_wi
 	device->GetSwapChain(0, &swapchain);
 	assert(swapchain != nullptr); // There should always be an implicit swap chain
 
-	const auto device_proxy = new Direct3DDevice9(device, use_software_rendering);
-	device_proxy->_implicit_swapchain = new Direct3DSwapChain9(device_proxy, swapchain);
+	const auto device_proxy = Direct3DDevice9::wrap(device, use_software_rendering);
+	device_proxy->_implicit_swapchain = Direct3DSwapChain9::wrap(device_proxy, swapchain);
 
 	// Overwrite returned device with proxy device
 	device = device_proxy;

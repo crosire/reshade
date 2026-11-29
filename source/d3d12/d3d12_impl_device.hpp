@@ -106,7 +106,8 @@ namespace reshade::d3d12
 		command_list_immediate_impl *get_immediate_command_list();
 
 #if RESHADE_ADDON >= 2
-		bool resolve_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address, api::resource *out_resource, uint64_t *out_offset, bool *out_acceleration_structure = nullptr) const;
+		bool resolve_gpu_addresses(UINT count, const D3D12_GPU_VIRTUAL_ADDRESS *addresses, size_t address_stride, api::resource *out_resources, uint64_t *out_offsets, bool *out_acceleration_structures = nullptr) const;
+		bool is_acceleration_structure_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address) const;
 
 		static PFORCEINLINE api::descriptor_table convert_to_descriptor_table(D3D12_CPU_DESCRIPTOR_HANDLE handle)
 		{
@@ -158,11 +159,12 @@ namespace reshade::d3d12
 		descriptor_heap_gpu<D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1920, 128> _gpu_sampler_heap;
 		descriptor_heap_gpu<D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 50000, 2048> _gpu_view_heap;
 
-		mutable std::shared_mutex _resource_mutex;
+		mutable std::shared_mutex _resource_view_mutex;
 #if RESHADE_ADDON >= 2
 		concurrency::concurrent_vector<D3D12DescriptorHeap *> _descriptor_heaps;
 		mutable std::shared_mutex _heap_gpu_ranges_mutex;
 		std::map<UINT64, std::pair<UINT64, D3D12DescriptorHeap *>> _heap_gpu_ranges; // start -> { end, heap }
+		mutable std::shared_mutex _buffer_gpu_addresses_mutex;
 		std::map<D3D12_GPU_VIRTUAL_ADDRESS, std::tuple<UINT64, ID3D12Resource *, bool>> _buffer_gpu_addresses; // address -> { size, resource, acceleration_structure }
 #endif
 		std::unordered_map<SIZE_T, std::pair<ID3D12Resource *, api::resource_view_desc>> _views;

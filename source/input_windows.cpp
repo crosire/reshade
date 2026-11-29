@@ -50,19 +50,19 @@ bool reshade::input::is_keyboard_layout_german()
 	return LOBYTE(GetKeyboardLayout(0)) == LANG_GERMAN;
 }
 
-void reshade::input::register_window_with_raw_input(window_handle window, bool no_legacy_keyboard, bool no_legacy_mouse)
+void reshade::input::register_window_with_raw_input(window_handle window, bool keyboard, bool mouse, bool no_legacy)
 {
+	unsigned int mask = (keyboard ? 0x1u : 0u) | (mouse ? 0x2u : 0u);
 	if (is_uwp_app()) // UWP apps never use legacy input messages
-		no_legacy_keyboard = no_legacy_mouse = true;
+		mask = 0x3u, no_legacy = true;
 
 	assert(window != nullptr);
 
 	const std::unique_lock<std::shared_mutex> lock(s_windows_mutex);
 
-	const auto flags = (no_legacy_keyboard ? 0x1u : 0u) | (no_legacy_mouse ? 0x2u : 0u);
-	const auto insert = s_raw_input_windows.emplace(static_cast<HWND>(window), flags);
-
-	if (!insert.second) insert.first->second |= flags;
+	// A new registration for a device replaces the previous one (e.g. when the application toggles the 'RIDEV_NOLEGACY' flag)
+	unsigned int &no_legacy_flags = s_raw_input_windows[static_cast<HWND>(window)];
+	no_legacy_flags = no_legacy ? (no_legacy_flags | mask) : (no_legacy_flags & ~mask);
 }
 
 std::shared_ptr<reshade::input> reshade::input::register_window(window_handle window)
@@ -124,6 +124,8 @@ bool reshade::input::handle_window_message(const void *message_data)
 	// Look up the window in the list of known input windows
 	auto input_window = s_windows.find(details.hwnd);
 	const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
+	// Copy flags, since the raw input windows list may be modified after the lock is released below
+	const unsigned int raw_input_flags = (raw_input_window != s_raw_input_windows.end()) ? raw_input_window->second : 0;
 
 	if (input_window == s_windows.end())
 	{
@@ -145,7 +147,10 @@ bool reshade::input::handle_window_message(const void *message_data)
 	{
 		// Reroute this raw input message to the window with the most rendering
 		input_window = std::max_element(s_windows.begin(), s_windows.end(),
-			[](auto lhs, auto rhs) { return lhs.second.lock()->_frame_count < rhs.second.lock()->_frame_count; });
+			[](const auto &lhs, const auto &rhs) {
+				const std::shared_ptr<input> lhs_input = lhs.second.lock(), rhs_input = rhs.second.lock();
+				return (lhs_input != nullptr ? lhs_input->_frame_count : 0) < (rhs_input != nullptr ? rhs_input->_frame_count : 0);
+			});
 	}
 
 	if (input_window == s_windows.end())
@@ -181,7 +186,7 @@ bool reshade::input::handle_window_message(const void *message_data)
 		case RIM_TYPEMOUSE:
 			is_mouse_message = true;
 
-			if (raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x2) == 0)
+			if ((raw_input_flags & 0x2) == 0)
 				break; // Input is already handled (since legacy mouse messages are enabled), so nothing to do here
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
@@ -219,7 +224,7 @@ bool reshade::input::handle_window_message(const void *message_data)
 			if (input->is_blocking_keyboard_input() && (raw_data.data.keyboard.Flags & RI_KEY_BREAK) != 0 && raw_data.data.keyboard.VKey < 0xFF && (input->_keys[raw_data.data.keyboard.VKey] & 0x04) == 0)
 				is_keyboard_message = false;
 
-			if (raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x1) == 0)
+			if ((raw_input_flags & 0x1) == 0)
 				break; // Input is already handled by 'WM_KEYDOWN' and friends (since legacy keyboard messages are enabled), so nothing to do here
 
 			// Filter out prefix messages without a key code
@@ -229,8 +234,8 @@ bool reshade::input::handle_window_message(const void *message_data)
 
 			// No 'WM_CHAR' messages are sent if legacy keyboard messages are disabled, so need to generate text input manually here
 			// Cannot use the ToUnicode function always as it seems to reset dead key state and thus calling it can break subsequent application input, should be fine here though since the application is already explicitly using raw input
-			// Since Windows 10 version 1607 this supports the 0x2 flag, which prevents the keyboard state from being changed, so it is not a problem there anymore either way
-			if (WCHAR ch[3] = {}; (raw_data.data.keyboard.Flags & RI_KEY_BREAK) == 0 && ToUnicode(raw_data.data.keyboard.VKey, raw_data.data.keyboard.MakeCode, input->_keys, ch, 2, 0x2))
+			// Since Windows 10 version 1607 this supports setting bit 2 (0x4) in the flags, which prevents the keyboard state from being changed, so it is not a problem there anymore either way
+			if (WCHAR ch[4] = {}; (raw_data.data.keyboard.Flags & RI_KEY_BREAK) == 0 && ToUnicode(raw_data.data.keyboard.VKey, raw_data.data.keyboard.MakeCode, input->_keys, ch, ARRAYSIZE(ch) - 1, 0x4) > 0)
 				input->_text_input += ch;
 			break;
 		}
@@ -280,6 +285,7 @@ bool reshade::input::handle_window_message(const void *message_data)
 		input->_mouse_wheel_delta += GET_WHEEL_DELTA_WPARAM(details.wParam) / WHEEL_DELTA;
 		break;
 	case WM_XBUTTONDOWN:
+	case WM_XBUTTONDBLCLK:
 		assert(HIWORD(details.wParam) == XBUTTON1 || HIWORD(details.wParam) == XBUTTON2);
 		input->_keys[VK_XBUTTON1 + (HIWORD(details.wParam) - XBUTTON1)] = 0x88;
 		break;
@@ -348,15 +354,18 @@ void reshade::input::next_frame()
 
 	s_block_mouse.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_mouse_input();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_mouse_input();
 		}));
 	s_block_keyboard.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_keyboard_input();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_keyboard_input();
 		}));
 	s_block_cursor_warping.store(std::any_of(s_windows.cbegin(), s_windows.cend(),
 		[](const std::pair<HWND, std::weak_ptr<reshade::input>> &input_window) {
-			return !input_window.second.expired() && input_window.second.lock()->is_blocking_mouse_cursor_warping();
+			const std::shared_ptr<reshade::input> input = input_window.second.lock();
+			return input != nullptr && input->is_blocking_mouse_cursor_warping();
 		}));
 }
 
@@ -386,7 +395,10 @@ bool reshade::input::is_blocking_any_mouse_input(window_handle target)
 
 		return std::any_of(s_windows.cbegin(), s_windows.cend(),
 			[target](const std::pair<HWND, std::weak_ptr<input>> &input_window) {
-				return !input_window.second.expired() && input_window.first == target && input_window.second.lock()->is_blocking_mouse_input();
+				if (input_window.first != target)
+					return false;
+				const std::shared_ptr<input> input = input_window.second.lock();
+				return input != nullptr && input->is_blocking_mouse_input();
 			});
 	}
 
@@ -400,7 +412,10 @@ bool reshade::input::is_blocking_any_keyboard_input(window_handle target)
 
 		return std::any_of(s_windows.cbegin(), s_windows.cend(),
 			[target](const std::pair<HWND, std::weak_ptr<input>> &input_window) {
-				return !input_window.second.expired() && input_window.first == target && input_window.second.lock()->is_blocking_keyboard_input();
+				if (input_window.first != target)
+					return false;
+				const std::shared_ptr<input> input = input_window.second.lock();
+				return input != nullptr && input->is_blocking_keyboard_input();
 			});
 	}
 
@@ -439,6 +454,9 @@ extern "C" BOOL WINAPI HookGetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMi
 	while (!PeekMessageA(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, PM_REMOVE))
 	{
 		assert(g_exit_event != nullptr);
+
+		if (hWnd != nullptr && hWnd != reinterpret_cast<HWND>(-1) && !IsWindow(hWnd))
+			return -1;
 
 		if (MsgWaitForMultipleObjects(1, &g_exit_event, FALSE, INFINITE, mask) != (WAIT_OBJECT_0 + 1))
 		{
@@ -495,6 +513,9 @@ extern "C" BOOL WINAPI HookGetMessageW(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMi
 	while (!PeekMessageW(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, PM_REMOVE))
 	{
 		assert(g_exit_event != nullptr);
+
+		if (hWnd != nullptr && hWnd != reinterpret_cast<HWND>(-1) && !IsWindow(hWnd))
+			return -1;
 
 		if (MsgWaitForMultipleObjects(1, &g_exit_event, FALSE, INFINITE, mask) != (WAIT_OBJECT_0 + 1))
 		{
@@ -560,7 +581,7 @@ extern "C" BOOL WINAPI HookPeekMessageW(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterM
 extern "C" BOOL WINAPI HookPostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
 	// Do not allow mouse movement simulation while we block input
-	if (reshade::input::is_blocking_any_mouse_input(hWnd) && Msg == WM_MOUSEMOVE)
+	if (Msg == WM_MOUSEMOVE && reshade::input::is_blocking_any_mouse_input(hWnd))
 		return TRUE;
 
 	static const auto trampoline = reshade::hooks::call(HookPostMessageA);
@@ -568,7 +589,7 @@ extern "C" BOOL WINAPI HookPostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPAR
 }
 extern "C" BOOL WINAPI HookPostMessageW(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
-	if (reshade::input::is_blocking_any_mouse_input(hWnd) && Msg == WM_MOUSEMOVE)
+	if (Msg == WM_MOUSEMOVE && reshade::input::is_blocking_any_mouse_input(hWnd))
 		return TRUE;
 
 	static const auto trampoline = reshade::hooks::call(HookPostMessageW);
@@ -603,7 +624,7 @@ extern "C" BOOL WINAPI HookRegisterRawInputDevices(PCRAWINPUTDEVICE pRawInputDev
 		if (device.usUsagePage != 1 || device.hwndTarget == nullptr)
 			continue;
 
-		reshade::input::register_window_with_raw_input(device.hwndTarget, device.usUsage == 0x06 && (device.dwFlags & RIDEV_NOLEGACY) != 0, device.usUsage == 0x02 && (device.dwFlags & RIDEV_NOLEGACY) != 0);
+		reshade::input::register_window_with_raw_input(device.hwndTarget, device.usUsage == 0x06, device.usUsage == 0x02, (device.dwFlags & RIDEV_NOLEGACY) != 0);
 	}
 
 	static const auto trampoline = reshade::hooks::call(HookRegisterRawInputDevices);
@@ -735,7 +756,7 @@ extern "C" UINT WINAPI HookGetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UIN
 				pData->header.hDevice = nullptr;
 				pData->header.wParam = RIM_INPUTSINK;
 
-				// Zero mouse data, to ensure ignore input is ignored even if 'RIM_INPUTSINK' is not respected
+				// Zero mouse data, to ensure input is ignored even if 'RIM_INPUTSINK' is not respected
 				std::memset(&pData->data.mouse, 0, pData->header.dwSize - sizeof(RAWINPUTHEADER));
 			}
 			break;
@@ -813,12 +834,16 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTAN
 		switch (idHook)
 		{
 		case WH_MOUSE:
+			if (dwThreadId == 0)
+				break; // Global hooks of these types are called in other processes too, with the hook function address relative to the specified module, so cannot replace those
 			lpfn = &handle_windows_hook<WH_MOUSE, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_MOUSE_LL:
 			lpfn = &handle_windows_hook<WH_MOUSE_LL, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_KEYBOARD:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_KEYBOARD, reshade::input::is_blocking_any_keyboard_input>;
 			break;
 		case WH_KEYBOARD_LL:
@@ -862,12 +887,16 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTAN
 		switch (idHook)
 		{
 		case WH_MOUSE:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_MOUSE, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_MOUSE_LL:
 			lpfn = &handle_windows_hook<WH_MOUSE_LL, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_KEYBOARD:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_KEYBOARD, reshade::input::is_blocking_any_keyboard_input>;
 			break;
 		case WH_KEYBOARD_LL:

@@ -466,13 +466,16 @@ bool reshade::d3d10::device_impl::map_buffer_region(api::resource resource, uint
 
 	assert(resource != 0);
 
-	D3D10_BUFFER_DESC internal_desc = {};
-	reinterpret_cast<ID3D10Buffer *>(resource.handle)->GetDesc(&internal_desc);
-
 	D3D10_MAP map_type = convert_access_flags(access);
-	if ((internal_desc.BindFlags & (D3D10_BIND_VERTEX_BUFFER | D3D10_BIND_INDEX_BUFFER)) != 0 && (internal_desc.BindFlags & D3D10_BIND_CONSTANT_BUFFER) == 0 && map_type == D3D10_MAP_WRITE)
-		// Use no overwrite flag to simulate D3D12 behavior of there only being one allocation that backs a buffer (instead of the runtime managing multiple ones behind the scenes)
-		map_type = D3D10_MAP_WRITE_NO_OVERWRITE;
+	if (access == api::map_access::write_only)
+	{
+		D3D10_BUFFER_DESC internal_desc = {};
+		reinterpret_cast<ID3D10Buffer *>(resource.handle)->GetDesc(&internal_desc);
+
+		if ((internal_desc.BindFlags & (D3D10_BIND_VERTEX_BUFFER | D3D10_BIND_INDEX_BUFFER)) != 0 && (internal_desc.BindFlags & D3D10_BIND_CONSTANT_BUFFER) == 0)
+			// Use no overwrite flag to simulate D3D12 behavior of there only being one allocation that backs a buffer (instead of the runtime managing multiple ones behind the scenes)
+			map_type = D3D10_MAP_WRITE_NO_OVERWRITE;
+	}
 
 	if (SUCCEEDED(ID3D10Buffer_Map(reinterpret_cast<ID3D10Buffer *>(resource.handle), map_type, 0, out_data)))
 	{

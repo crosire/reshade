@@ -9,12 +9,15 @@
 #include "d3d12_command_queue_downlevel.hpp"
 #include "dll_log.hpp"
 #include "com_utils.hpp"
+#if RESHADE_ADDON
 #include "addon_manager.hpp"
+#endif
 
 D3D12CommandQueue::D3D12CommandQueue(D3D12Device *device, ID3D12CommandQueue *original) :
 	command_queue_impl(device, original)
 {
 	assert(_orig != nullptr && _device != nullptr);
+
 	// Explicitly add a reference to the device, to ensure it stays valid for the lifetime of this queue object
 	static_cast<D3D12Device *>(_device)->AddRef();
 
@@ -28,12 +31,36 @@ D3D12CommandQueue::~D3D12CommandQueue()
 	reshade::invoke_addon_event<reshade::addon_event::destroy_command_queue>(this);
 #endif
 
-	// Release the device reference below at the end of 'D3D12CommandQueue::Release' rather than here, since the '~command_queue_impl' destructor still has to run with the device alive
+	static_cast<D3D12Device *>(_device)->Release();
 }
 
-bool D3D12CommandQueue::check_and_upgrade_interface(REFIID riid)
+D3D12CommandQueue *D3D12CommandQueue::wrap(D3D12Device *device, ID3D12CommandQueue *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12CommandQueue object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	const auto command_queue_proxy = new D3D12CommandQueue(device, original);
+	command_queue_proxy->check_and_upgrade_interface(riid);
+
+#if RESHADE_VERBOSE_LOG
+	reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
+#endif
+	return command_queue_proxy;
+}
+
+bool D3D12CommandQueue::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12CommandQueue) ||
 		riid == __uuidof(IUnknown) || // This is the IID_IUnknown identity object
 		riid == __uuidof(ID3D12Object) ||
 		riid == __uuidof(ID3D12DeviceChild) ||
@@ -45,11 +72,18 @@ bool D3D12CommandQueue::check_and_upgrade_interface(REFIID riid)
 		__uuidof(ID3D12CommandQueue1), // {3A3C3165-0EE7-4B8E-A0AF-6356B4c3BBB9}
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool D3D12CommandQueue::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
@@ -100,9 +134,12 @@ HRESULT STDMETHODCALLTYPE D3D12CommandQueue::QueryInterface(REFIID riid, void **
 				_downlevel = new D3D12CommandQueueDownlevel(this, downlevel);
 		}
 
-		if (_downlevel != nullptr)
-			return _downlevel->QueryInterface(riid, ppvObj);
-		return E_NOINTERFACE;
+		if (_downlevel == nullptr)
+			return E_NOINTERFACE;
+
+		_downlevel->AddRef();
+		*ppvObj = _downlevel;
+		return S_OK;
 	}
 
 	return _orig->QueryInterface(riid, ppvObj);
@@ -128,8 +165,11 @@ ULONG   STDMETHODCALLTYPE D3D12CommandQueue::Release()
 		delete _downlevel;
 	}
 
-	const auto orig = _orig;
 	const auto device = static_cast<D3D12Device *>(_device);
+	// Add a reference to the device, since the '~command_queue_impl' destructor still has to run with the device alive, and the release in '~D3D12CommandQueue' could otherwise destroy it already
+	device->AddRef();
+
+	const auto orig = _orig;
 	const auto interface_version = _interface_version;
 #if RESHADE_VERBOSE_LOG
 	reshade::log::message(reshade::log::level::debug, "Destroying ID3D12CommandQueue%hu object %p (%p).", interface_version, this, orig);
@@ -140,7 +180,7 @@ ULONG   STDMETHODCALLTYPE D3D12CommandQueue::Release()
 	if (ref_orig != 0) // Verify internal reference count
 		reshade::log::message(reshade::log::level::warning, "Reference count for ID3D12CommandQueue%hu object %p (%p) is inconsistent (%lu).", interface_version, this, orig, ref_orig);
 
-	// Release the explicit reference to the device that was added in the 'D3D12CommandQueue' constructor above now that the queue implementation was destroyed and is no longer referencing it
+	// Release the reference to the device added above now that the queue implementation was destroyed and is no longer referencing it
 	device->Release();
 	return 0;
 }
