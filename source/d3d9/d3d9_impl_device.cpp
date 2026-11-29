@@ -891,13 +891,26 @@ bool reshade::d3d9::device_impl::map_buffer_region(api::resource resource, uint6
 
 	const auto object = reinterpret_cast<IDirect3DResource9 *>(resource.handle);
 
+	DWORD lock_flags = convert_access_flags(access);
+	if (access == api::map_access::write_only)
+	{
+		// 'IDirect3DVertexBuffer9::GetDesc' and 'IDirect3DIndexBuffer9::GetDesc' are located at the same virtual function table index too, and 'D3DVERTEXBUFFER_DESC' only extends 'D3DINDEXBUFFER_DESC' with a trailing member
+		D3DVERTEXBUFFER_DESC internal_desc = {};
+		static_cast<IDirect3DVertexBuffer9 *>(object)->GetDesc(&internal_desc);
+
+		// Use no overwrite flag to simulate D3D12 behavior of there only being one allocation that backs a buffer
+		// This is only valid for dynamic buffers in D3D9 (see https://learn.microsoft.com/windows/win32/direct3d9/d3dlock)
+		if ((internal_desc.Usage & D3DUSAGE_DYNAMIC) != 0)
+			lock_flags |= D3DLOCK_NOOVERWRITE;
+	}
+
 	// 'IDirect3DVertexBuffer9_Lock' and 'IDirect3DIndexBuffer9_Lock' are located at the same virtual function table index and have the same interface
 	return SUCCEEDED(IDirect3DVertexBuffer9_Lock(
 		static_cast<IDirect3DVertexBuffer9 *>(object),
 		static_cast<UINT>(offset),
 		size != UINT64_MAX ? static_cast<UINT>(size) : 0,
 		out_data,
-		convert_access_flags(access)));
+		lock_flags));
 }
 void reshade::d3d9::device_impl::unmap_buffer_region(api::resource resource)
 {
