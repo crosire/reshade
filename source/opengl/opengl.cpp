@@ -1332,7 +1332,7 @@ extern "C" void APIENTRY glBindTexture(GLenum target, GLuint texture)
 		reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 	{
 		// Only interested in existing textures that are being bound to the render pipeline
-		if (opengl_init_resource::is_texture_uninitialized(target))
+		if (texture != 0 && opengl_init_resource::is_texture_uninitialized(target))
 			return;
 
 		GLint texunit = GL_TEXTURE0;
