@@ -834,12 +834,16 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTAN
 		switch (idHook)
 		{
 		case WH_MOUSE:
+			if (dwThreadId == 0)
+				break; // Global hooks of these types are called in other processes too, with the hook function address relative to the specified module, so cannot replace those
 			lpfn = &handle_windows_hook<WH_MOUSE, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_MOUSE_LL:
 			lpfn = &handle_windows_hook<WH_MOUSE_LL, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_KEYBOARD:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_KEYBOARD, reshade::input::is_blocking_any_keyboard_input>;
 			break;
 		case WH_KEYBOARD_LL:
@@ -883,12 +887,16 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTAN
 		switch (idHook)
 		{
 		case WH_MOUSE:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_MOUSE, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_MOUSE_LL:
 			lpfn = &handle_windows_hook<WH_MOUSE_LL, reshade::input::is_blocking_any_mouse_input>;
 			break;
 		case WH_KEYBOARD:
+			if (dwThreadId == 0)
+				break;
 			lpfn = &handle_windows_hook<WH_KEYBOARD, reshade::input::is_blocking_any_keyboard_input>;
 			break;
 		case WH_KEYBOARD_LL:
