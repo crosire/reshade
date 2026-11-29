@@ -686,7 +686,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootConstantBufferVie
 		return;
 
 	reshade::api::buffer_range buffer_range;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (!_device->resolve_gpu_addresses(1, &BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -706,7 +706,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootConstantBufferVi
 		return;
 
 	reshade::api::buffer_range buffer_range;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (!_device->resolve_gpu_addresses(1, &BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -725,10 +725,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootShaderResourceVie
 	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 		return;
 
-	reshade::api::buffer_range buffer_range;
-	bool acceleration_structure;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset, &acceleration_structure))
-		return;
+	const bool acceleration_structure = _device->is_acceleration_structure_gpu_address(BufferLocation);
 
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update, when it is not an acceleration structure
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -747,10 +744,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootShaderResourceVi
 	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
 		return;
 
-	reshade::api::buffer_range buffer_range;
-	bool acceleration_structure;
-	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset, &acceleration_structure))
-		return;
+	const bool acceleration_structure = _device->is_acceleration_structure_gpu_address(BufferLocation);
 
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -803,9 +797,10 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetIndexBuffer(const D3D12_IN
 
 	if (pView != nullptr)
 	{
-		if (!_device->resolve_gpu_address(pView->BufferLocation, &buffer, &offset))
+		if (!_device->resolve_gpu_addresses(1, &pView->BufferLocation, sizeof(*pView), &buffer, &offset))
 			return;
-		index_size = pView->Format == DXGI_FORMAT_R16_UINT ? 2 : 4;
+
+		index_size = (pView->Format == DXGI_FORMAT_R16_UINT) ? 2 : 4;
 	}
 
 	reshade::invoke_addon_event<reshade::addon_event::bind_index_buffer>(this, buffer, offset, index_size);
@@ -822,15 +817,17 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetVertexBuffers(UINT StartSl
 	temp_mem<reshade::api::resource, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> buffers(NumViews);
 	temp_mem<uint64_t, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> offsets(NumViews);
 	temp_mem<uint32_t, D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> strides(NumViews);
-	for (UINT i = 0; i < NumViews; ++i)
+	if (pViews != nullptr)
 	{
-		if (pViews != nullptr)
-		{
-			if (!_device->resolve_gpu_address(pViews[i].BufferLocation, &buffers[i], &offsets[i]))
-				return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferLocation, sizeof(*pViews), buffers.p, offsets.p))
+			return;
+
+		for (UINT i = 0; i < NumViews; ++i)
 			strides[i] = pViews[i].StrideInBytes;
-		}
-		else
+	}
+	else
+	{
+		for (UINT i = 0; i < NumViews; ++i)
 		{
 			buffers[i] = { 0 };
 			offsets[i] = strides[i] = 0;
@@ -853,17 +850,19 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SOSetTargets(UINT StartSlot, UI
 	temp_mem<uint64_t, D3D12_SO_BUFFER_SLOT_COUNT> max_sizes(NumViews);
 	temp_mem<reshade::api::resource, D3D12_SO_BUFFER_SLOT_COUNT> counter_buffers(NumViews);
 	temp_mem<uint64_t, D3D12_SO_BUFFER_SLOT_COUNT> counter_offsets(NumViews);
-	for (UINT i = 0; i < NumViews; ++i)
+	if (pViews != nullptr)
 	{
-		if (pViews != nullptr && pViews[i].SizeInBytes != 0)
-		{
-			if (!_device->resolve_gpu_address(pViews[i].BufferLocation, &buffers[i], &offsets[i]))
-				return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferLocation, sizeof(*pViews), buffers.p, offsets.p))
+			return;
+		if (!_device->resolve_gpu_addresses(NumViews, &pViews->BufferFilledSizeLocation, sizeof(*pViews), counter_buffers.p, counter_offsets.p))
+			return;
+
+		for (UINT i = 0; i < NumViews; ++i)
 			max_sizes[i] = pViews[i].SizeInBytes;
-			if (!_device->resolve_gpu_address(pViews[i].BufferFilledSizeLocation, &counter_buffers[i], &counter_offsets[i]))
-				return;
-		}
-		else
+	}
+	else
+	{
+		for (UINT i = 0; i < NumViews; ++i)
 		{
 			buffers[i] = counter_buffers[i] = { 0 };
 			offsets[i] = counter_offsets[i] = max_sizes[i] = 0;
@@ -1144,7 +1143,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::EmitRaytracingAccelerationStruc
 	{
 		reshade::api::resource buffer = {};
 		uint64_t offset = 0;
-		if (_device->resolve_gpu_address(pDesc->DestBuffer, &buffer, &offset))
+		if (_device->resolve_gpu_addresses(1, &pDesc->DestBuffer, 0, &buffer, &offset))
 		{
 			if (const reshade::api::query_type query_type = reshade::d3d12::convert_acceleration_structure_post_build_info_type(pDesc->InfoType);
 				reshade::invoke_addon_event<reshade::addon_event::query_acceleration_structures>(

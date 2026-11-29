@@ -553,7 +553,8 @@ void reshade::d3d12::device_impl::destroy_resource_view(api::resource_view view)
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
+
 	_views.erase(descriptor_handle.ptr);
 
 	for (UINT i = 0; i < D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES; ++i)
@@ -566,7 +567,7 @@ reshade::api::resource reshade::d3d12::device_impl::get_resource_from_view(api::
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 		return to_handle(it->second.first);
@@ -579,7 +580,7 @@ reshade::api::resource_view_desc reshade::d3d12::device_impl::get_resource_view_
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 		return it->second.second;
@@ -598,7 +599,7 @@ uint64_t reshade::d3d12::device_impl::get_resource_view_gpu_address(api::resourc
 {
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 	{
@@ -2135,7 +2136,7 @@ void reshade::d3d12::device_impl::register_resource(ID3D12Resource *resource, [[
 		if (start_address == 0)
 			return;
 
-		const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+		const std::unique_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
 		// Placed resources may overwrite old resources
 		_buffer_gpu_addresses.insert_or_assign(
@@ -2154,7 +2155,7 @@ void reshade::d3d12::device_impl::unregister_resource(ID3D12Resource *resource)
 	{
 		const D3D12_GPU_VIRTUAL_ADDRESS start_address = resource->GetGPUVirtualAddress();
 
-		const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+		const std::unique_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
 		if (const auto it = _buffer_gpu_addresses.find(start_address);
 			it != _buffer_gpu_addresses.end() && std::get<ID3D12Resource *>(it->second) == resource)
@@ -2163,7 +2164,7 @@ void reshade::d3d12::device_impl::unregister_resource(ID3D12Resource *resource)
 #endif
 
 #if 0
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	// Remove all views that referenced this resource
 	for (auto it = _views.begin(); it != _views.end();)
@@ -2182,12 +2183,13 @@ void reshade::d3d12::device_impl::register_resource_view(D3D12_CPU_DESCRIPTOR_HA
 	if (resource != nullptr && desc.type == api::resource_view_type::unknown)
 		desc = convert_resource_view_desc(resource->GetDesc());
 
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
+
 	_views.insert_or_assign(handle.ptr, std::make_pair(resource, std::move(desc)));
 }
 void reshade::d3d12::device_impl::register_resource_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, D3D12_CPU_DESCRIPTOR_HANDLE source_handle)
 {
-	const std::unique_lock<std::shared_mutex> lock(_resource_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
 
 	if (const auto it = _views.find(source_handle.ptr); it != _views.end())
 		_views.insert_or_assign(handle.ptr, it->second);
@@ -2212,42 +2214,57 @@ reshade::d3d12::command_list_immediate_impl *reshade::d3d12::device_impl::get_im
 }
 
 #if RESHADE_ADDON >= 2
-bool reshade::d3d12::device_impl::resolve_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address, api::resource *out_resource, uint64_t *out_offset, bool *out_acceleration_structure) const
+bool reshade::d3d12::device_impl::resolve_gpu_addresses(UINT count, const D3D12_GPU_VIRTUAL_ADDRESS *addresses, size_t address_stride, api::resource *out_resources, uint64_t *out_offsets, bool *out_acceleration_structures) const
 {
-	assert(out_offset != nullptr && out_resource != nullptr);
+	assert(out_offsets != nullptr && out_resources != nullptr);
 
-	*out_offset = 0;
-	*out_resource = { 0 };
-	if (out_acceleration_structure != nullptr)
-		*out_acceleration_structure = false;
+	const std::shared_lock<std::shared_mutex> lock(_buffer_gpu_addresses_mutex);
 
-	if (!address)
-		return true;
+	for (UINT i = 0; i < count; ++i)
+	{
+		const D3D12_GPU_VIRTUAL_ADDRESS address = *reinterpret_cast<const D3D12_GPU_VIRTUAL_ADDRESS *>(reinterpret_cast<const uint8_t *>(addresses) + i * address_stride);
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_mutex);
+		if (!address)
+		{
+			out_offsets[i] = 0;
+			out_resources[i] = { 0 };
+			continue;
+		}
 
-	// Find next resource placed above this address
-	auto it = _buffer_gpu_addresses.upper_bound(address);
-	if (_buffer_gpu_addresses.empty() || it == _buffer_gpu_addresses.begin()) // There is no entry, or all entries are greater than the address
-		return false;
+		// Find next resource placed above this address
+		auto it = _buffer_gpu_addresses.upper_bound(address);
+		if (_buffer_gpu_addresses.empty() || it == _buffer_gpu_addresses.begin()) // There is no entry, or all entries are greater than the address
+			return false;
 
-	// Go down to the resource before, which would be the one containing the address
-	--it;
+		// Go down to the resource before, which would be the one containing the address
+		--it;
 
-	const D3D12_GPU_VIRTUAL_ADDRESS start_address = it->first;
-	const std::tuple<UINT64, ID3D12Resource *, bool> &buffer_info = it->second;
+		const D3D12_GPU_VIRTUAL_ADDRESS start_address = it->first;
+		const std::tuple<UINT64, ID3D12Resource *, bool> &buffer_info = it->second;
 
-	// Verify that the address is actually within the address range of that resource
-	const UINT64 address_offset = address - start_address;
-	if (address_offset >= std::get<UINT64>(buffer_info))
-		return false;
+		// Verify that the address is actually within the address range of that resource
+		const UINT64 address_offset = address - start_address;
+		if (address_offset >= std::get<UINT64>(buffer_info))
+			return false;
 
-	*out_offset = address_offset;
-	*out_resource = to_handle(std::get<ID3D12Resource *>(buffer_info));
-	if (out_acceleration_structure != nullptr)
-		*out_acceleration_structure = std::get<bool>(buffer_info);
+		out_offsets[i] = address_offset;
+		out_resources[i] = to_handle(std::get<ID3D12Resource *>(buffer_info));
+		if (out_acceleration_structures != nullptr)
+			out_acceleration_structures[i] = std::get<bool>(buffer_info);
+	}
 
 	return true;
+}
+bool reshade::d3d12::device_impl::is_acceleration_structure_gpu_address(D3D12_GPU_VIRTUAL_ADDRESS address) const
+{
+	// Avoid any lookup when the address does not have the alignment required for acceleration structures
+	if ((address % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT) != 0)
+		return false;
+
+	api::resource resource;
+	uint64_t offset;
+	bool acceleration_structure = false;
+	return resolve_gpu_addresses(1, &address, 0, &resource, &offset, &acceleration_structure) && acceleration_structure;
 }
 
 void reshade::d3d12::device_impl::register_descriptor_heap(D3D12DescriptorHeap *heap)

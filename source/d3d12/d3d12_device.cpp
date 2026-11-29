@@ -497,7 +497,7 @@ void    STDMETHODCALLTYPE D3D12Device::CreateConstantBufferView(const D3D12_CONS
 		return;
 
 	reshade::api::buffer_range buffer_range;
-	if (pDesc == nullptr || !resolve_gpu_address(pDesc->BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (pDesc == nullptr || !resolve_gpu_addresses(1, &pDesc->BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return;
 	buffer_range.size = pDesc->SizeInBytes;
 
@@ -2115,7 +2115,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateConstantBufferView(const D3D12_C
 		return hr;
 
 	reshade::api::buffer_range buffer_range;
-	if (pDesc == nullptr || !resolve_gpu_address(pDesc->BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+	if (pDesc == nullptr || !resolve_gpu_addresses(1, &pDesc->BufferLocation, 0, &buffer_range.buffer, &buffer_range.offset))
 		return hr;
 	buffer_range.size = pDesc->SizeInBytes;
 
