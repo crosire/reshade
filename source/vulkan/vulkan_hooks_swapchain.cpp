@@ -79,11 +79,7 @@ static std::string color_space_to_string(VkColorSpaceKHR color_space)
 	}
 }
 
-static void dump_and_modify_swapchain_desc(VkSwapchainCreateInfoKHR &create_info,
-#if VK_EXT_full_screen_exclusive
-	[[maybe_unused]] VkSurfaceFullScreenExclusiveInfoEXT &fullscreen_info,
-#endif
-	[[maybe_unused]] HWND window = nullptr)
+static void dump_and_modify_swapchain_desc(VkSwapchainCreateInfoKHR &create_info, [[maybe_unused]] HWND window = nullptr)
 {
 	reshade::log::message(reshade::log::level::info, "> Dumping swap chain description:");
 	reshade::log::message(reshade::log::level::info, "  +-----------------------------------------+-----------------------------------------+");
@@ -125,19 +121,11 @@ static void dump_and_modify_swapchain_desc(VkSwapchainCreateInfoKHR &create_info
 	desc.color_space = reshade::vulkan::convert_color_space(create_info.imageColorSpace);
 
 #if VK_EXT_full_screen_exclusive
-	// Optionally change fullscreen state
-	const auto existing_fullscreen_info = find_in_structure_chain<VkSurfaceFullScreenExclusiveInfoEXT>(
+	const auto fullscreen_info = find_in_structure_chain<VkSurfaceFullScreenExclusiveInfoEXT>(
 		create_info.pNext, VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT);
-	if (existing_fullscreen_info)
+	if (fullscreen_info != nullptr)
 	{
-		fullscreen_info = *existing_fullscreen_info;
-
-		desc.fullscreen_state = existing_fullscreen_info->fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT;
-	}
-	else
-	{
-		fullscreen_info = { VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT, const_cast<void *>(create_info.pNext) };
-		fullscreen_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DEFAULT_EXT;
+		desc.fullscreen_state = fullscreen_info->fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT;
 	}
 #endif
 
@@ -161,28 +149,17 @@ static void dump_and_modify_swapchain_desc(VkSwapchainCreateInfoKHR &create_info
 			create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
 
 #if VK_EXT_full_screen_exclusive
-		if (desc.fullscreen_state)
+		if (fullscreen_info != nullptr)
 		{
-			if (fullscreen_info.fullScreenExclusive != VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT)
+			if (desc.fullscreen_state)
 			{
-				fullscreen_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT;
-
-				if (existing_fullscreen_info != nullptr)
-					const_cast<VkSurfaceFullScreenExclusiveInfoEXT *>(existing_fullscreen_info)->fullScreenExclusive = fullscreen_info.fullScreenExclusive;
-				else
-					create_info.pNext = &fullscreen_info;
+				if (fullscreen_info->fullScreenExclusive != VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT)
+					const_cast<VkSurfaceFullScreenExclusiveInfoEXT *>(fullscreen_info)->fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT;
 			}
-		}
-		else
-		{
-			if (fullscreen_info.fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT)
+			else
 			{
-				fullscreen_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
-
-				if (existing_fullscreen_info != nullptr)
-					const_cast<VkSurfaceFullScreenExclusiveInfoEXT *>(existing_fullscreen_info)->fullScreenExclusive = fullscreen_info.fullScreenExclusive;
-				else
-					create_info.pNext = &fullscreen_info;
+				if (fullscreen_info->fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT)
+					const_cast<VkSurfaceFullScreenExclusiveInfoEXT *>(fullscreen_info)->fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
 			}
 		}
 #endif
@@ -204,12 +181,7 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	// Look up window handle from surface
 	HWND const hwnd = g_vulkan_surfaces.at(create_info.surface);
 
-#if VK_EXT_full_screen_exclusive
-	VkSurfaceFullScreenExclusiveInfoEXT fullscreen_info;
-	dump_and_modify_swapchain_desc(create_info, fullscreen_info, hwnd);
-#else
 	dump_and_modify_swapchain_desc(create_info, hwnd);
-#endif
 
 	std::vector<VkFormat> format_list;
 	VkImageFormatListCreateInfo format_list_info { VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, create_info.pNext };
@@ -358,13 +330,15 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 		create_default_view(device_impl, swapchain_impl->_back_buffers[i]);
 
 #if VK_EXT_full_screen_exclusive
-	if (fullscreen_info.fullScreenExclusive != VK_FULL_SCREEN_EXCLUSIVE_DEFAULT_EXT)
+	const auto fullscreen_info = find_in_structure_chain<VkSurfaceFullScreenExclusiveInfoEXT>(
+		create_info.pNext, VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT);
+	if (fullscreen_info != nullptr && fullscreen_info->fullScreenExclusive != VK_FULL_SCREEN_EXCLUSIVE_DEFAULT_EXT)
 	{
 		if (const auto fullscreen_win32_info = find_in_structure_chain<VkSurfaceFullScreenExclusiveWin32InfoEXT>(
 				create_info.pNext, VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT))
 			swapchain_impl->hmonitor = fullscreen_win32_info->hmonitor;
 
-		reshade::invoke_addon_event<reshade::addon_event::set_fullscreen_state>(swapchain_impl, fullscreen_info.fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT, swapchain_impl->hmonitor);
+		reshade::invoke_addon_event<reshade::addon_event::set_fullscreen_state>(swapchain_impl, fullscreen_info->fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_ALLOWED_EXT, swapchain_impl->hmonitor);
 	}
 #endif
 #endif

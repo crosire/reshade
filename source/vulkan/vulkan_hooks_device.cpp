@@ -440,9 +440,11 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 
 			use_bool_feature(ext.dynamic_rendering_features, ext.dynamic_rendering);
 
-			ext.extended_dynamic_state |= api_version >= VK_API_VERSION_1_3;
+			if (api_version >= VK_API_VERSION_1_3) // Extended dynamic state is core in Vulkan 1.3
+				ext.extended_dynamic_state = VK_TRUE;
 #if VK_EXT_extended_dynamic_state
-			use_bool_feature(ext.extended_dynamic_state_features, ext.extended_dynamic_state);
+			else
+				use_bool_feature(ext.extended_dynamic_state_features, ext.extended_dynamic_state);
 #endif
 		}
 
