@@ -113,8 +113,8 @@ namespace reshade::d3d12
 	class descriptor_heap_gpu
 	{
 	public:
-		explicit descriptor_heap_gpu(ID3D12Device *device, UINT node_mask = 0) :
-			_device(device), _node_mask(node_mask)
+		explicit descriptor_heap_gpu(ID3D12Device *device) :
+			_device(device)
 		{
 			_increment_size = device->GetDescriptorHandleIncrementSize(type);
 		}
@@ -297,7 +297,7 @@ namespace reshade::d3d12
 			desc.Type = type;
 			desc.NumDescriptors = static_size + transient_size;
 			desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-			desc.NodeMask = _node_mask;
+			desc.NodeMask = 0;
 
 			if (FAILED(_device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&_heap))))
 				return false;
@@ -311,7 +311,6 @@ namespace reshade::d3d12
 		}
 
 		ID3D12Device *const _device;
-		const UINT _node_mask;
 		com_ptr<ID3D12DescriptorHeap> _heap;
 		SIZE_T _increment_size = 0;
 		SIZE_T _static_heap_base = 0;
