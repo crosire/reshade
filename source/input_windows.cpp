@@ -573,7 +573,7 @@ extern "C" BOOL WINAPI HookPeekMessageW(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterM
 extern "C" BOOL WINAPI HookPostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
 	// Do not allow mouse movement simulation while we block input
-	if (reshade::input::is_blocking_any_mouse_input(hWnd) && Msg == WM_MOUSEMOVE)
+	if (Msg == WM_MOUSEMOVE && reshade::input::is_blocking_any_mouse_input(hWnd))
 		return TRUE;
 
 	static const auto trampoline = reshade::hooks::call(HookPostMessageA);
@@ -581,7 +581,7 @@ extern "C" BOOL WINAPI HookPostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPAR
 }
 extern "C" BOOL WINAPI HookPostMessageW(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
-	if (reshade::input::is_blocking_any_mouse_input(hWnd) && Msg == WM_MOUSEMOVE)
+	if (Msg == WM_MOUSEMOVE && reshade::input::is_blocking_any_mouse_input(hWnd))
 		return TRUE;
 
 	static const auto trampoline = reshade::hooks::call(HookPostMessageW);
