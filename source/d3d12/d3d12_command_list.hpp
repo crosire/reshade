@@ -156,4 +156,9 @@ public:
 	using command_list_impl::_orig;
 	LONG _ref = 1;
 	unsigned short _interface_version = 0;
+
+private:
+#if RESHADE_ADDON >= 2
+	void invoke_barrier_event(UINT count, const D3D12_BARRIER_GROUP *barrier_groups);
+#endif
 };

@@ -195,6 +195,7 @@ public:
 	using device_context_impl::_orig;
 	LONG _ref = 1;
 	unsigned short _interface_version = 0;
+	const bool _immediate;
 
 private:
 #if RESHADE_ADDON >= 2

@@ -63,16 +63,16 @@ bool D3D12GraphicsCommandList::check_interface(REFIID riid, unsigned short &vers
 		return true;
 
 	static constexpr IID iid_lookup[] = {
-		__uuidof(ID3D12GraphicsCommandList),  // {5B160D0F-AC1B-4185-8BA8-B3AE42A5A455}
-		__uuidof(ID3D12GraphicsCommandList1), // {553103FB-1FE7-4557-BB38-946D7D0E7CA7}
-		__uuidof(ID3D12GraphicsCommandList2), // {38C3E585-FF17-412C-9150-4FC6F9D72A28}
-		__uuidof(ID3D12GraphicsCommandList3), // {6FDA83A7-B84C-4E38-9AC8-C7BD22016B3D}
-		__uuidof(ID3D12GraphicsCommandList4), // {8754318E-D3A9-4541-98CF-645B50DC4874}
-		__uuidof(ID3D12GraphicsCommandList5), // {55050859-4024-474c-87f5-6472eaee44ea}
-		__uuidof(ID3D12GraphicsCommandList6), // {C3827890-E548-4CFA-96CF-5689A9370F80}
-		__uuidof(ID3D12GraphicsCommandList7), // {DD171223-8B61-4769-90E3-160CCDE4E2C1}
-		__uuidof(ID3D12GraphicsCommandList8), // {EE936EF9-599D-4D28-938E-23C4AD05CE51}
-		__uuidof(ID3D12GraphicsCommandList9), // {34ED2808-FFE6-4C2B-B11A-CABD2B0C59E1}
+		__uuidof(ID3D12GraphicsCommandList),   // {5B160D0F-AC1B-4185-8BA8-B3AE42A5A455}
+		__uuidof(ID3D12GraphicsCommandList1),  // {553103FB-1FE7-4557-BB38-946D7D0E7CA7}
+		__uuidof(ID3D12GraphicsCommandList2),  // {38C3E585-FF17-412C-9150-4FC6F9D72A28}
+		__uuidof(ID3D12GraphicsCommandList3),  // {6FDA83A7-B84C-4E38-9AC8-C7BD22016B3D}
+		__uuidof(ID3D12GraphicsCommandList4),  // {8754318E-D3A9-4541-98CF-645B50DC4874}
+		__uuidof(ID3D12GraphicsCommandList5),  // {55050859-4024-474c-87f5-6472eaee44ea}
+		__uuidof(ID3D12GraphicsCommandList6),  // {C3827890-E548-4CFA-96CF-5689A9370F80}
+		__uuidof(ID3D12GraphicsCommandList7),  // {DD171223-8B61-4769-90E3-160CCDE4E2C1}
+		__uuidof(ID3D12GraphicsCommandList8),  // {EE936EF9-599D-4D28-938E-23C4AD05CE51}
+		__uuidof(ID3D12GraphicsCommandList9),  // {34ED2808-FFE6-4C2B-B11A-CABD2B0C59E1}
 		__uuidof(ID3D12GraphicsCommandList10), // {7013C015-D161-4B63-A08C-238552DD8ACC}
 		__uuidof(ID3D12GraphicsCommandList11), // {823AEE5B-C932-4B15-B4C4-4A28E7C34DEA}
 		__uuidof(ID3D12GraphicsCommandList12), // {9524EA5E-C1B0-4FE5-A203-A75ABC5D8E3A}
@@ -426,9 +426,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::IASetPrimitiveTopology(D3D12_PR
 	_orig->IASetPrimitiveTopology(PrimitiveTopology);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[1] = { reshade::api::dynamic_state::primitive_topology };
 	const uint32_t values[1] = { static_cast<uint32_t>(reshade::d3d12::convert_primitive_topology(PrimitiveTopology)) };
 
@@ -475,9 +472,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::OMSetStencilRef(UINT StencilRef
 	_orig->OMSetStencilRef(StencilRef);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::front_stencil_reference_value, reshade::api::dynamic_state::back_stencil_reference_value };
 	const uint32_t values[2] = { StencilRef, StencilRef };
 
@@ -520,6 +514,11 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::ResourceBarrier(UINT NumBarrier
 			resources[i] = to_handle(pBarriers[i].UAV.pResource);
 			old_state[i] = reshade::api::resource_usage::unordered_access;
 			new_state[i] = reshade::api::resource_usage::unordered_access;
+			break;
+		default:
+			resources[i] = { 0 };
+			old_state[i] = reshade::api::resource_usage::undefined;
+			new_state[i] = reshade::api::resource_usage::undefined;
 			break;
 		}
 	}
@@ -1163,6 +1162,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::EmitRaytracingAccelerationStruc
 void STDMETHODCALLTYPE D3D12GraphicsCommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode)
 {
 	assert(_interface_version >= 4);
+
 #if RESHADE_ADDON >= 2
 	if (reshade::invoke_addon_event<reshade::addon_event::copy_acceleration_structure>(
 			this,
@@ -1248,39 +1248,7 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::Barrier(UINT32 NumBarrierGroups
 	static_cast<ID3D12GraphicsCommandList7 *>(_orig)->Barrier(NumBarrierGroups, pBarrierGroups);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
-		return;
-
-	for (UINT32 k = 0; k < NumBarrierGroups; ++k)
-	{
-		const D3D12_BARRIER_GROUP &group = pBarrierGroups[k];
-
-		temp_mem<reshade::api::resource> resources(group.NumBarriers);
-		temp_mem<reshade::api::resource_usage> old_state(group.NumBarriers), new_state(group.NumBarriers);
-		for (UINT i = 0; i < group.NumBarriers; ++i)
-		{
-			switch (group.Type)
-			{
-			case D3D12_BARRIER_TYPE_GLOBAL:
-				resources[i] = { 0 };
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_TEXTURE:
-				resources[i] = to_handle(group.pTextureBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_BUFFER:
-				resources[i] = to_handle(group.pBufferBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
-				break;
-			}
-		}
-
-		reshade::invoke_addon_event<reshade::addon_event::barrier>(this, group.NumBarriers, resources.p, old_state.p, new_state.p);
-	}
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
 #endif
 }
 
@@ -1291,9 +1259,6 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::OMSetFrontAndBackStencilRef(U
 	static_cast<ID3D12GraphicsCommandList8 *>(_orig)->OMSetFrontAndBackStencilRef(FrontStencilRef, BackStencilRef);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[2] = { reshade::api::dynamic_state::front_stencil_reference_value, reshade::api::dynamic_state::back_stencil_reference_value };
 	const uint32_t values[2] = { FrontStencilRef, BackStencilRef };
 
@@ -1308,9 +1273,6 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::RSSetDepthBias(FLOAT DepthBia
 	static_cast<ID3D12GraphicsCommandList9 *>(_orig)->RSSetDepthBias(DepthBias, DepthBiasClamp, SlopeScaledDepthBias);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::bind_pipeline_states>())
-		return;
-
 	const reshade::api::dynamic_state states[3] = { reshade::api::dynamic_state::depth_bias, reshade::api::dynamic_state::depth_bias_clamp, reshade::api::dynamic_state::depth_bias_slope_scaled };
 	const uint32_t values[3] = { *reinterpret_cast<const uint32_t *>(&DepthBias), *reinterpret_cast<const uint32_t *>(&DepthBiasClamp), *reinterpret_cast<const uint32_t *>(&SlopeScaledDepthBias) };
 
@@ -1344,39 +1306,7 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::WaitBarrier(UINT NumBarrierGr
 	static_cast<ID3D12GraphicsCommandList11 *>(_orig)->WaitBarrier(NumBarrierGroups, pBarrierGroups, NumFences, ppFences, pFenceValues);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
-		return;
-
-	for (UINT32 k = 0; k < NumBarrierGroups; ++k)
-	{
-		const D3D12_BARRIER_GROUP &group = pBarrierGroups[k];
-
-		temp_mem<reshade::api::resource> resources(group.NumBarriers);
-		temp_mem<reshade::api::resource_usage> old_state(group.NumBarriers), new_state(group.NumBarriers);
-		for (UINT i = 0; i < group.NumBarriers; ++i)
-		{
-			switch (group.Type)
-			{
-			case D3D12_BARRIER_TYPE_GLOBAL:
-				resources[i] = { 0 };
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_TEXTURE:
-				resources[i] = to_handle(group.pTextureBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_BUFFER:
-				resources[i] = to_handle(group.pBufferBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
-				break;
-			}
-		}
-
-		reshade::invoke_addon_event<reshade::addon_event::barrier>(this, group.NumBarriers, resources.p, old_state.p, new_state.p);
-	}
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
 #endif
 }
 void   STDMETHODCALLTYPE D3D12GraphicsCommandList::SignalBarrier(UINT NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups, ID3D12Fence *pFence, UINT64 FenceValue)
@@ -1386,39 +1316,7 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::SignalBarrier(UINT NumBarrier
 	static_cast<ID3D12GraphicsCommandList11 *>(_orig)->SignalBarrier(NumBarrierGroups, pBarrierGroups, pFence, FenceValue);
 
 #if RESHADE_ADDON >= 2
-	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
-		return;
-
-	for (UINT32 k = 0; k < NumBarrierGroups; ++k)
-	{
-		const D3D12_BARRIER_GROUP &group = pBarrierGroups[k];
-
-		temp_mem<reshade::api::resource> resources(group.NumBarriers);
-		temp_mem<reshade::api::resource_usage> old_state(group.NumBarriers), new_state(group.NumBarriers);
-		for (UINT i = 0; i < group.NumBarriers; ++i)
-		{
-			switch (group.Type)
-			{
-			case D3D12_BARRIER_TYPE_GLOBAL:
-				resources[i] = { 0 };
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_TEXTURE:
-				resources[i] = to_handle(group.pTextureBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
-				break;
-			case D3D12_BARRIER_TYPE_BUFFER:
-				resources[i] = to_handle(group.pBufferBarriers[i].pResource);
-				old_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
-				new_state[i] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
-				break;
-			}
-		}
-
-		reshade::invoke_addon_event<reshade::addon_event::barrier>(this, group.NumBarriers, resources.p, old_state.p, new_state.p);
-	}
+	invoke_barrier_event(NumBarrierGroups, pBarrierGroups);
 #endif
 }
 
@@ -1663,3 +1561,64 @@ void   STDMETHODCALLTYPE D3D12GraphicsCommandList::FillBuffers(UINT NumFillDescs
 
 	static_cast<ID3D12GraphicsCommandList12 *>(_orig)->FillBuffers(NumFillDescs, pFillDescs);
 }
+
+#if RESHADE_ADDON >= 2
+void D3D12GraphicsCommandList::invoke_barrier_event(UINT count, const D3D12_BARRIER_GROUP *barrier_groups)
+{
+	if (!reshade::has_addon_event<reshade::addon_event::barrier>())
+		return;
+
+	UINT32 num_barriers = 0;
+	for (UINT k = 0; k < count; ++k)
+		num_barriers += barrier_groups[k].NumBarriers;
+	if (num_barriers == 0)
+		return;
+
+	// Report the barriers of all groups in a single event, rather than one event per group
+	temp_mem<reshade::api::resource, 32> resources(num_barriers);
+	temp_mem<reshade::api::resource_usage, 32> old_state(num_barriers), new_state(num_barriers);
+
+	for (UINT k = 0, j = 0; k < count; ++k)
+	{
+		const D3D12_BARRIER_GROUP &group = barrier_groups[k];
+
+		switch (group.Type)
+		{
+		case D3D12_BARRIER_TYPE_GLOBAL:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = { 0 };
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pGlobalBarriers[i].AccessAfter);
+			}
+			break;
+		case D3D12_BARRIER_TYPE_TEXTURE:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = to_handle(group.pTextureBarriers[i].pResource);
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pTextureBarriers[i].AccessAfter);
+			}
+			break;
+		case D3D12_BARRIER_TYPE_BUFFER:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = to_handle(group.pBufferBarriers[i].pResource);
+				old_state[j] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessBefore);
+				new_state[j] = reshade::d3d12::convert_access_to_usage(group.pBufferBarriers[i].AccessAfter);
+			}
+			break;
+		default:
+			for (UINT32 i = 0; i < group.NumBarriers; ++i, ++j)
+			{
+				resources[j] = { 0 };
+				old_state[j] = reshade::api::resource_usage::undefined;
+				new_state[j] = reshade::api::resource_usage::undefined;
+			}
+			break;
+		}
+	}
+
+	reshade::invoke_addon_event<reshade::addon_event::barrier>(this, num_barriers, resources.p, old_state.p, new_state.p);
+}
+#endif
