@@ -74,14 +74,20 @@ void reshade::d3d12::command_queue_impl::wait_idle() const
 	// Flush command list, to avoid it still referencing resources that may be destroyed after this call
 	flush_immediate_command_list();
 
-	assert(_wait_idle_fence != nullptr && _wait_idle_fence_event != nullptr);
+	if (_wait_idle_fence == nullptr)
+		return;
 
-	// Increment fence value to ensure it has not been signaled before
-	if (const UINT64 sync_value = _wait_idle_fence_value + 1;
-		SUCCEEDED(_orig->Signal(_wait_idle_fence.get(), sync_value)))
-		_wait_idle_fence_value = sync_value;
-	else
-		return; // Cannot wait on fence if signaling was not successful
+	{
+		// Lock so that fence values are signaled in increasing order when this is called from multiple threads simultaneously
+		const std::unique_lock<std::recursive_mutex> lock(_mutex);
+
+		// Increment fence value to ensure it has not been signaled before
+		if (const UINT64 sync_value = _wait_idle_fence_value + 1;
+			SUCCEEDED(_orig->Signal(_wait_idle_fence.get(), sync_value)))
+			_wait_idle_fence_value = sync_value;
+		else
+			return; // Cannot wait on fence if signaling was not successful
+	}
 
 	if (SUCCEEDED(_wait_idle_fence->SetEventOnCompletion(_wait_idle_fence_value, _wait_idle_fence_event)))
 		WaitForSingleObject(_wait_idle_fence_event, INFINITE);
