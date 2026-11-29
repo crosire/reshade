@@ -9,7 +9,6 @@
 #include "d3d12_resource_call_vtable.inl"
 #include "dll_log.hpp"
 #include "dll_resources.hpp"
-#include <cwchar> // std::wcslen
 #include <cstring> // std::memcmp, std::memcpy, std::strlen
 #include <algorithm> // std::copy_n, std::find, std::find_if, std::max, std::min
 #include <utf8/unchecked.h>
@@ -1041,7 +1040,7 @@ bool reshade::d3d12::device_impl::create_pipeline(api::pipeline_layout layout, u
 				if (std::find(deduplicated_shader_bytecode.begin(), deduplicated_shader_bytecode.end(), std::make_pair(shader_desc.code, shader_desc.code_size)) == deduplicated_shader_bytecode.end())
 					deduplicated_shader_bytecode.push_back(std::make_pair(shader_desc.code, shader_desc.code_size));
 
-			std::vector<D3D12_DXIL_LIBRARY_DESC> library_descs(deduplicated_shader_bytecode.size());
+			std::vector<D3D12_DXIL_LIBRARY_DESC> library_descs(deduplicated_shader_bytecode.size() + shader_groups.size());
 			UINT i = 0;
 			for (const std::pair<const void *, size_t> &shader_bytecode : deduplicated_shader_bytecode)
 			{
@@ -1068,34 +1067,53 @@ bool reshade::d3d12::device_impl::create_pipeline(api::pipeline_layout layout, u
 
 			std::vector<D3D12_HIT_GROUP_DESC> hit_group_descs(shader_groups.size());
 			std::vector<std::wstring> group_exports(shader_groups.size());
+			std::vector<std::wstring> general_imports(shader_groups.size());
 			std::vector<std::wstring> any_hit_imports(shader_groups.size());
 			std::vector<std::wstring> closest_hit_imports(shader_groups.size());
 			std::vector<std::wstring> intersection_imports(shader_groups.size());
+			std::vector<D3D12_EXPORT_DESC> general_export_descs(shader_groups.size());
+
+			// Export every shader group under a name derived from its index, so that 'get_pipeline_shader_group_handles' can reconstruct it without having to store any names
+			const auto add_general_group = [&](UINT group_index, const api::shader_desc &shader_desc) {
+				if (shader_desc.entry_point == nullptr)
+					return;
+
+				std::wstring &entry_point_wide = general_imports[group_index];
+				utf8::unchecked::utf8to16(shader_desc.entry_point, shader_desc.entry_point + std::strlen(shader_desc.entry_point), std::back_inserter(entry_point_wide));
+
+				D3D12_EXPORT_DESC &export_desc = general_export_descs[group_index];
+				export_desc.Name = group_exports[group_index].c_str();
+				export_desc.ExportToRename = entry_point_wide.c_str();
+				export_desc.Flags = D3D12_EXPORT_FLAG_NONE;
+
+				// Add the library a second time with only the renamed export (the same function may be exported multiple times under different names)
+				D3D12_DXIL_LIBRARY_DESC &library_desc = library_descs[deduplicated_shader_bytecode.size() + group_index];
+				library_desc.DXILLibrary.pShaderBytecode = shader_desc.code;
+				library_desc.DXILLibrary.BytecodeLength = shader_desc.code_size;
+				library_desc.NumExports = 1;
+				library_desc.pExports = &export_desc;
+
+				internal_subobjects.push_back({ D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &library_desc });
+			};
+
 			i = 0;
 			for (const api::shader_group &group : shader_groups)
 			{
+				group_exports[i] = L"Group" + std::to_wstring(i);
+
 				switch (group.type)
 				{
 				case api::shader_group_type::raygen:
-					if (group.raygen.shader_index != UINT32_MAX && raygen_desc[group.raygen.shader_index].entry_point != nullptr)
-					{
-						const char *entry_point = raygen_desc[group.raygen.shader_index].entry_point;
-						utf8::unchecked::utf8to16(entry_point, entry_point + std::strlen(entry_point), std::back_inserter(group_exports[i]));
-					}
+					if (group.raygen.shader_index != UINT32_MAX)
+						add_general_group(i, raygen_desc[group.raygen.shader_index]);
 					break;
 				case api::shader_group_type::miss:
-					if (group.miss.shader_index != UINT32_MAX && miss_desc[group.miss.shader_index].entry_point != nullptr)
-					{
-						const char *entry_point = miss_desc[group.miss.shader_index].entry_point;
-						utf8::unchecked::utf8to16(entry_point, entry_point + std::strlen(entry_point), std::back_inserter(group_exports[i]));
-					}
+					if (group.miss.shader_index != UINT32_MAX)
+						add_general_group(i, miss_desc[group.miss.shader_index]);
 					break;
 				case api::shader_group_type::callable:
-					if (group.callable.shader_index != UINT32_MAX && callable_desc[group.callable.shader_index].entry_point != nullptr)
-					{
-						const char *entry_point = callable_desc[group.callable.shader_index].entry_point;
-						utf8::unchecked::utf8to16(entry_point, entry_point + std::strlen(entry_point), std::back_inserter(group_exports[i]));
-					}
+					if (group.callable.shader_index != UINT32_MAX)
+						add_general_group(i, callable_desc[group.callable.shader_index]);
 					break;
 				case api::shader_group_type::hit_group_triangles:
 				case api::shader_group_type::hit_group_aabbs:
@@ -1103,7 +1121,6 @@ bool reshade::d3d12::device_impl::create_pipeline(api::pipeline_layout layout, u
 						D3D12_HIT_GROUP_DESC &desc = hit_group_descs[i];
 						desc.Type = group.type == api::shader_group_type::hit_group_triangles ? D3D12_HIT_GROUP_TYPE_TRIANGLES : D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE;
 
-						group_exports[i] = L"HitGroup" + std::to_wstring(i);
 						desc.HitGroupExport = group_exports[i].c_str();
 
 						if (group.hit_group.any_hit_shader_index != UINT32_MAX && any_hit_desc[group.hit_group.any_hit_shader_index].entry_point != nullptr)
@@ -1158,16 +1175,6 @@ bool reshade::d3d12::device_impl::create_pipeline(api::pipeline_layout layout, u
 			if (com_ptr<ID3D12StateObject> pipeline;
 				SUCCEEDED(device5->CreateStateObject(&internal_desc, IID_PPV_ARGS(&pipeline))))
 			{
-				// Add shader group exports as private data
-				std::vector<WCHAR> extra_data;
-				for (size_t k = 0; k < group_exports.size(); ++k)
-				{
-					extra_data.insert(extra_data.end(), group_exports[k].begin(), group_exports[k].end());
-					extra_data.push_back(L'\0');
-				}
-
-				pipeline->SetPrivateData(extra_data_guid, static_cast<UINT>(extra_data.size() * sizeof(WCHAR)), extra_data.data());
-
 				*out_pipeline = to_handle(pipeline.release());
 				return true;
 			}
@@ -2094,21 +2101,12 @@ bool reshade::d3d12::device_impl::get_pipeline_shader_group_handles(api::pipelin
 		FAILED(reinterpret_cast<IUnknown *>(pipeline.handle)->QueryInterface(&props)))
 		return false;
 
-	UINT extra_data_size = 0;
-	reinterpret_cast<ID3D12StateObject *>(pipeline.handle)->GetPrivateData(extra_data_guid, &extra_data_size, nullptr);
-	std::vector<WCHAR> extra_data(extra_data_size / sizeof(WCHAR));
-	reinterpret_cast<ID3D12StateObject *>(pipeline.handle)->GetPrivateData(extra_data_guid, &extra_data_size, extra_data.data());
-
-	WCHAR *group_exports = extra_data.data();
-	for (uint32_t i = 0; i < first && group_exports < (extra_data.data() + extra_data_size / sizeof(WCHAR)); ++i)
-		group_exports += std::wcslen(group_exports) + 1;
-
-	for (uint32_t i = 0; i < count; ++i, group_exports += std::wcslen(group_exports) + 1)
+	for (uint32_t i = 0; i < count; ++i)
 	{
-		if (group_exports >= (extra_data.data() + extra_data_size / sizeof(WCHAR)))
-			return false;
+		// Shader groups are exported under a name derived from their index (see 'create_pipeline')
+		const std::wstring group_export = L"Group" + std::to_wstring(first + i);
 
-		void *const identifier = props->GetShaderIdentifier(group_exports);
+		void *const identifier = props->GetShaderIdentifier(group_export.c_str());
 		if (identifier == nullptr)
 			return false;
 

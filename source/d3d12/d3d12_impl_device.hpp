@@ -158,6 +158,7 @@ namespace reshade::d3d12
 		descriptor_heap_gpu<D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 50000, 2048> _gpu_view_heap;
 
 		mutable std::shared_mutex _resource_view_mutex;
+		std::unordered_map<SIZE_T, std::pair<ID3D12Resource *, api::resource_view_desc>> _views;
 #if RESHADE_ADDON >= 2
 		concurrency::concurrent_vector<ID3D12DescriptorHeap *> _descriptor_heaps;
 		mutable std::shared_mutex _heap_gpu_ranges_mutex;
@@ -165,7 +166,6 @@ namespace reshade::d3d12
 		mutable std::shared_mutex _buffer_gpu_addresses_mutex;
 		std::map<D3D12_GPU_VIRTUAL_ADDRESS, std::tuple<UINT64, ID3D12Resource *, bool>> _buffer_gpu_addresses; // address -> { size, resource, acceleration_structure }
 #endif
-		std::unordered_map<SIZE_T, std::pair<ID3D12Resource *, api::resource_view_desc>> _views;
 
 		com_ptr<ID3D12PipelineState> _mipmap_pipeline;
 		com_ptr<ID3D12RootSignature> _mipmap_signature;
