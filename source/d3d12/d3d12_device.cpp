@@ -534,10 +534,9 @@ void    STDMETHODCALLTYPE D3D12Device::CreateShaderResourceView(ID3D12Resource *
 		reshade::invoke_addon_event<reshade::addon_event::create_resource_view>(this, to_handle(pResource), usage, desc))
 	{
 		reshade::d3d12::convert_resource_view_desc(desc, internal_desc);
-		pDesc = &internal_desc;
-
 		if (acceleration_structure)
 			internal_desc.RaytracingAccelerationStructure.Location += pResource->GetGPUVirtualAddress();
+		pDesc = &internal_desc;
 	}
 #endif
 
@@ -2011,10 +2010,9 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateShaderResourceView(ID3D12Resourc
 		reshade::invoke_addon_event<reshade::addon_event::create_resource_view>(this, to_handle(pResource), usage, desc))
 	{
 		reshade::d3d12::convert_resource_view_desc(desc, internal_desc);
-		pDesc = &internal_desc;
-
 		if (acceleration_structure)
 			internal_desc.RaytracingAccelerationStructure.Location += pResource->GetGPUVirtualAddress();
+		pDesc = &internal_desc;
 	}
 #endif
 
@@ -2024,29 +2022,29 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateShaderResourceView(ID3D12Resourc
 #endif
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateShaderResourceView(pResource, pDesc, DestDescriptor);
 #if RESHADE_ADDON
-	if (SUCCEEDED(hr))
-	{
-		const reshade::api::resource_view descriptor_value = acceleration_structure ? reshade::api::resource_view { internal_desc.RaytracingAccelerationStructure.Location } : to_handle(DestDescriptor);
+	if (FAILED(hr))
+		return hr;
 
-		register_resource_view(DestDescriptor, pResource, desc);
-		reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), usage, desc, descriptor_value);
+	const reshade::api::resource_view descriptor_value = acceleration_structure ? reshade::api::resource_view { internal_desc.RaytracingAccelerationStructure.Location } : to_handle(DestDescriptor);
+
+	register_resource_view(DestDescriptor, pResource, desc);
+	reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), usage, desc, descriptor_value);
+#endif
 
 #if RESHADE_ADDON >= 2
-		if (reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
-		{
-			reshade::api::descriptor_table_update update;
-			update.table = table;
-			update.binding = 0;
-			update.array_offset = 0;
-			update.type = acceleration_structure ? reshade::api::descriptor_type::acceleration_structure :
-				internal_desc.ViewDimension == D3D12_SRV_DIMENSION_BUFFER ? reshade::api::descriptor_type::buffer_shader_resource_view : reshade::api::descriptor_type::texture_shader_resource_view;
-			update.count = 1;
-			update.descriptors = &descriptor_value;
+	if (!reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
+		return hr;
 
-			reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
-		}
-#endif
-	}
+	reshade::api::descriptor_table_update update;
+	update.table = table;
+	update.binding = 0;
+	update.array_offset = 0;
+	update.type = acceleration_structure ? reshade::api::descriptor_type::acceleration_structure :
+		internal_desc.ViewDimension == D3D12_SRV_DIMENSION_BUFFER ? reshade::api::descriptor_type::buffer_shader_resource_view : reshade::api::descriptor_type::texture_shader_resource_view;
+	update.count = 1;
+	update.descriptors = &descriptor_value;
+
+	reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
 #endif
 
 	return hr;
@@ -2074,29 +2072,28 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateUnorderedAccessView(ID3D12Resour
 #endif
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateUnorderedAccessView(pResource, pCounterResource, pDesc, DestDescriptor);
 #if RESHADE_ADDON
-	if (SUCCEEDED(hr))
-	{
-		const reshade::api::resource_view descriptor_value = to_handle(DestDescriptor);
+	if (FAILED(hr))
+		return hr;
+	const reshade::api::resource_view descriptor_value = to_handle(DestDescriptor);
 
-		register_resource_view(DestDescriptor, pResource, desc);
-		reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), reshade::api::resource_usage::unordered_access, desc, descriptor_value);
+	register_resource_view(DestDescriptor, pResource, desc);
+	reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), reshade::api::resource_usage::unordered_access, desc, descriptor_value);
+#endif
 
 #if RESHADE_ADDON >= 2
-		if (reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
-		{
-			reshade::api::descriptor_table_update update;
-			update.table = table;
-			update.binding = 0;
-			update.array_offset = 0;
-			update.type =
-				internal_desc.ViewDimension == D3D12_UAV_DIMENSION_BUFFER ? reshade::api::descriptor_type::buffer_unordered_access_view : reshade::api::descriptor_type::texture_unordered_access_view;
-			update.count = 1;
-			update.descriptors = &descriptor_value;
+	if (!reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
+		return hr;
 
-			reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
-		}
-#endif
-	}
+	reshade::api::descriptor_table_update update;
+	update.table = table;
+	update.binding = 0;
+	update.array_offset = 0;
+	update.type =
+		internal_desc.ViewDimension == D3D12_UAV_DIMENSION_BUFFER ? reshade::api::descriptor_type::buffer_unordered_access_view : reshade::api::descriptor_type::texture_unordered_access_view;
+	update.count = 1;
+	update.descriptors = &descriptor_value;
+
+	reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
 #endif
 
 	return hr;
@@ -2111,25 +2108,26 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateConstantBufferView(const D3D12_C
 #endif
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateConstantBufferView(pDesc, DestDescriptor);
 #if RESHADE_ADDON >= 2
-	if (SUCCEEDED(hr))
-	{
-		reshade::api::buffer_range buffer_range;
-		if (reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>() &&
-			pDesc != nullptr && resolve_gpu_address(pDesc->BufferLocation, &buffer_range.buffer, &buffer_range.offset))
-		{
-			buffer_range.size = pDesc->SizeInBytes;
+	if (FAILED(hr))
+		return hr;
 
-			reshade::api::descriptor_table_update update;
-			update.table = table;
-			update.binding = 0;
-			update.array_offset = 0;
-			update.type = reshade::api::descriptor_type::constant_buffer;
-			update.count = 1;
-			update.descriptors = &buffer_range;
+	if (!reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
+		return hr;
 
-			reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
-		}
-	}
+	reshade::api::buffer_range buffer_range;
+	if (pDesc == nullptr || !resolve_gpu_address(pDesc->BufferLocation, &buffer_range.buffer, &buffer_range.offset))
+		return hr;
+	buffer_range.size = pDesc->SizeInBytes;
+
+	reshade::api::descriptor_table_update update;
+	update.table = table;
+	update.binding = 0;
+	update.array_offset = 0;
+	update.type = reshade::api::descriptor_type::constant_buffer;
+	update.count = 1;
+	update.descriptors = &buffer_range;
+
+	reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
 #endif
 
 	return hr;
@@ -2158,27 +2156,27 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateSampler2(const D3D12_SAMPLER_DES
 #endif
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateSampler2(pDesc, DestDescriptor);
 #if RESHADE_ADDON
-	if (SUCCEEDED(hr))
-	{
-		const reshade::api::sampler descriptor_value = { DestDescriptor.ptr };
+	if (FAILED(hr))
+		return hr;
 
-		reshade::invoke_addon_event<reshade::addon_event::init_sampler>(this, desc, descriptor_value);
+	const reshade::api::sampler descriptor_value = { DestDescriptor.ptr };
+
+	reshade::invoke_addon_event<reshade::addon_event::init_sampler>(this, desc, descriptor_value);
+#endif
 
 #if RESHADE_ADDON >= 2
-		if (reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
-		{
-			reshade::api::descriptor_table_update update;
-			update.table = table;
-			update.binding = 0;
-			update.array_offset = 0;
-			update.type = reshade::api::descriptor_type::sampler;
-			update.count = 1;
-			update.descriptors = &descriptor_value;
+	if (!reshade::has_addon_event<reshade::addon_event::update_descriptor_tables>())
+		return hr;
 
-			reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
-		}
-#endif
-	}
+	reshade::api::descriptor_table_update update;
+	update.table = table;
+	update.binding = 0;
+	update.array_offset = 0;
+	update.type = reshade::api::descriptor_type::sampler;
+	update.count = 1;
+	update.descriptors = &descriptor_value;
+
+	reshade::invoke_addon_event<reshade::addon_event::update_descriptor_tables>(this, 1, &update);
 #endif
 
 	return hr;
@@ -2202,11 +2200,11 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateRenderTargetView(ID3D12Resource 
 
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateRenderTargetView(pResource, pDesc, DestDescriptor);
 #if RESHADE_ADDON
-	if (SUCCEEDED(hr))
-	{
-		register_resource_view(DestDescriptor, pResource, desc);
-		reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), reshade::api::resource_usage::render_target, desc, to_handle(DestDescriptor));
-	}
+	if (FAILED(hr))
+		return hr;
+
+	register_resource_view(DestDescriptor, pResource, desc);
+	reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), reshade::api::resource_usage::render_target, desc, to_handle(DestDescriptor));
 #endif
 
 	return hr;
@@ -2230,11 +2228,11 @@ HRESULT STDMETHODCALLTYPE D3D12Device::TryCreateDepthStencilView(ID3D12Resource 
 
 	const HRESULT hr = static_cast<ID3D12Device15 *>(_orig)->TryCreateDepthStencilView(pResource, pDesc, DestDescriptor);
 #if RESHADE_ADDON
-	if (SUCCEEDED(hr))
-	{
-		register_resource_view(DestDescriptor, pResource, desc);
-		reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), internal_desc.Flags != 0 ? reshade::api::resource_usage::depth_stencil_read : reshade::api::resource_usage::depth_stencil, desc, to_handle(DestDescriptor));
-	}
+	if (FAILED(hr))
+		return hr;
+
+	register_resource_view(DestDescriptor, pResource, desc);
+	reshade::invoke_addon_event<reshade::addon_event::init_resource_view>(this, to_handle(pResource), internal_desc.Flags != 0 ? reshade::api::resource_usage::depth_stencil_read : reshade::api::resource_usage::depth_stencil, desc, to_handle(DestDescriptor));
 #endif
 
 	return hr;

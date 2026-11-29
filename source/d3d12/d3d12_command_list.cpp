@@ -688,7 +688,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootConstantBufferVie
 	reshade::api::buffer_range buffer_range;
 	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
 		return;
-	buffer_range.size = UINT64_MAX;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
@@ -709,7 +708,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootConstantBufferVi
 	reshade::api::buffer_range buffer_range;
 	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset))
 		return;
-	buffer_range.size = UINT64_MAX;
 
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
@@ -731,7 +729,6 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootShaderResourceVie
 	bool acceleration_structure;
 	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset, &acceleration_structure))
 		return;
-	buffer_range.size = UINT64_MAX;
 
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update, when it is not an acceleration structure
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
@@ -747,13 +744,21 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetGraphicsRootShaderResourceVi
 	_orig->SetGraphicsRootShaderResourceView(RootParameterIndex, BufferLocation);
 
 #if RESHADE_ADDON >= 2
+	if (!reshade::has_addon_event<reshade::addon_event::push_descriptors>())
+		return;
+
+	reshade::api::buffer_range buffer_range;
+	bool acceleration_structure;
+	if (!_device->resolve_gpu_address(BufferLocation, &buffer_range.buffer, &buffer_range.offset, &acceleration_structure))
+		return;
+
 	// TODO: Get a working 'resource_view' handle for the SRV that can be passed as descriptor update
 	reshade::invoke_addon_event<reshade::addon_event::push_descriptors>(
 		this,
 		reshade::api::shader_stage::all_graphics,
 		to_handle(_current_root_signature[0]),
 		RootParameterIndex,
-		reshade::api::descriptor_table_update { {}, 0, 0, 1, reshade::api::descriptor_type::buffer_shader_resource_view, &BufferLocation });
+		reshade::api::descriptor_table_update { {}, 0, 0, 1, acceleration_structure ? reshade::api::descriptor_type::acceleration_structure : reshade::api::descriptor_type::buffer_shader_resource_view, &BufferLocation });
 #endif
 }
 void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetComputeRootUnorderedAccessView(UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
