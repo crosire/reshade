@@ -6,7 +6,6 @@
 #include "d3d12_impl_device.hpp"
 #include "d3d12_impl_command_queue.hpp"
 #include "d3d12_impl_type_convert.hpp"
-#include "d3d12_descriptor_heap.hpp"
 #include "d3d12_resource_call_vtable.inl"
 #include "dll_log.hpp"
 #include "dll_resources.hpp"
@@ -1636,13 +1635,13 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 		const size_t heap_index = (table.handle >> heap_index_start) & 0xFFFFFFF;
 		assert(heap_index < _descriptor_heaps.size() && _descriptor_heaps[heap_index] != nullptr);
 
-		*heap = to_handle(_descriptor_heaps[heap_index]->_orig);
+		*heap = to_handle(_descriptor_heaps[heap_index]);
 
 		if (offset != nullptr)
 		{
 			const D3D12_DESCRIPTOR_HEAP_TYPE type = static_cast<D3D12_DESCRIPTOR_HEAP_TYPE>(table.handle & 0x3);
 			*offset = ((table.handle & (((1ull << heap_index_start) - 1) ^ 0x7)) / _descriptor_handle_size[type]) + binding;
-			assert(*offset < _descriptor_heaps[heap_index]->_orig->GetDesc().NumDescriptors);
+			assert(*offset < _descriptor_heaps[heap_index]->GetDesc().NumDescriptors);
 		}
 		return;
 	}
@@ -1663,14 +1662,14 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 
 		if (handle_gpu.ptr >= beg_gpu_handle && handle_gpu.ptr < end_gpu_handle)
 		{
-			D3D12DescriptorHeap *const heap_impl = it->second.second;
+			ID3D12DescriptorHeap *const heap_object = it->second.second;
 
-			*heap = to_handle(heap_impl->_orig);
+			*heap = to_handle(heap_object);
 
 			if (offset != nullptr)
 			{
-				const D3D12_DESCRIPTOR_HEAP_TYPE type = heap_impl->_orig->GetDesc().Type;
-				*offset = static_cast<uint32_t>((handle_gpu.ptr - heap_impl->_orig_base_gpu_handle.ptr) / _descriptor_handle_size[type]) + binding;
+				const D3D12_DESCRIPTOR_HEAP_TYPE type = heap_object->GetDesc().Type;
+				*offset = static_cast<uint32_t>((handle_gpu.ptr - heap_object->GetGPUDescriptorHandleForHeapStart().ptr) / _descriptor_handle_size[type]) + binding;
 			}
 			return;
 		}
@@ -2262,7 +2261,7 @@ bool reshade::d3d12::device_impl::is_acceleration_structure_gpu_address(D3D12_GP
 	return resolve_gpu_addresses(1, &address, 0, &resource, &offset, &acceleration_structure) && acceleration_structure;
 }
 
-void reshade::d3d12::device_impl::register_descriptor_heap(D3D12DescriptorHeap *heap)
+void reshade::d3d12::device_impl::register_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE *out_base_cpu_handle)
 {
 	const auto it = _descriptor_heaps.push_back(heap);
 
@@ -2273,18 +2272,17 @@ void reshade::d3d12::device_impl::register_descriptor_heap(D3D12DescriptorHeap *
 	//   Bit 28 - 55: Heap index
 	//   Bit 56 - 63: Extra data
 
-	heap->_orig_base_cpu_handle = heap->_orig->GetCPUDescriptorHandleForHeapStart();
-	heap->_internal_base_cpu_handle = { 0 };
+	out_base_cpu_handle->ptr = 0;
 
 	const size_t heap_index = std::distance(_descriptor_heaps.begin(), it);
 	assert(heap_index < (1ull << std::min(sizeof(SIZE_T) * 8 - heap_index_start, heap_index_start)));
-	heap->_internal_base_cpu_handle.ptr |= static_cast<SIZE_T>(heap_index) << heap_index_start;
+	out_base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_index) << heap_index_start;
 
-	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->_orig->GetDesc();
+	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->GetDesc();
 	assert(heap_desc.Type <= 0x3);
-	heap->_internal_base_cpu_handle.ptr |= heap_desc.Type;
+	out_base_cpu_handle->ptr |= heap_desc.Type;
 	assert(heap_desc.Flags <= 0x1);
-	heap->_internal_base_cpu_handle.ptr |= static_cast<SIZE_T>(heap_desc.Flags) << 2;
+	out_base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_desc.Flags) << 2;
 
 #ifndef _WIN64
 	if (heap_index >= (1ull << std::min(sizeof(SIZE_T) * 8 - heap_index_start, heap_index_start)))
@@ -2305,19 +2303,17 @@ void reshade::d3d12::device_impl::register_descriptor_heap(D3D12DescriptorHeap *
 		reshade::log::message(reshade::log::level::error, "Descriptor heap contains too many descriptors to fit into handle!");
 	}
 
-	if (heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
-	{
-		heap->_orig_base_gpu_handle = heap->_orig->GetGPUDescriptorHandleForHeapStart();
-	}
+	if ((heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
+		return;
 
-	const UINT64 beg_gpu_handle = heap->_orig_base_gpu_handle.ptr;
+	const UINT64 beg_gpu_handle = heap->GetGPUDescriptorHandleForHeapStart().ptr;
 	const UINT64 end_gpu_handle = beg_gpu_handle + static_cast<UINT64>(heap_desc.NumDescriptors) * _descriptor_handle_size[heap_desc.Type];
 
 	const std::unique_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
 
 	_heap_gpu_ranges[beg_gpu_handle] = { end_gpu_handle, heap };
 }
-void reshade::d3d12::device_impl::unregister_descriptor_heap(D3D12DescriptorHeap *heap)
+void reshade::d3d12::device_impl::unregister_descriptor_heap(ID3D12DescriptorHeap *heap)
 {
 	size_t num_heaps = _descriptor_heaps.size();
 
@@ -2340,9 +2336,15 @@ void reshade::d3d12::device_impl::unregister_descriptor_heap(D3D12DescriptorHeap
 
 	_descriptor_heaps.resize(num_heaps);
 
+	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->GetDesc();
+	if ((heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
+		return;
+
+	const UINT64 beg_gpu_handle = heap->GetGPUDescriptorHandleForHeapStart().ptr;
+
 	const std::unique_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
 
-	_heap_gpu_ranges.erase(heap->_orig_base_gpu_handle.ptr);
+	_heap_gpu_ranges.erase(beg_gpu_handle);
 }
 #endif
 
@@ -2352,7 +2354,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_cpu
 	const size_t heap_index = (handle.ptr >> heap_index_start) & 0xFFFFFFF;
 	assert(heap_index < _descriptor_heaps.size() && _descriptor_heaps[heap_index] != nullptr);
 
-	return { _descriptor_heaps[heap_index]->_orig_base_cpu_handle.ptr + (handle.ptr & (((1ull << heap_index_start) - 1) ^ 0x7)) };
+	return { _descriptor_heaps[heap_index]->GetCPUDescriptorHandleForHeapStart().ptr + (handle.ptr & (((1ull << heap_index_start) - 1) ^ 0x7))};
 }
 #endif
 
@@ -2385,12 +2387,12 @@ D3D12_CPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_cpu
 
 		if (handle_gpu.ptr >= beg_gpu_handle && handle_gpu.ptr < end_gpu_handle)
 		{
-			D3D12DescriptorHeap *const heap_impl = it->second.second;
+			ID3D12DescriptorHeap *const heap_object = it->second.second;
 
 			if (type != nullptr)
-				*type = heap_impl->_orig->GetDesc().Type;
+				*type = heap_object->GetDesc().Type;
 
-			handle.ptr = heap_impl->_orig_base_cpu_handle.ptr + static_cast<SIZE_T>(handle_gpu.ptr - heap_impl->_orig_base_gpu_handle.ptr);
+			handle.ptr = heap_object->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(handle_gpu.ptr - heap_object->GetGPUDescriptorHandleForHeapStart().ptr);
 			return handle;
 		}
 	}
@@ -2422,8 +2424,9 @@ D3D12_GPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_gpu
 	{
 		const size_t heap_index = (table.handle >> heap_index_start) & 0xFFFFFFF;
 		assert(heap_index < _descriptor_heaps.size() && _descriptor_heaps[heap_index] != nullptr);
+		assert(((table.handle >> 2) & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0);
 
-		return { _descriptor_heaps[heap_index]->_orig_base_gpu_handle.ptr + (table.handle & (((1ull << heap_index_start) - 1) ^ 0x7)) };
+		return { _descriptor_heaps[heap_index]->GetGPUDescriptorHandleForHeapStart().ptr + (table.handle & (((1ull << heap_index_start) - 1) ^ 0x7))};
 	}
 #endif
 

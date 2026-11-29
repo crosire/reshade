@@ -16,11 +16,11 @@ D3D12DescriptorHeap::D3D12DescriptorHeap(D3D12Device *device, ID3D12DescriptorHe
 {
 	assert(_orig != nullptr && _device != nullptr);
 
-	_device->register_descriptor_heap(this);
+	_device->register_descriptor_heap(_orig, &_internal_base_cpu_handle);
 }
 D3D12DescriptorHeap::~D3D12DescriptorHeap()
 {
-	_device->unregister_descriptor_heap(this);
+	_device->unregister_descriptor_heap(_orig);
 }
 
 bool D3D12DescriptorHeap::check_and_upgrade_interface(REFIID riid)
