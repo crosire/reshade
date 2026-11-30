@@ -149,6 +149,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 	const bool vsync = strstr(lpCmdLine, "-vsync") != nullptr;
 	const bool multisample = strstr(lpCmdLine, "-multisample") != nullptr;
 
+	// Limit the number of frames that may be queued up for presentation, to keep input latency low with vsync enabled
+	constexpr UINT max_frame_latency = 2;
+
 	switch (api)
 	{
 	#pragma region D3D9 Implementation
@@ -164,9 +167,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 		pp.PresentationInterval = vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
 
 		// Initialize Direct3D 9
-		com_ptr<IDirect3D9> d3d = Direct3DCreate9(D3D_SDK_VERSION);
-		com_ptr<IDirect3DDevice9> device;
-		HR_CHECK(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window_handle, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &device));
+		com_ptr<IDirect3D9Ex> d3d;
+		com_ptr<IDirect3DDevice9Ex> device;
+		HR_CHECK(Direct3DCreate9Ex(D3D_SDK_VERSION, &d3d));
+		HR_CHECK(d3d->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window_handle, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, nullptr, &device));
+
+		HR_CHECK(device->SetMaximumFrameLatency(max_frame_latency));
 
 		while (true)
 		{
@@ -213,6 +219,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			const UINT flags = validation ? D3D10_CREATE_DEVICE_DEBUG : 0;
 			HR_CHECK(D3D10CreateDeviceAndSwapChain(nullptr, D3D10_DRIVER_TYPE_HARDWARE, nullptr, flags, D3D10_SDK_VERSION, &desc, &swapchain, &device));
 		}
+
+		com_ptr<IDXGIDevice1> dxgi_device;
+		HR_CHECK(device->QueryInterface(&dxgi_device));
+		HR_CHECK(dxgi_device->SetMaximumFrameLatency(max_frame_latency));
 
 		com_ptr<ID3D10Texture2D> back_buffer;
 		HR_CHECK(swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)));
@@ -270,6 +280,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			const UINT flags = validation ? D3D11_CREATE_DEVICE_DEBUG : 0;
 			HR_CHECK(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &desc, &swapchain, &device, nullptr, &immediate_context));
 		}
+
+		com_ptr<IDXGIDevice1> dxgi_device;
+		HR_CHECK(device->QueryInterface(&dxgi_device));
+		HR_CHECK(dxgi_device->SetMaximumFrameLatency(max_frame_latency));
 
 		com_ptr<ID3D11Texture2D> back_buffer;
 		HR_CHECK(swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)));
@@ -348,6 +362,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 		}
 
 		const UINT num_buffers = is_d3d12on7 ? 1 : ARRAYSIZE(back_buffers);
+		HANDLE frame_latency_waitable_object = nullptr;
 
 		if (!is_d3d12on7)
 		{
@@ -359,12 +374,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			desc.BufferCount = num_buffers;
 			desc.Scaling = DXGI_SCALING_STRETCH;
 			desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-			desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+			desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
 			com_ptr<IDXGISwapChain1> dxgi_swapchain;
 
 			HR_CHECK(dxgi_factory->CreateSwapChainForHwnd(command_queue.get(), window_handle, &desc, nullptr, nullptr, &dxgi_swapchain));
 			HR_CHECK(dxgi_swapchain->QueryInterface(&swapchain));
+
+			HR_CHECK(swapchain->SetMaximumFrameLatency(max_frame_latency));
+			frame_latency_waitable_object = swapchain->GetFrameLatencyWaitableObject();
+			assert(frame_latency_waitable_object != nullptr);
 		}
 
 		{   D3D12_DESCRIPTOR_HEAP_DESC desc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV };
@@ -441,12 +460,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 					ptr.reset();
 
 				if (!is_d3d12on7)
-					HR_CHECK(swapchain->ResizeBuffers(num_buffers, s_resize_w, s_resize_h, DXGI_FORMAT_UNKNOWN, 0));
+					HR_CHECK(swapchain->ResizeBuffers(num_buffers, s_resize_w, s_resize_h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT));
 
 				s_resize_w = s_resize_h = 0;
 
 				goto resize_buffers; // Re-create command lists
 			}
+
+			// Wait until the swap chain is ready to accept another frame, before starting work on the next frame
+			// Use a timeout so that the loop keeps processing window messages, in case presentation is stalled (e.g. while the window is minimized)
+			if (frame_latency_waitable_object != nullptr)
+				WaitForSingleObjectEx(frame_latency_waitable_object, 100 /* 100 ms */, TRUE);
 
 			const UINT swap_index = is_d3d12on7 ? 0 : swapchain->GetCurrentBackBufferIndex();
 
@@ -471,6 +495,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 				HR_CHECK(swapchain->Present(vsync ? 1 : 0, vsync ? 0 : DXGI_PRESENT_ALLOW_TEARING));
 			}
 		}
+
+		if (frame_latency_waitable_object != nullptr)
+			CloseHandle(frame_latency_waitable_object);
 	}
 	#pragma endregion
 		break;
@@ -620,7 +647,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			};
 			const char *const enabled_extensions[] = {
 				VK_KHR_SURFACE_EXTENSION_NAME,
-				VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+				VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
+				VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME // Required by 'VK_KHR_present_id' on Vulkan 1.0
 			};
 
 			VkInstanceCreateInfo create_info { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
@@ -696,10 +724,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 #endif
 			};
 			const char *const enabled_extensions[] = {
-				VK_KHR_SWAPCHAIN_EXTENSION_NAME
+				VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+				VK_KHR_PRESENT_ID_EXTENSION_NAME,
+				VK_KHR_PRESENT_WAIT_EXTENSION_NAME
 			};
 
-			VkDeviceCreateInfo create_info { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+			VkPhysicalDevicePresentWaitFeaturesKHR present_wait_features { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR };
+			present_wait_features.presentWait = VK_TRUE;
+			VkPhysicalDevicePresentIdFeaturesKHR present_id_features { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, &present_wait_features };
+			present_id_features.presentId = VK_TRUE;
+
+			VkDeviceCreateInfo create_info { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &present_id_features };
 			create_info.queueCreateInfoCount = 1;
 			create_info.pQueueCreateInfos = &queue_info;
 			if (validation)
@@ -740,6 +775,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 		}
 
 		const auto resize_swapchain = [&](VkSwapchainKHR old_swapchain = VK_NULL_HANDLE) {
+			// Wait for all GPU work to finish before freeing command buffers and destroying the old swap chain below, since they may still be in use by previous frames
+			if (old_swapchain != VK_NULL_HANDLE)
+				vk.DeviceWaitIdle(device);
+
 			VkSurfaceCapabilitiesKHR capabilities = {};
 			vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &capabilities);
 
@@ -828,6 +867,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			VK_CHECK(vk.CreateSemaphore(device, &create_info, nullptr, &acquire_semaphores[i]));
 		}
 
+		// Limit the number of presents that may be queued up before they are actually displayed
+		// Otherwise the CPU is only throttled by the immediate command list in ReShade, which allows up to 8 frames in flight and therefore causes a lot of input latency with vsync enabled
+		uint64_t present_id = 0;
+
 		while (true)
 		{
 			while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE) && msg.message != WM_QUIT)
@@ -838,8 +881,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 			if (s_resize_w != 0)
 			{
 				resize_swapchain(swapchain);
+				present_id = 0;
 
 				s_resize_w = s_resize_h = 0;
+			}
+
+			// Wait until no more than the maximum number of presents are pending, before starting work on the next frame
+			// Use a timeout so that the loop keeps processing window messages, in case presentation is stalled (e.g. while the window is minimized)
+			if (present_id > max_frame_latency)
+			{
+				const VkResult wait_res = vk.WaitForPresentKHR(device, swapchain, present_id - max_frame_latency, 100'000'000 /* 100 ms */);
+				if (wait_res != VK_TIMEOUT && wait_res != VK_SUBOPTIMAL_KHR && wait_res != VK_ERROR_OUT_OF_DATE_KHR)
+					VK_CHECK(wait_res);
 			}
 
 			uint32_t swapchain_image_index = 0;
@@ -861,7 +914,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 
 				VK_CHECK(vk.QueueSubmit(queue, 1, &submit_info, VK_NULL_HANDLE));
 
-				VkPresentInfoKHR present_info { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+				VkPresentIdKHR present_id_info { VK_STRUCTURE_TYPE_PRESENT_ID_KHR };
+				present_id_info.swapchainCount = 1;
+				present_id_info.pPresentIds = &(++present_id);
+
+				VkPresentInfoKHR present_info { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &present_id_info };
 				present_info.waitSemaphoreCount = 1;
 				present_info.pWaitSemaphores = &cmd_semaphores[sem_index];
 				present_info.swapchainCount = 1;
