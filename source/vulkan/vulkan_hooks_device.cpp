@@ -809,7 +809,26 @@ VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkS
 #endif
 
 	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(QueueSubmit, device_impl);
-	return trampoline(queue, submitCount, pSubmits, fence);
+	const VkResult result = trampoline(queue, submitCount, pSubmits, fence);
+
+#if RESHADE_ADDON
+	if (result >= VK_SUCCESS && reshade::has_addon_event<reshade::addon_event::finish_execute_command_list>())
+	{
+		for (uint32_t i = 0; i < submitCount; ++i)
+		{
+			const VkSubmitInfo &submit_info = pSubmits[i];
+
+			for (uint32_t k = 0; k < submit_info.commandBufferCount; ++k)
+			{
+				reshade::vulkan::command_list_impl *const cmd_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_COMMAND_BUFFER>(submit_info.pCommandBuffers[k]);
+
+				reshade::invoke_addon_event<reshade::addon_event::finish_execute_command_list>(queue_impl, cmd_impl);
+			}
+		}
+	}
+#endif
+
+	return result;
 }
 VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits, VkFence fence)
 {
@@ -840,7 +859,26 @@ VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const Vk
 #endif
 
 	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(QueueSubmit2, device_impl);
-	return trampoline(queue, submitCount, pSubmits, fence);
+	const VkResult result = trampoline(queue, submitCount, pSubmits, fence);
+
+#if RESHADE_ADDON
+	if (result >= VK_SUCCESS && reshade::has_addon_event<reshade::addon_event::finish_execute_command_list>())
+	{
+		for (uint32_t i = 0; i < submitCount; ++i)
+		{
+			const VkSubmitInfo2 &submit_info = pSubmits[i];
+
+			for (uint32_t k = 0; k < submit_info.commandBufferInfoCount; ++k)
+			{
+				reshade::vulkan::command_list_impl *const cmd_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_COMMAND_BUFFER>(submit_info.pCommandBufferInfos[k].commandBuffer);
+
+				reshade::invoke_addon_event<reshade::addon_event::finish_execute_command_list>(queue_impl, cmd_impl);
+			}
+		}
+	}
+#endif
+
+	return result;
 }
 
 VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize memoryOffset)

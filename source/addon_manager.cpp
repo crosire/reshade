@@ -108,6 +108,7 @@ static const char *addon_event_to_string(reshade::addon_event ev)
 	case addon_event::reset_command_list: return "reset_command_list";
 	case addon_event::close_command_list: return "close_command_list";
 	case addon_event::execute_command_list: return "execute_command_list";
+	case addon_event::finish_execute_command_list: return "finish_execute_command_list";
 	case addon_event::execute_secondary_command_list: return "execute_secondary_command_list";
 	case addon_event::present: return "present";
 	case addon_event::finish_present: return "finish_present";

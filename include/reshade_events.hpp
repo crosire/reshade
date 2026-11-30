@@ -1624,10 +1624,21 @@ namespace reshade
 		/// <item><description>ID3D12CommandQueue::ExecuteCommandLists</description></item>
 		/// <item><description>glFlush</description></item>
 		/// <item><description>vkQueueSubmit</description></item>
+		/// <item><description>vkQueueSubmit2</description></item>
 		/// </list>
 		/// <para>Callback function signature: <c>void (api::command_queue *queue, api::command_list *cmd_list)</c></para>
 		/// </summary>
 		execute_command_list,
+		/// <summary>
+		/// Called after a command list was successfully submitted to a command queue, from:
+		/// <list type="bullet">
+		/// <item><description>ID3D12CommandQueue::ExecuteCommandLists</description></item>
+		/// <item><description>vkQueueSubmit</description></item>
+		/// <item><description>vkQueueSubmit2</description></item>
+		/// </list>
+		/// <para>Callback function signature: <c>void (api::command_queue *queue, api::command_list *cmd_list)</c></para>
+		/// </summary>
+		finish_execute_command_list = 101,
 
 		/// <summary>
 		/// Called when a secondary command list is executed on a primary command list, before:
@@ -1642,7 +1653,7 @@ namespace reshade
 		/// </list>
 		/// <para>Callback function signature: <c>void (api::command_list *cmd_list, api::command_list *secondary_cmd_list)</c></para>
 		/// </summary>
-		execute_secondary_command_list,
+		execute_secondary_command_list = 73,
 
 		/// <summary>
 		/// Called before:
@@ -1815,7 +1826,7 @@ namespace reshade
 		reshade_overlay_technique,
 
 #if RESHADE_ADDON
-		max = 101 // Last value used internally by ReShade to determine number of events in this enum
+		max = 102 // Last value used internally by ReShade to determine number of events in this enum
 #endif
 	};
 
@@ -1936,6 +1947,7 @@ namespace reshade
 	RESHADE_DEFINE_ADDON_EVENT_TRAITS(addon_event::close_command_list, void, api::command_list *cmd_list);
 
 	RESHADE_DEFINE_ADDON_EVENT_TRAITS(addon_event::execute_command_list, void, api::command_queue *queue, api::command_list *cmd_list);
+	RESHADE_DEFINE_ADDON_EVENT_TRAITS(addon_event::finish_execute_command_list, void, api::command_queue *queue, api::command_list *cmd_list);
 	RESHADE_DEFINE_ADDON_EVENT_TRAITS(addon_event::execute_secondary_command_list, void, api::command_list *cmd_list, api::command_list *secondary_cmd_list);
 
 	RESHADE_DEFINE_ADDON_EVENT_TRAITS(addon_event::present, void, api::command_queue *queue, api::swapchain *swapchain, const api::rect *source_rect, const api::rect *dest_rect, uint32_t dirty_rect_count, const api::rect *dirty_rects);

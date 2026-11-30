@@ -247,6 +247,24 @@ void    STDMETHODCALLTYPE D3D12CommandQueue::ExecuteCommandLists(UINT NumCommand
 	lock.unlock();
 
 	_orig->ExecuteCommandLists(NumCommandLists, command_lists.p);
+
+#if RESHADE_ADDON
+	if (reshade::has_addon_event<reshade::addon_event::finish_execute_command_list>())
+	{
+		lock.lock();
+
+		for (UINT i = 0; i < NumCommandLists; ++i)
+		{
+			if (com_ptr<D3D12GraphicsCommandList> command_list_proxy;
+				SUCCEEDED(ppCommandLists[i]->QueryInterface(&command_list_proxy)))
+			{
+				reshade::invoke_addon_event<reshade::addon_event::finish_execute_command_list>(this, command_list_proxy.get());
+			}
+		}
+
+		lock.unlock();
+	}
+#endif
 }
 void    STDMETHODCALLTYPE D3D12CommandQueue::SetMarker(UINT Metadata, const void *pData, UINT Size)
 {
