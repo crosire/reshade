@@ -159,7 +159,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="source\effect_codegen_dxbc.cpp" />
-    <ClCompile Include="source\effect_codegen_dxil.cpp" />
+    <ClCompile Include="source\effect_codegen_dxil.cpp">
+      <ExcludedFromBuild Condition="'$(TargetPlatformVersion)'&lt;'10.0.20348.0'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="source\effect_codegen_glsl.cpp" />
     <ClCompile Include="source\effect_codegen_hlsl.cpp" />
     <ClCompile Include="source\effect_codegen_spirv.cpp" />
