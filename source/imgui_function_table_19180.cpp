@@ -11,6 +11,42 @@
 
 namespace
 {
+	auto convert_key(ImGuiKey old_value) -> ImGuiKey
+	{
+		if (old_value >= 631 && old_value <= 665) // ImGuiKey_GamepadStart to ImGuiKey_ReservedForModSuper
+			return static_cast<ImGuiKey>(old_value + 1); // 'ImGuiKey_Oem102' was added after 'ImGuiKey_AppForward'
+		else
+			return old_value;
+	}
+	auto convert_key_chord(ImGuiKeyChord old_value) -> ImGuiKeyChord
+	{
+		return convert_key(static_cast<ImGuiKey>(old_value & ~ImGuiMod_Mask_)) | (old_value & ImGuiMod_Mask_);
+	}
+	auto convert_mouse_cursor(ImGuiMouseCursor old_value) -> ImGuiMouseCursor
+	{
+		if (old_value == 8) // ImGuiMouseCursor_NotAllowed ('ImGuiMouseCursor_Wait' and 'ImGuiMouseCursor_Progress' were added before it)
+			return 10;
+		else
+			return old_value;
+	}
+	auto convert_mouse_cursor_to_old(ImGuiMouseCursor new_value) -> ImGuiMouseCursor
+	{
+		if (new_value == 8 || new_value == 9) // ImGuiMouseCursor_Wait or ImGuiMouseCursor_Progress
+			return ImGuiMouseCursor_Arrow;
+		if (new_value == 10) // ImGuiMouseCursor_NotAllowed
+			return 8;
+		else
+			return new_value;
+	}
+
+	auto convert_style_var(ImGuiStyleVar old_value) -> ImGuiStyleVar
+	{
+		if (old_value <= 21) // ImGuiStyleVar_GrabRounding
+			return old_value;
+		else
+			return old_value + 1; // 'ImGuiStyleVar_ImageBorderSize' was added after 'ImGuiStyleVar_GrabRounding'
+	}
+
 	void convert(const imgui_io_19191 &new_io, imgui_io_19180 &old_io)
 	{
 		old_io.ConfigFlags = new_io.ConfigFlags;
@@ -230,10 +266,10 @@ const imgui_function_table_19180 init_imgui_function_table_19180() { return {
 	g_imgui_function_table_19191.PushStyleColor,
 	g_imgui_function_table_19191.PushStyleColor2,
 	g_imgui_function_table_19191.PopStyleColor,
-	g_imgui_function_table_19191.PushStyleVar,
-	g_imgui_function_table_19191.PushStyleVar2,
-	g_imgui_function_table_19191.PushStyleVarX,
-	g_imgui_function_table_19191.PushStyleVarY,
+	[](ImGuiStyleVar idx, float val) -> void { g_imgui_function_table_19191.PushStyleVar(convert_style_var(idx), val); },
+	[](ImGuiStyleVar idx, const ImVec2 &val) -> void { g_imgui_function_table_19191.PushStyleVar2(convert_style_var(idx), val); },
+	[](ImGuiStyleVar idx, float val_x) -> void { g_imgui_function_table_19191.PushStyleVarX(convert_style_var(idx), val_x); },
+	[](ImGuiStyleVar idx, float val_y) -> void { g_imgui_function_table_19191.PushStyleVarY(convert_style_var(idx), val_y); },
 	g_imgui_function_table_19191.PopStyleVar,
 	g_imgui_function_table_19191.PushItemFlag,
 	g_imgui_function_table_19191.PopItemFlag,
@@ -505,16 +541,16 @@ const imgui_function_table_19180 init_imgui_function_table_19180() { return {
 	g_imgui_function_table_19191.ColorConvertFloat4ToU32,
 	g_imgui_function_table_19191.ColorConvertRGBtoHSV,
 	g_imgui_function_table_19191.ColorConvertHSVtoRGB,
-	g_imgui_function_table_19191.IsKeyDown,
-	g_imgui_function_table_19191.IsKeyPressed,
-	g_imgui_function_table_19191.IsKeyReleased,
-	g_imgui_function_table_19191.IsKeyChordPressed,
-	g_imgui_function_table_19191.GetKeyPressedAmount,
-	g_imgui_function_table_19191.GetKeyName,
+	[](ImGuiKey key) -> bool { return g_imgui_function_table_19191.IsKeyDown(convert_key(key)); },
+	[](ImGuiKey key, bool repeat) -> bool { return g_imgui_function_table_19191.IsKeyPressed(convert_key(key), repeat); },
+	[](ImGuiKey key) -> bool { return g_imgui_function_table_19191.IsKeyReleased(convert_key(key)); },
+	[](ImGuiKeyChord key_chord) -> bool { return g_imgui_function_table_19191.IsKeyChordPressed(convert_key_chord(key_chord)); },
+	[](ImGuiKey key, float repeat_delay, float rate) -> int { return g_imgui_function_table_19191.GetKeyPressedAmount(convert_key(key), repeat_delay, rate); },
+	[](ImGuiKey key) -> const char * { return g_imgui_function_table_19191.GetKeyName(convert_key(key)); },
 	g_imgui_function_table_19191.SetNextFrameWantCaptureKeyboard,
-	g_imgui_function_table_19191.Shortcut,
-	g_imgui_function_table_19191.SetNextItemShortcut,
-	g_imgui_function_table_19191.SetItemKeyOwner,
+	[](ImGuiKeyChord key_chord, ImGuiInputFlags flags) -> bool { return g_imgui_function_table_19191.Shortcut(convert_key_chord(key_chord), flags); },
+	[](ImGuiKeyChord key_chord, ImGuiInputFlags flags) -> void { g_imgui_function_table_19191.SetNextItemShortcut(convert_key_chord(key_chord), flags); },
+	[](ImGuiKey key) -> void { g_imgui_function_table_19191.SetItemKeyOwner(convert_key(key)); },
 	g_imgui_function_table_19191.IsMouseDown,
 	g_imgui_function_table_19191.IsMouseClicked,
 	g_imgui_function_table_19191.IsMouseReleased,
@@ -529,8 +565,8 @@ const imgui_function_table_19180 init_imgui_function_table_19180() { return {
 	g_imgui_function_table_19191.IsMouseDragging,
 	g_imgui_function_table_19191.GetMouseDragDelta,
 	g_imgui_function_table_19191.ResetMouseDragDelta,
-	g_imgui_function_table_19191.GetMouseCursor,
-	g_imgui_function_table_19191.SetMouseCursor,
+	[]() -> ImGuiMouseCursor { return convert_mouse_cursor_to_old(g_imgui_function_table_19191.GetMouseCursor()); },
+	[](ImGuiMouseCursor cursor_type) -> void { g_imgui_function_table_19191.SetMouseCursor(convert_mouse_cursor(cursor_type)); },
 	g_imgui_function_table_19191.SetNextFrameWantCaptureMouse,
 	g_imgui_function_table_19191.GetClipboardText,
 	g_imgui_function_table_19191.SetClipboardText,

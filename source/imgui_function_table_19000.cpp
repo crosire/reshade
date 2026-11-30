@@ -9,8 +9,143 @@
 #include <new>
 #include "imgui_function_table_19000.hpp"
 
+namespace
+{
+	// 'ImGuiPopupFlags_NoReopen' was added in 1.90.2, which moved the following flags
+	auto convert_popup_flags(ImGuiPopupFlags old_flags) -> ImGuiPopupFlags
+	{
+		ImGuiPopupFlags new_flags = old_flags & 0xFFFFFE1F;
+		if (old_flags & (1 << 5)) // ImGuiPopupFlags_NoOpenOverExistingPopup
+			new_flags |= 1 << 7;
+		if (old_flags & (1 << 6)) // ImGuiPopupFlags_NoOpenOverItems
+			new_flags |= 1 << 8;
+		if (old_flags & (1 << 7)) // ImGuiPopupFlags_AnyPopupId
+			new_flags |= 1 << 10;
+		if (old_flags & (1 << 8)) // ImGuiPopupFlags_AnyPopupLevel
+			new_flags |= 1 << 11;
+		return new_flags;
+	}
+
+	void convert(const imgui_io_19040 &new_io, imgui_io_19000 &old_io)
+	{
+		old_io.ConfigFlags = new_io.ConfigFlags;
+		old_io.BackendFlags = new_io.BackendFlags;
+		old_io.DisplaySize = new_io.DisplaySize;
+		old_io.DeltaTime = new_io.DeltaTime;
+		old_io.IniSavingRate = new_io.IniSavingRate;
+		old_io.IniFilename = new_io.IniFilename;
+		old_io.LogFilename = new_io.LogFilename;
+		old_io.UserData = new_io.UserData;
+		old_io.Fonts = new_io.Fonts;
+		old_io.FontGlobalScale = new_io.FontGlobalScale;
+		old_io.FontAllowUserScaling = new_io.FontAllowUserScaling;
+		old_io.FontDefault = new_io.FontDefault;
+		old_io.DisplayFramebufferScale = new_io.DisplayFramebufferScale;
+		old_io.ConfigDockingNoSplit = new_io.ConfigDockingNoSplit;
+		old_io.ConfigDockingWithShift = new_io.ConfigDockingWithShift;
+		old_io.ConfigDockingAlwaysTabBar = new_io.ConfigDockingAlwaysTabBar;
+		old_io.ConfigDockingTransparentPayload = new_io.ConfigDockingTransparentPayload;
+		old_io.ConfigViewportsNoAutoMerge = new_io.ConfigViewportsNoAutoMerge;
+		old_io.ConfigViewportsNoTaskBarIcon = new_io.ConfigViewportsNoTaskBarIcon;
+		old_io.ConfigViewportsNoDecoration = new_io.ConfigViewportsNoDecoration;
+		old_io.ConfigViewportsNoDefaultParent = new_io.ConfigViewportsNoDefaultParent;
+		old_io.MouseDrawCursor = new_io.MouseDrawCursor;
+		old_io.ConfigMacOSXBehaviors = new_io.ConfigMacOSXBehaviors;
+		old_io.ConfigInputTrickleEventQueue = new_io.ConfigInputTrickleEventQueue;
+		old_io.ConfigInputTextCursorBlink = new_io.ConfigInputTextCursorBlink;
+		old_io.ConfigInputTextEnterKeepActive = new_io.ConfigInputTextEnterKeepActive;
+		old_io.ConfigDragClickToInputText = new_io.ConfigDragClickToInputText;
+		old_io.ConfigWindowsResizeFromEdges = new_io.ConfigWindowsResizeFromEdges;
+		old_io.ConfigWindowsMoveFromTitleBarOnly = new_io.ConfigWindowsMoveFromTitleBarOnly;
+		old_io.ConfigMemoryCompactTimer = new_io.ConfigMemoryCompactTimer;
+		old_io.MouseDoubleClickTime = new_io.MouseDoubleClickTime;
+		old_io.MouseDoubleClickMaxDist = new_io.MouseDoubleClickMaxDist;
+		old_io.MouseDragThreshold = new_io.MouseDragThreshold;
+		old_io.KeyRepeatDelay = new_io.KeyRepeatDelay;
+		old_io.KeyRepeatRate = new_io.KeyRepeatRate;
+		old_io.ConfigDebugBeginReturnValueOnce = new_io.ConfigDebugBeginReturnValueOnce;
+		old_io.ConfigDebugBeginReturnValueLoop = new_io.ConfigDebugBeginReturnValueLoop;
+		old_io.ConfigDebugIgnoreFocusLoss = new_io.ConfigDebugIgnoreFocusLoss;
+		old_io.ConfigDebugIniSettings = new_io.ConfigDebugIniSettings;
+		old_io.BackendPlatformName = new_io.BackendPlatformName;
+		old_io.BackendRendererName = new_io.BackendRendererName;
+		old_io.BackendPlatformUserData = new_io.BackendPlatformUserData;
+		old_io.BackendRendererUserData = new_io.BackendRendererUserData;
+		old_io.BackendLanguageUserData = new_io.BackendLanguageUserData;
+		old_io.ClipboardUserData = new_io.ClipboardUserData;
+		old_io.PlatformLocaleDecimalPoint = new_io.PlatformLocaleDecimalPoint;
+		old_io.WantCaptureMouse = new_io.WantCaptureMouse;
+		old_io.WantCaptureKeyboard = new_io.WantCaptureKeyboard;
+		old_io.WantTextInput = new_io.WantTextInput;
+		old_io.WantSetMousePos = new_io.WantSetMousePos;
+		old_io.WantSaveIniSettings = new_io.WantSaveIniSettings;
+		old_io.NavActive = new_io.NavActive;
+		old_io.NavVisible = new_io.NavVisible;
+		old_io.Framerate = new_io.Framerate;
+		old_io.MetricsRenderVertices = new_io.MetricsRenderVertices;
+		old_io.MetricsRenderIndices = new_io.MetricsRenderIndices;
+		old_io.MetricsRenderWindows = new_io.MetricsRenderWindows;
+		old_io.MetricsActiveWindows = new_io.MetricsActiveWindows;
+		old_io.MouseDelta = new_io.MouseDelta;
+		old_io.Ctx = new_io.Ctx;
+		old_io.MousePos = new_io.MousePos;
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDown[i] = new_io.MouseDown[i];
+		old_io.MouseWheel = new_io.MouseWheel;
+		old_io.MouseWheelH = new_io.MouseWheelH;
+		old_io.MouseSource = new_io.MouseSource;
+		old_io.MouseHoveredViewport = new_io.MouseHoveredViewport;
+		old_io.KeyCtrl = new_io.KeyCtrl;
+		old_io.KeyShift = new_io.KeyShift;
+		old_io.KeyAlt = new_io.KeyAlt;
+		old_io.KeySuper = new_io.KeySuper;
+		old_io.KeyMods = new_io.KeyMods;
+		for (int i = 0; i < 154; ++i)
+			old_io.KeysData[i] = new_io.KeysData[i];
+		old_io.WantCaptureMouseUnlessPopupClose = new_io.WantCaptureMouseUnlessPopupClose;
+		old_io.MousePosPrev = new_io.MousePosPrev;
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseClickedPos[i] = new_io.MouseClickedPos[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseClickedTime[i] = new_io.MouseClickedTime[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseClicked[i] = new_io.MouseClicked[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDoubleClicked[i] = new_io.MouseDoubleClicked[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseClickedCount[i] = new_io.MouseClickedCount[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseClickedLastCount[i] = new_io.MouseClickedLastCount[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseReleased[i] = new_io.MouseReleased[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDownOwned[i] = new_io.MouseDownOwned[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDownOwnedUnlessPopupClose[i] = new_io.MouseDownOwnedUnlessPopupClose[i];
+		old_io.MouseWheelRequestAxisSwap = new_io.MouseWheelRequestAxisSwap;
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDownDuration[i] = new_io.MouseDownDuration[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDownDurationPrev[i] = new_io.MouseDownDurationPrev[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDragMaxDistanceAbs[i] = new_io.MouseDragMaxDistanceAbs[i];
+		for (int i = 0; i < 5; ++i)
+			old_io.MouseDragMaxDistanceSqr[i] = new_io.MouseDragMaxDistanceSqr[i];
+		old_io.PenPressure = new_io.PenPressure;
+		old_io.AppFocusLost = new_io.AppFocusLost;
+		old_io.AppAcceptingEvents = new_io.AppAcceptingEvents;
+		old_io.BackendUsingLegacyKeyArrays = new_io.BackendUsingLegacyKeyArrays;
+		old_io.BackendUsingLegacyNavInputArray = new_io.BackendUsingLegacyNavInputArray;
+		old_io.InputQueueSurrogate = new_io.InputQueueSurrogate;
+	}
+}
+
 const imgui_function_table_19000 init_imgui_function_table_19000() { return {
-	g_imgui_function_table_19040.GetIO,
+	[]() -> imgui_io_19000 & {
+		static imgui_io_19000 io = {};
+		convert(g_imgui_function_table_19040.GetIO(), io);
+		return io;
+	},
 	g_imgui_function_table_19040.GetStyle,
 	g_imgui_function_table_19040.GetVersion,
 	g_imgui_function_table_19040.Begin,
@@ -82,7 +217,7 @@ const imgui_function_table_19000 init_imgui_function_table_19000() { return {
 	g_imgui_function_table_19040.GetFontTexUvWhitePixel,
 	g_imgui_function_table_19040.GetColorU32,
 	g_imgui_function_table_19040.GetColorU322,
-	[](ImU32 col) -> ImU32 { return g_imgui_function_table_19040.GetColorU32(col, 1.0f); },
+	[](ImU32 col) -> ImU32 { return g_imgui_function_table_19040.GetColorU323(col, 1.0f); },
 	g_imgui_function_table_19040.GetStyleColorVec4,
 	g_imgui_function_table_19040.GetCursorScreenPos,
 	g_imgui_function_table_19040.SetCursorScreenPos,
@@ -230,14 +365,14 @@ const imgui_function_table_19000 init_imgui_function_table_19000() { return {
 	g_imgui_function_table_19040.BeginPopup,
 	g_imgui_function_table_19040.BeginPopupModal,
 	g_imgui_function_table_19040.EndPopup,
-	g_imgui_function_table_19040.OpenPopup,
-	g_imgui_function_table_19040.OpenPopup2,
-	g_imgui_function_table_19040.OpenPopupOnItemClick,
+	[](const char *str_id, ImGuiPopupFlags popup_flags) -> void { g_imgui_function_table_19040.OpenPopup(str_id, convert_popup_flags(popup_flags)); },
+	[](ImGuiID id, ImGuiPopupFlags popup_flags) -> void { g_imgui_function_table_19040.OpenPopup2(id, convert_popup_flags(popup_flags)); },
+	[](const char *str_id, ImGuiPopupFlags popup_flags) -> void { g_imgui_function_table_19040.OpenPopupOnItemClick(str_id, convert_popup_flags(popup_flags)); },
 	g_imgui_function_table_19040.CloseCurrentPopup,
-	g_imgui_function_table_19040.BeginPopupContextItem,
-	g_imgui_function_table_19040.BeginPopupContextWindow,
-	g_imgui_function_table_19040.BeginPopupContextVoid,
-	g_imgui_function_table_19040.IsPopupOpen,
+	[](const char *str_id, ImGuiPopupFlags popup_flags) -> bool { return g_imgui_function_table_19040.BeginPopupContextItem(str_id, convert_popup_flags(popup_flags)); },
+	[](const char *str_id, ImGuiPopupFlags popup_flags) -> bool { return g_imgui_function_table_19040.BeginPopupContextWindow(str_id, convert_popup_flags(popup_flags)); },
+	[](const char *str_id, ImGuiPopupFlags popup_flags) -> bool { return g_imgui_function_table_19040.BeginPopupContextVoid(str_id, convert_popup_flags(popup_flags)); },
+	[](const char *str_id, ImGuiPopupFlags flags) -> bool { return g_imgui_function_table_19040.IsPopupOpen(str_id, convert_popup_flags(flags)); },
 	g_imgui_function_table_19040.BeginTable,
 	g_imgui_function_table_19040.EndTable,
 	g_imgui_function_table_19040.TableNextRow,

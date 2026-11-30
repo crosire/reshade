@@ -16,7 +16,120 @@ using imgui_list_clipper_19000 = imgui_list_clipper_19040;
 
 using imgui_draw_list_19000 = imgui_draw_list_19040;
 
-using imgui_io_19000 = imgui_io_19040;
+// 1.90.0 did not have 'ConfigDebugIsDebuggerPresent' yet and still had padding in place of the obsolete 'ImeWindowHandle' member
+struct imgui_io_19000
+{
+	ImGuiConfigFlags ConfigFlags;
+	ImGuiBackendFlags BackendFlags;
+	ImVec2 DisplaySize;
+	float DeltaTime;
+	float IniSavingRate;
+	const char *IniFilename;
+	const char *LogFilename;
+	void *UserData;
+
+	ImFontAtlas *Fonts;
+	float FontGlobalScale;
+	bool FontAllowUserScaling;
+	imgui_font_19000 *FontDefault;
+	ImVec2 DisplayFramebufferScale;
+
+	bool ConfigDockingNoSplit;
+	bool ConfigDockingWithShift;
+	bool ConfigDockingAlwaysTabBar;
+	bool ConfigDockingTransparentPayload;
+
+	bool ConfigViewportsNoAutoMerge;
+	bool ConfigViewportsNoTaskBarIcon;
+	bool ConfigViewportsNoDecoration;
+	bool ConfigViewportsNoDefaultParent;
+
+	bool MouseDrawCursor;
+	bool ConfigMacOSXBehaviors;
+	bool ConfigInputTrickleEventQueue;
+	bool ConfigInputTextCursorBlink;
+	bool ConfigInputTextEnterKeepActive;
+	bool ConfigDragClickToInputText;
+	bool ConfigWindowsResizeFromEdges;
+	bool ConfigWindowsMoveFromTitleBarOnly;
+	float ConfigMemoryCompactTimer;
+
+	float MouseDoubleClickTime;
+	float MouseDoubleClickMaxDist;
+	float MouseDragThreshold;
+	float KeyRepeatDelay;
+	float KeyRepeatRate;
+
+	bool ConfigDebugBeginReturnValueOnce;
+	bool ConfigDebugBeginReturnValueLoop;
+	bool ConfigDebugIgnoreFocusLoss;
+	bool ConfigDebugIniSettings;
+
+	const char *BackendPlatformName;
+	const char *BackendRendererName;
+	void *BackendPlatformUserData;
+	void *BackendRendererUserData;
+	void *BackendLanguageUserData;
+
+	const char *(*GetClipboardTextFn)(void *user_data);
+	void (*SetClipboardTextFn)(void *user_data, const char *text);
+	void *ClipboardUserData;
+	void (*SetPlatformImeDataFn)(ImGuiViewport *viewport, ImGuiPlatformImeData *data);
+	ImWchar PlatformLocaleDecimalPoint;
+
+	bool WantCaptureMouse;
+	bool WantCaptureKeyboard;
+	bool WantTextInput;
+	bool WantSetMousePos;
+	bool WantSaveIniSettings;
+	bool NavActive;
+	bool NavVisible;
+	float Framerate;
+	int MetricsRenderVertices;
+	int MetricsRenderIndices;
+	int MetricsRenderWindows;
+	int MetricsActiveWindows;
+	ImVec2 MouseDelta;
+
+	void *_UnusedPadding;
+	void *Ctx;
+
+	ImVec2 MousePos;
+	bool MouseDown[5];
+	float MouseWheel;
+	float MouseWheelH;
+	ImGuiMouseSource MouseSource;
+	ImGuiID MouseHoveredViewport;
+	bool KeyCtrl;
+	bool KeyShift;
+	bool KeyAlt;
+	bool KeySuper;
+	ImGuiKeyChord KeyMods;
+	ImGuiKeyData KeysData[154];
+	bool WantCaptureMouseUnlessPopupClose;
+	ImVec2 MousePosPrev;
+	ImVec2 MouseClickedPos[5];
+	double MouseClickedTime[5];
+	bool MouseClicked[5];
+	bool MouseDoubleClicked[5];
+	ImU16 MouseClickedCount[5];
+	ImU16 MouseClickedLastCount[5];
+	bool MouseReleased[5];
+	bool MouseDownOwned[5];
+	bool MouseDownOwnedUnlessPopupClose[5];
+	bool MouseWheelRequestAxisSwap;
+	float MouseDownDuration[5];
+	float MouseDownDurationPrev[5];
+	ImVec2 MouseDragMaxDistanceAbs[5];
+	float MouseDragMaxDistanceSqr[5];
+	float PenPressure;
+	bool AppFocusLost;
+	bool AppAcceptingEvents;
+	ImS8 BackendUsingLegacyKeyArrays;
+	bool BackendUsingLegacyNavInputArray;
+	ImWchar16 InputQueueSurrogate;
+	ImVector<ImWchar> InputQueueCharacters;
+};
 
 using imgui_style_19000 = imgui_style_19040;
 

@@ -13,12 +13,14 @@ namespace
 {
 	auto convert_key(ImGuiKey old_value) -> ImGuiKey
 	{
-		if (old_value <= ImGuiKey_F12)
+		// 'ImGuiKey_F13' to 'ImGuiKey_F24' were added after 'ImGuiKey_F12' and 'ImGuiKey_AppBack' and 'ImGuiKey_AppForward' after 'ImGuiKey_KeypadEqual'
+		if (old_value <= 583) // ImGuiKey_F12
 			return old_value;
-		if (old_value <= (ImGuiKey_KeypadEqual - (ImGuiKey_F24 - ImGuiKey_F12)))
-			return static_cast<ImGuiKey>(old_value - (ImGuiKey_F24 - ImGuiKey_F12));
-		else
-			return static_cast<ImGuiKey>(old_value - (ImGuiKey_F24 - ImGuiKey_F12) - (ImGuiKey_AppForward - ImGuiKey_KeypadEqual));
+		if (old_value <= 616) // ImGuiKey_KeypadEqual
+			return static_cast<ImGuiKey>(old_value + 12);
+		if (old_value <= 651) // ImGuiKey_ReservedForModSuper
+			return static_cast<ImGuiKey>(old_value + 14);
+		return old_value; // ImGuiMod_XXX
 	}
 	auto convert_style_var(ImGuiStyleVar old_value) -> ImGuiStyleVar
 	{
@@ -43,9 +45,16 @@ namespace
 	}
 	auto convert_hovered_flags(ImGuiHoveredFlags old_flags) -> ImGuiHoveredFlags
 	{
-		ImGuiHoveredFlags new_flags = old_flags & 0x7FFF;
+		// Bit 11 is used by both 'ImGuiHoveredFlags_NoNavOverride' and 'ImGuiHoveredFlags_ForTooltip' in 1.89.7, treat it as the latter
+		ImGuiHoveredFlags new_flags = old_flags & 0x7FF;
 		new_flags |= (old_flags & 0x1F800) << 1;
 		return new_flags;
+	}
+	auto convert_hovered_flags_to_old(ImGuiHoveredFlags new_flags) -> ImGuiHoveredFlags
+	{
+		ImGuiHoveredFlags old_flags = new_flags & 0x7FF;
+		old_flags |= (new_flags & 0x3F000) >> 1;
+		return old_flags;
 	}
 	auto convert_tree_node_flags(ImGuiTreeNodeFlags old_flags) -> ImGuiTreeNodeFlags
 	{
@@ -203,8 +212,8 @@ namespace
 		style.HoverStationaryDelay = new_style.HoverStationaryDelay;
 		style.HoverDelayShort = new_style.HoverDelayShort;
 		style.HoverDelayNormal = new_style.HoverDelayNormal;
-		style.HoverFlagsForTooltipMouse = new_style.HoverFlagsForTooltipMouse;
-		style.HoverFlagsForTooltipNav = new_style.HoverFlagsForTooltipNav;
+		style.HoverFlagsForTooltipMouse = convert_hovered_flags_to_old(new_style.HoverFlagsForTooltipMouse);
+		style.HoverFlagsForTooltipNav = convert_hovered_flags_to_old(new_style.HoverFlagsForTooltipNav);
 	}
 }
 

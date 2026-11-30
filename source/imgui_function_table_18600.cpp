@@ -11,6 +11,16 @@
 
 namespace
 {
+	auto convert_hovered_flags(ImGuiHoveredFlags old_flags) -> ImGuiHoveredFlags
+	{
+		ImGuiHoveredFlags new_flags = old_flags & 0xFFFFFCFF;
+		if (old_flags & (1 << 8)) // ImGuiHoveredFlags_AllowWhenOverlapped
+			new_flags |= (1 << 8) | (1 << 9); // ImGuiHoveredFlags_AllowWhenOverlappedByItem | ImGuiHoveredFlags_AllowWhenOverlappedByWindow
+		if (old_flags & (1 << 9)) // ImGuiHoveredFlags_AllowWhenDisabled
+			new_flags |= 1 << 10;
+		return new_flags;
+	}
+
 	void convert(const imgui_io_18971 &new_io, imgui_io_18600 &old_io)
 	{
 		old_io.ConfigFlags = new_io.ConfigFlags;
@@ -226,7 +236,7 @@ const imgui_function_table_18600 init_imgui_function_table_18600() { return {
 	g_imgui_function_table_18971.IsWindowAppearing,
 	g_imgui_function_table_18971.IsWindowCollapsed,
 	g_imgui_function_table_18971.IsWindowFocused,
-	g_imgui_function_table_18971.IsWindowHovered,
+	[](ImGuiHoveredFlags flags) -> bool { return g_imgui_function_table_18971.IsWindowHovered(convert_hovered_flags(flags)); },
 	g_imgui_function_table_18971.GetWindowDrawList,
 	g_imgui_function_table_18971.GetWindowDpiScale,
 	g_imgui_function_table_18971.GetWindowPos,
@@ -505,7 +515,7 @@ const imgui_function_table_18600 init_imgui_function_table_18600() { return {
 	g_imgui_function_table_18971.PopClipRect,
 	g_imgui_function_table_18971.SetItemDefaultFocus,
 	g_imgui_function_table_18971.SetKeyboardFocusHere,
-	g_imgui_function_table_18971.IsItemHovered,
+	[](ImGuiHoveredFlags flags) -> bool { return g_imgui_function_table_18971.IsItemHovered(convert_hovered_flags(flags)); },
 	g_imgui_function_table_18971.IsItemActive,
 	g_imgui_function_table_18971.IsItemFocused,
 	g_imgui_function_table_18971.IsItemClicked,

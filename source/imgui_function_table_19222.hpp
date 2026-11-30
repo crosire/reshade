@@ -59,7 +59,7 @@ struct imgui_io_19222
 	bool ConfigViewportsNoTaskBarIcon;
 	bool ConfigViewportsNoDecoration;
 	bool ConfigViewportsNoDefaultParent;
-	bool ConfigViewportsPlatformFocusSetsImGuiFocus;
+	bool ConfigViewportPlatformFocusSetsImGuiFocus;
 
 	bool ConfigDpiScaleFonts;
 	bool ConfigDpiScaleViewports;

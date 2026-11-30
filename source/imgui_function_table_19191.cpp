@@ -13,7 +13,7 @@ namespace
 {
 	auto convert_style_col(ImGuiCol old_value) -> ImGuiCol
 	{
-		if (old_value <= 33) // ImGuiCol_ResizeGripActive
+		if (old_value <= 32) // ImGuiCol_ResizeGripActive ('ImGuiCol_InputTextCursor' was added after it)
 			return old_value;
 		else if (old_value <= 52) // ImGuiCol_TextSelectedBg
 			return old_value + 1;
@@ -42,7 +42,11 @@ namespace
 
 	void convert(const imgui_io_19222 &new_io, imgui_io_19191 &old_io)
 	{
-		old_io.ConfigFlags = new_io.ConfigFlags;
+		old_io.ConfigFlags = new_io.ConfigFlags & ~((1 << 14) | (1 << 15));
+		if (new_io.ConfigFlags & (1 << 14)) // ImGuiConfigFlags_DpiEnableScaleFonts
+			old_io.ConfigFlags |= 1 << 15;
+		if (new_io.ConfigFlags & (1 << 15)) // ImGuiConfigFlags_DpiEnableScaleViewports
+			old_io.ConfigFlags |= 1 << 14;
 		old_io.BackendFlags = new_io.BackendFlags;
 		old_io.DisplaySize = new_io.DisplaySize;
 		old_io.DeltaTime = new_io.DeltaTime;
@@ -250,7 +254,9 @@ namespace
 			old_draw_list->_IdxWritePtr = old_draw_list->IdxBuffer.Data + (new_draw_list->_IdxWritePtr - new_draw_list->IdxBuffer.Data);
 			old_draw_list->_ClipRectStack = new_draw_list->_ClipRectStack;
 			old_draw_list->_Path = new_draw_list->_Path;
-			old_draw_list->_CmdHeader = new_draw_list->_CmdHeader;
+			old_draw_list->_CmdHeader.ClipRect = new_draw_list->_CmdHeader.ClipRect;
+			old_draw_list->_CmdHeader.TextureId = new_draw_list->_CmdHeader.TexRef.GetTexID();
+			old_draw_list->_CmdHeader.VtxOffset = new_draw_list->_CmdHeader.VtxOffset;
 			old_draw_list->_Splitter = new_draw_list->_Splitter;
 			old_draw_list->_FringeScale = new_draw_list->_FringeScale;
 		}
@@ -275,7 +281,10 @@ namespace
 			new_draw_list->_IdxWritePtr = new_draw_list->IdxBuffer.Data + (old_draw_list->_IdxWritePtr - old_draw_list->IdxBuffer.Data);
 			new_draw_list->_ClipRectStack = old_draw_list->_ClipRectStack;
 			new_draw_list->_Path = old_draw_list->_Path;
-			new_draw_list->_CmdHeader = old_draw_list->_CmdHeader;
+			new_draw_list->_CmdHeader.ClipRect = old_draw_list->_CmdHeader.ClipRect;
+			if (old_draw_list->_CmdHeader.TextureId != new_draw_list->_CmdHeader.TexRef.GetTexID())
+				new_draw_list->_CmdHeader.TexRef = ImTextureRef(old_draw_list->_CmdHeader.TextureId);
+			new_draw_list->_CmdHeader.VtxOffset = old_draw_list->_CmdHeader.VtxOffset;
 			new_draw_list->_Splitter = old_draw_list->_Splitter;
 			new_draw_list->_FringeScale = old_draw_list->_FringeScale;
 			new_draw_list->_OwnerName = old_draw_list->_OwnerName;

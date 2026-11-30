@@ -13,7 +13,7 @@ namespace
 {
 	auto convert_style_col(ImGuiCol old_value) -> ImGuiCol
 	{
-		if (old_value >= 51)
+		if (old_value >= 49) // ImGuiCol_TextSelectedBg ('ImGuiCol_TextLink' was added before it)
 			return old_value + 3;
 		if (old_value >= 38)
 			return old_value + 2;
@@ -27,7 +27,7 @@ namespace
 	{
 		if (old_value <= 22)
 			return old_value;
-		if (old_value == 22)
+		if (old_value == 23) // ImGuiStyleVar_TabBarBorderSize ('ImGuiStyleVar_TabBorderSize' was added before it)
 			return old_value + 1;
 		return old_value + 4;
 	}
@@ -97,11 +97,42 @@ namespace
 			new_flags |= 1 << 7;
 		return new_flags;
 	}
+	auto convert_slider_flags(ImGuiSliderFlags old_flags) -> ImGuiSliderFlags
+	{
+		ImGuiSliderFlags new_flags = old_flags & ~(1 << 4);
+		if (old_flags & (1 << 4)) // ImGuiSliderFlags_AlwaysClamp
+			new_flags |= (1 << 9) | (1 << 10); // ImGuiSliderFlags_ClampOnInput | ImGuiSliderFlags_ClampZeroRange
+		return new_flags;
+	}
+	auto convert_color_edit_flags(ImGuiColorEditFlags old_flags) -> ImGuiColorEditFlags
+	{
+		ImGuiColorEditFlags new_flags = old_flags & ~((1 << 17) | (1 << 18));
+		if (old_flags & (1 << 18)) // ImGuiColorEditFlags_AlphaPreviewHalf
+			new_flags |= 1 << 13;
+		else if ((old_flags & (1 << 17)) == 0) // Previews were opaque unless 'ImGuiColorEditFlags_AlphaPreview' was set, which is now the default
+			new_flags |= 1 << 11; // ImGuiColorEditFlags_AlphaOpaque
+		return new_flags;
+	}
+	auto convert_key_chord(ImGuiKeyChord old_value) -> ImGuiKeyChord
+	{
+		// 'ImGuiMod_Shortcut' was removed (it is an alias of 'ImGuiMod_Ctrl' now)
+		if (old_value & (1 << 11))
+			return (old_value & ~(1 << 11)) | (1 << 12);
+		return old_value;
+	}
+	auto convert_config_flags_to_old(ImGuiConfigFlags new_flags) -> ImGuiConfigFlags
+	{
+		// 'ImGuiConfigFlags_NoKeyboard' was added before 'ImGuiConfigFlags_DockingEnable'
+		ImGuiConfigFlags old_flags = new_flags & ~((1 << 6) | (1 << 7));
+		if (new_flags & (1 << 7)) // ImGuiConfigFlags_DockingEnable
+			old_flags |= 1 << 6;
+		return old_flags;
+	}
 
 	// Convert 'ImGuiIO' as well due to 'IMGUI_DISABLE_OBSOLETE_KEYIO' not being defined by default
 	void convert(const imgui_io_19180 &new_io, imgui_io_19040 &old_io)
 	{
-		old_io.ConfigFlags = new_io.ConfigFlags;
+		old_io.ConfigFlags = convert_config_flags_to_old(new_io.ConfigFlags);
 		old_io.BackendFlags = new_io.BackendFlags;
 		old_io.DisplaySize = new_io.DisplaySize;
 		old_io.DeltaTime = new_io.DeltaTime;
@@ -174,13 +205,6 @@ namespace
 		old_io.MetricsRenderWindows = new_io.MetricsRenderWindows;
 		old_io.MetricsActiveWindows = new_io.MetricsActiveWindows;
 		old_io.MouseDelta = new_io.MouseDelta;
-
-		for (int i = 0; i < 666; ++i)
-			old_io.KeyMap[i] = 0;
-		for (int i = 0; i < 666; ++i)
-			old_io.KeysDown[i] = false; // ImGui::IsKeyDown(i)
-		for (int i = 0; i < 16; ++i)
-			old_io.NavInputs[i] = 0.0f;
 
 		old_io.Ctx = new_io.Ctx;
 
@@ -538,32 +562,32 @@ const imgui_function_table_19040 init_imgui_function_table_19040() { return {
 	g_imgui_function_table_19180.Combo,
 	g_imgui_function_table_19180.Combo2,
 	g_imgui_function_table_19180.Combo3,
-	g_imgui_function_table_19180.DragFloat,
-	g_imgui_function_table_19180.DragFloat2,
-	g_imgui_function_table_19180.DragFloat3,
-	g_imgui_function_table_19180.DragFloat4,
-	g_imgui_function_table_19180.DragFloatRange2,
-	g_imgui_function_table_19180.DragInt,
-	g_imgui_function_table_19180.DragInt2,
-	g_imgui_function_table_19180.DragInt3,
-	g_imgui_function_table_19180.DragInt4,
-	g_imgui_function_table_19180.DragIntRange2,
-	g_imgui_function_table_19180.DragScalar,
-	g_imgui_function_table_19180.DragScalarN,
-	g_imgui_function_table_19180.SliderFloat,
-	g_imgui_function_table_19180.SliderFloat2,
-	g_imgui_function_table_19180.SliderFloat3,
-	g_imgui_function_table_19180.SliderFloat4,
-	g_imgui_function_table_19180.SliderAngle,
-	g_imgui_function_table_19180.SliderInt,
-	g_imgui_function_table_19180.SliderInt2,
-	g_imgui_function_table_19180.SliderInt3,
-	g_imgui_function_table_19180.SliderInt4,
-	g_imgui_function_table_19180.SliderScalar,
-	g_imgui_function_table_19180.SliderScalarN,
-	g_imgui_function_table_19180.VSliderFloat,
-	g_imgui_function_table_19180.VSliderInt,
-	g_imgui_function_table_19180.VSliderScalar,
+	[](const char *label, float *v, float v_speed, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragFloat(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[2], float v_speed, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragFloat2(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[3], float v_speed, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragFloat3(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[4], float v_speed, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragFloat4(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float *v_current_min, float *v_current_max, float v_speed, float v_min, float v_max, const char *format, const char *format_max, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragFloatRange2(label, v_current_min, v_current_max, v_speed, v_min, v_max, format, format_max, convert_slider_flags(flags)); },
+	[](const char *label, int *v, float v_speed, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragInt(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[2], float v_speed, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragInt2(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[3], float v_speed, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragInt3(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[4], float v_speed, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragInt4(label, v, v_speed, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int *v_current_min, int *v_current_max, float v_speed, int v_min, int v_max, const char *format, const char *format_max, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragIntRange2(label, v_current_min, v_current_max, v_speed, v_min, v_max, format, format_max, convert_slider_flags(flags)); },
+	[](const char *label, ImGuiDataType data_type, void *p_data, float v_speed, const void *p_min, const void *p_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragScalar(label, data_type, p_data, v_speed, p_min, p_max, format, convert_slider_flags(flags)); },
+	[](const char *label, ImGuiDataType data_type, void *p_data, int components, float v_speed, const void *p_min, const void *p_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.DragScalarN(label, data_type, p_data, components, v_speed, p_min, p_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float *v, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderFloat(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[2], float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderFloat2(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[3], float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderFloat3(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float v[4], float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderFloat4(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, float *v_rad, float v_degrees_min, float v_degrees_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderAngle(label, v_rad, v_degrees_min, v_degrees_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int *v, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderInt(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[2], int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderInt2(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[3], int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderInt3(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, int v[4], int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderInt4(label, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, ImGuiDataType data_type, void *p_data, const void *p_min, const void *p_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderScalar(label, data_type, p_data, p_min, p_max, format, convert_slider_flags(flags)); },
+	[](const char *label, ImGuiDataType data_type, void *p_data, int components, const void *p_min, const void *p_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.SliderScalarN(label, data_type, p_data, components, p_min, p_max, format, convert_slider_flags(flags)); },
+	[](const char *label, const ImVec2 &size, float *v, float v_min, float v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.VSliderFloat(label, size, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, const ImVec2 &size, int *v, int v_min, int v_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.VSliderInt(label, size, v, v_min, v_max, format, convert_slider_flags(flags)); },
+	[](const char *label, const ImVec2 &size, ImGuiDataType data_type, void *p_data, const void *p_min, const void *p_max, const char *format, ImGuiSliderFlags flags) -> bool { return g_imgui_function_table_19180.VSliderScalar(label, size, data_type, p_data, p_min, p_max, format, convert_slider_flags(flags)); },
 	[](const char *label, char *buf, size_t buf_size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void *user_data) -> bool { return g_imgui_function_table_19180.InputText(label, buf, buf_size, convert_input_text_flags(flags), callback, user_data); },
 	[](const char *label, char *buf, size_t buf_size, const ImVec2 &size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void *user_data) -> bool { return g_imgui_function_table_19180.InputTextMultiline(label, buf, buf_size, size, convert_input_text_flags(flags), callback, user_data); },
 	[](const char *label, const char *hint, char *buf, size_t buf_size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void *user_data) -> bool { return g_imgui_function_table_19180.InputTextWithHint(label, hint, buf, buf_size, convert_input_text_flags(flags), callback, user_data); },
@@ -578,12 +602,12 @@ const imgui_function_table_19040 init_imgui_function_table_19040() { return {
 	[](const char *label, double *v, double step, double step_fast, const char *format, ImGuiInputTextFlags flags) -> bool { return g_imgui_function_table_19180.InputDouble(label, v, step, step_fast, format, convert_input_text_flags(flags)); },
 	[](const char *label, ImGuiDataType data_type, void *p_data, const void *p_step, const void *p_step_fast, const char *format, ImGuiInputTextFlags flags) -> bool { return g_imgui_function_table_19180.InputScalar(label, data_type, p_data, p_step, p_step_fast, format, convert_input_text_flags(flags)); },
 	[](const char *label, ImGuiDataType data_type, void *p_data, int components, const void *p_step, const void *p_step_fast, const char *format, ImGuiInputTextFlags flags) -> bool { return g_imgui_function_table_19180.InputScalarN(label, data_type, p_data, components, p_step, p_step_fast, format, convert_input_text_flags(flags)); },
-	g_imgui_function_table_19180.ColorEdit3,
-	g_imgui_function_table_19180.ColorEdit4,
-	g_imgui_function_table_19180.ColorPicker3,
-	g_imgui_function_table_19180.ColorPicker4,
-	g_imgui_function_table_19180.ColorButton,
-	g_imgui_function_table_19180.SetColorEditOptions,
+	[](const char *label, float col[3], ImGuiColorEditFlags flags) -> bool { return g_imgui_function_table_19180.ColorEdit3(label, col, convert_color_edit_flags(flags)); },
+	[](const char *label, float col[4], ImGuiColorEditFlags flags) -> bool { return g_imgui_function_table_19180.ColorEdit4(label, col, convert_color_edit_flags(flags)); },
+	[](const char *label, float col[3], ImGuiColorEditFlags flags) -> bool { return g_imgui_function_table_19180.ColorPicker3(label, col, convert_color_edit_flags(flags)); },
+	[](const char *label, float col[4], ImGuiColorEditFlags flags, const float *ref_col) -> bool { return g_imgui_function_table_19180.ColorPicker4(label, col, convert_color_edit_flags(flags), ref_col); },
+	[](const char *desc_id, const ImVec4 &col, ImGuiColorEditFlags flags, const ImVec2 &size) -> bool { return g_imgui_function_table_19180.ColorButton(desc_id, col, convert_color_edit_flags(flags), size); },
+	[](ImGuiColorEditFlags flags) -> void { g_imgui_function_table_19180.SetColorEditOptions(convert_color_edit_flags(flags)); },
 	g_imgui_function_table_19180.TreeNode,
 	g_imgui_function_table_19180.TreeNodeV,
 	g_imgui_function_table_19180.TreeNodeV2,
@@ -720,12 +744,12 @@ const imgui_function_table_19040 init_imgui_function_table_19040() { return {
 	g_imgui_function_table_19180.ColorConvertFloat4ToU32,
 	g_imgui_function_table_19180.ColorConvertRGBtoHSV,
 	g_imgui_function_table_19180.ColorConvertHSVtoRGB,
-	g_imgui_function_table_19180.IsKeyDown,
-	g_imgui_function_table_19180.IsKeyPressed,
-	g_imgui_function_table_19180.IsKeyReleased,
-	g_imgui_function_table_19180.IsKeyChordPressed,
-	g_imgui_function_table_19180.GetKeyPressedAmount,
-	g_imgui_function_table_19180.GetKeyName,
+	[](ImGuiKey key) -> bool { return g_imgui_function_table_19180.IsKeyDown(static_cast<ImGuiKey>(convert_key_chord(key))); },
+	[](ImGuiKey key, bool repeat) -> bool { return g_imgui_function_table_19180.IsKeyPressed(static_cast<ImGuiKey>(convert_key_chord(key)), repeat); },
+	[](ImGuiKey key) -> bool { return g_imgui_function_table_19180.IsKeyReleased(static_cast<ImGuiKey>(convert_key_chord(key))); },
+	[](ImGuiKeyChord key_chord) -> bool { return g_imgui_function_table_19180.IsKeyChordPressed(convert_key_chord(key_chord)); },
+	[](ImGuiKey key, float repeat_delay, float rate) -> int { return g_imgui_function_table_19180.GetKeyPressedAmount(static_cast<ImGuiKey>(convert_key_chord(key)), repeat_delay, rate); },
+	[](ImGuiKey key) -> const char * { return g_imgui_function_table_19180.GetKeyName(static_cast<ImGuiKey>(convert_key_chord(key))); },
 	g_imgui_function_table_19180.SetNextFrameWantCaptureKeyboard,
 	g_imgui_function_table_19180.IsMouseDown,
 	g_imgui_function_table_19180.IsMouseClicked,

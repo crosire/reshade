@@ -114,7 +114,7 @@ struct imgui_io_19180
 	bool KeySuper;
 
 	ImGuiKeyChord KeyMods;
-	ImGuiKeyData KeysData[155];
+	ImGuiKeyData KeysData[154];
 	bool WantCaptureMouseUnlessPopupClose;
 	ImVec2 MousePosPrev;
 	ImVec2 MouseClickedPos[5];

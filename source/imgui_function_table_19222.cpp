@@ -25,11 +25,22 @@ namespace
 		else
 			return old_value + 1;
 	}
+	auto convert_backend_flags_to_old(ImGuiBackendFlags new_flags) -> ImGuiBackendFlags
+	{
+		ImGuiBackendFlags old_flags = new_flags & 0xFFFFC3FF;
+		if (new_flags & (1 << 11)) // ImGuiBackendFlags_PlatformHasViewports
+			old_flags |= 1 << 10;
+		if (new_flags & (1 << 12)) // ImGuiBackendFlags_HasMouseHoveredViewport
+			old_flags |= 1 << 11;
+		if (new_flags & (1 << 10)) // ImGuiBackendFlags_RendererHasViewports
+			old_flags |= 1 << 12;
+		return old_flags;
+	}
 
 	void convert(const imgui_io_19250 &new_io, imgui_io_19222 &old_io)
 	{
 		old_io.ConfigFlags = new_io.ConfigFlags;
-		old_io.BackendFlags = new_io.BackendFlags;
+		old_io.BackendFlags = convert_backend_flags_to_old(new_io.BackendFlags);
 		old_io.DisplaySize = new_io.DisplaySize;
 		old_io.DisplayFramebufferScale = new_io.DisplayFramebufferScale;
 		old_io.DeltaTime = new_io.DeltaTime;
@@ -38,9 +49,8 @@ namespace
 		old_io.LogFilename = new_io.LogFilename;
 		old_io.UserData = new_io.UserData;
 
-		// It's not safe to access the internal fields of 'FontAtlas'
 		old_io.Fonts = new_io.Fonts;
-		old_io.FontDefault = nullptr;
+		old_io.FontDefault = new_io.FontDefault;
 		old_io.FontAllowUserScaling = new_io.FontAllowUserScaling;
 
 		old_io.ConfigNavSwapGamepadButtons = new_io.ConfigNavSwapGamepadButtons;
@@ -60,7 +70,7 @@ namespace
 		old_io.ConfigViewportsNoTaskBarIcon = new_io.ConfigViewportsNoTaskBarIcon;
 		old_io.ConfigViewportsNoDecoration = new_io.ConfigViewportsNoDecoration;
 		old_io.ConfigViewportsNoDefaultParent = new_io.ConfigViewportsNoDefaultParent;
-		old_io.ConfigViewportsPlatformFocusSetsImGuiFocus = new_io.ConfigViewportsPlatformFocusSetsImGuiFocus;
+		old_io.ConfigViewportPlatformFocusSetsImGuiFocus = new_io.ConfigViewportsPlatformFocusSetsImGuiFocus;
 
 		old_io.ConfigDpiScaleFonts = new_io.ConfigDpiScaleFonts;
 		old_io.ConfigDpiScaleViewports = new_io.ConfigDpiScaleViewports;
@@ -141,6 +151,7 @@ namespace
 		old_style.WindowPadding = new_style.WindowPadding;
 		old_style.WindowRounding = new_style.WindowRounding;
 		old_style.WindowBorderSize = new_style.WindowBorderSize;
+		old_style.WindowBorderHoverPadding = new_style.WindowBorderHoverPadding;
 		old_style.WindowMinSize = new_style.WindowMinSize;
 		old_style.WindowTitleAlign = new_style.WindowTitleAlign;
 		old_style.WindowMenuButtonPosition = new_style.WindowMenuButtonPosition;
@@ -288,8 +299,8 @@ const imgui_function_table_19222 init_imgui_function_table_19222() { return {
 	g_imgui_function_table_19250.PopStyleColor,
 	[](ImGuiStyleVar idx, float val) -> void { g_imgui_function_table_19250.PushStyleVar(convert_style_var(idx), val); },
 	[](ImGuiStyleVar idx, const ImVec2 &val) -> void { g_imgui_function_table_19250.PushStyleVar2(convert_style_var(idx), val); },
-	[](ImGuiStyleVar idx, float val) -> void { g_imgui_function_table_19250.PushStyleVarX(convert_style_var(idx), val); },
-	[](ImGuiStyleVar idx, float val) -> void { g_imgui_function_table_19250.PushStyleVarY(convert_style_var(idx), val); },
+	[](ImGuiStyleVar idx, float val_x) -> void { g_imgui_function_table_19250.PushStyleVarX(convert_style_var(idx), val_x); },
+	[](ImGuiStyleVar idx, float val_y) -> void { g_imgui_function_table_19250.PushStyleVarY(convert_style_var(idx), val_y); },
 	g_imgui_function_table_19250.PopStyleVar,
 	g_imgui_function_table_19250.PushItemFlag,
 	g_imgui_function_table_19250.PopItemFlag,
@@ -303,7 +314,7 @@ const imgui_function_table_19222 init_imgui_function_table_19222() { return {
 	[](ImGuiCol idx, float alpha_mul) -> ImU32 { return g_imgui_function_table_19250.GetColorU32(convert_style_col(idx), alpha_mul); },
 	g_imgui_function_table_19250.GetColorU322,
 	g_imgui_function_table_19250.GetColorU323,
-	[](ImGuiCol idx) -> const ImVec4 &{ return g_imgui_function_table_19250.GetStyleColorVec4(convert_style_col(idx)); },
+	[](ImGuiCol idx) -> const ImVec4 & { return g_imgui_function_table_19250.GetStyleColorVec4(convert_style_col(idx)); },
 	g_imgui_function_table_19250.GetCursorScreenPos,
 	g_imgui_function_table_19250.SetCursorScreenPos,
 	g_imgui_function_table_19250.GetContentRegionAvail,

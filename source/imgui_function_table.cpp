@@ -40,27 +40,32 @@ const imgui_function_table_18600 g_imgui_function_table_18600 = init_imgui_funct
 
 extern "C" __declspec(dllexport) const void *ReShadeGetImGuiFunctionTable(uint32_t version)
 {
-	if (version == 19250)
+	switch (version)
+	{
+	case 19250:
 		return &g_imgui_function_table_19250;
 #if RESHADE_ADDON >= 2
-	if (version == 19220 || version == 19222)
+	case 19220:
+	case 19222:
 		return &g_imgui_function_table_19222;
-	if (version == 19190 || version == 19191)
+	case 19190:
+	case 19191:
 		return &g_imgui_function_table_19191;
-	if (version == 19180)
+	case 19180:
 		return &g_imgui_function_table_19180;
-	if (version == 19040)
+	case 19040:
 		return &g_imgui_function_table_19040;
-	if (version >= 19000 && version < 19040)
+	case 19000:
 		return &g_imgui_function_table_19000;
-	if (version == 18971)
+	case 18971:
 		return &g_imgui_function_table_18971;
-	if (version == 18600)
+	case 18600:
 		return &g_imgui_function_table_18600;
 #endif
-
-	reshade::log::message(reshade::log::level::error, "Failed to retrieve ImGui function table, because the requested ImGui version (%u) is not supported.", version);
-	return nullptr;
+	default:
+		reshade::log::message(reshade::log::level::error, "Failed to retrieve ImGui function table, because the requested ImGui version (%u) is not supported.", version);
+		return nullptr;
+	}
 }
 
 #endif

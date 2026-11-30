@@ -48,6 +48,14 @@ struct imgui_list_clipper_19191
 	void *TempData;
 };
 
+// 'ImDrawCmdHeader' changed in 1.92, when 'TextureId' was replaced with 'TexRef'
+struct imgui_draw_cmd_header_19191
+{
+	ImVec4 ClipRect;
+	ImTextureID TextureId;
+	unsigned int VtxOffset;
+};
+
 struct imgui_draw_list_19191
 {
 	ImVector<ImDrawCmd> CmdBuffer;
@@ -60,7 +68,7 @@ struct imgui_draw_list_19191
 	ImDrawVert *_VtxWritePtr;
 	ImDrawIdx *_IdxWritePtr;
 	ImVector<ImVec2> _Path;
-	ImDrawCmdHeader _CmdHeader;
+	imgui_draw_cmd_header_19191 _CmdHeader;
 	ImDrawListSplitter _Splitter;
 	ImVector<ImVec4> _ClipRectStack;
 	ImVector<ImTextureID> _TextureIdStack;
