@@ -38,7 +38,7 @@ namespace reshade::d3d11
 		api::resource get_resource_from_view(api::resource_view view) const final;
 		api::resource_view_desc get_resource_view_desc(api::resource_view view) const final;
 
-		uint64_t get_resource_view_gpu_address(api::resource_view) const final { return 0; }
+		uint64_t get_resource_gpu_address(api::resource) const final { return 0; }
 
 		bool map_buffer_region(api::resource resource, uint64_t offset, uint64_t size, api::map_access access, void **out_data) final;
 		void unmap_buffer_region(api::resource resource) final;

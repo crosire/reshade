@@ -1194,18 +1194,14 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::DispatchRays(const D3D12_DISPAT
 
 	if (reshade::invoke_addon_event<reshade::addon_event::dispatch_rays>(
 			this,
-			reshade::api::resource {},
 			pDesc->RayGenerationShaderRecord.StartAddress,
 			pDesc->RayGenerationShaderRecord.SizeInBytes,
-			reshade::api::resource {},
 			pDesc->MissShaderTable.StartAddress,
 			pDesc->MissShaderTable.SizeInBytes,
 			pDesc->MissShaderTable.StrideInBytes,
-			reshade::api::resource {},
 			pDesc->HitGroupTable.StartAddress,
 			pDesc->HitGroupTable.SizeInBytes,
 			pDesc->HitGroupTable.StrideInBytes,
-			reshade::api::resource {},
 			pDesc->CallableShaderTable.StartAddress,
 			pDesc->CallableShaderTable.SizeInBytes,
 			pDesc->CallableShaderTable.StrideInBytes,

@@ -2290,18 +2290,14 @@ void VKAPI_CALL vkCmdTraceRaysKHR(VkCommandBuffer commandBuffer, const VkStrided
 
 	if (reshade::invoke_addon_event<reshade::addon_event::dispatch_rays>(
 			cmd_impl,
-			reshade::api::resource {},
 			pRaygenShaderBindingTable->deviceAddress,
 			pRaygenShaderBindingTable->size,
-			reshade::api::resource {},
 			pMissShaderBindingTable->deviceAddress,
 			pMissShaderBindingTable->size,
 			pMissShaderBindingTable->stride,
-			reshade::api::resource {},
 			pHitShaderBindingTable->deviceAddress,
 			pHitShaderBindingTable->size,
 			pHitShaderBindingTable->stride,
-			reshade::api::resource {},
 			pCallableShaderBindingTable->deviceAddress,
 			pCallableShaderBindingTable->size,
 			pCallableShaderBindingTable->stride,

@@ -632,11 +632,11 @@ namespace reshade::api
 		virtual bool get_property(device_properties property, void *data) const = 0;
 
 		/// <summary>
-		/// Gets the GPU address for a resource view.
+		/// Gets the GPU address for a buffer resource.
 		/// </summary>
-		/// <param name="view">Resource view to query.</param>
-		/// <returns>GPU address of the resource view, or zero in case of failure or when no fixed GPU address exists.</returns>
-		virtual uint64_t get_resource_view_gpu_address(resource_view view) const = 0;
+		/// <param name="buffer">Resource to query.</param>
+		/// <returns>GPU address of the resource, or zero in case of failure or when no fixed GPU address exists.</returns>
+		virtual uint64_t get_resource_gpu_address(resource buffer) const = 0;
 
 		/// <summary>
 		/// Gets the required acceleration structure size needed to build the specified data.
@@ -1102,14 +1102,14 @@ namespace reshade::api
 		/// The buffer resources have to be in the <see cref="resource_usage::shader_resource_non_pixel"/> state.
 		/// </remarks>
 		/// <seealso cref="device_caps::ray_tracing"/>
-		/// <param name="raygen">Buffer resource containing the ray generation shader handle to use.</param>
-		/// <param name="miss">Buffer resource containing the miss shader handles to use.</param>
-		/// <param name="hit_group">Buffer resource containing the hit group handles to use.</param>
-		/// <param name="callable">Buffer resource containing the callable shader handles to use.</param>
+		/// <param name="raygen_gpu_address">GPU address of the ray generation shader handle to use.</param>
+		/// <param name="miss_gpu_address">GPU address of the first miss shader handle to use.</param>
+		/// <param name="hit_group_gpu_address">GPU address of the first hit group handle to use.</param>
+		/// <param name="callable_gpu_address">GPU address of the first callable shader handle to use.</param>
 		/// <param name="width">Width of the ray generation shader thread grid.</param>
 		/// <param name="height">Height of the ray generation shader thread grid.</param>
 		/// <param name="depth">Depth of the ray generation shader thread grid.</param>
-		virtual void dispatch_rays(resource raygen, uint64_t raygen_offset, uint64_t raygen_size, resource miss, uint64_t miss_offset, uint64_t miss_size, uint64_t miss_stride, resource hit_group, uint64_t hit_group_offset, uint64_t hit_group_size, uint64_t hit_group_stride, resource callable, uint64_t callable_offset, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth) = 0;
+		virtual void dispatch_rays(uint64_t raygen_gpu_address, uint64_t raygen_size, uint64_t miss_gpu_address, uint64_t miss_size, uint64_t miss_stride, uint64_t hit_group_gpu_address, uint64_t hit_group_size, uint64_t hit_group_stride, uint64_t callable_gpu_address_offset, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth) = 0;
 
 		/// <summary>
 		/// Copies or transforms data from the <paramref name="source"/> acceleration structure to the <paramref name="dest"/>ination acceleration structure.

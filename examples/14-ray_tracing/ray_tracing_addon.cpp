@@ -11,16 +11,16 @@
 
 using namespace reshade::api;
 
-static std::filesystem::path s_addon_path;
-
 struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 {
 	pipeline_layout layout = {};
 	pipeline pipeline = {};
-	resource shader_binding_table = {};
-	uint32_t shader_binding_table_alignment = 0;
-	uint32_t shader_binding_table_handle_size = 0;
-	uint32_t shader_binding_table_handle_alignment = 0;
+
+	resource sbt_resource = {};
+	uint64_t sbt_gpu_address = 0;
+	uint32_t sbt_alignment = 0;
+	uint32_t sbt_handle_size = 0;
+	uint32_t sbt_handle_alignment = 0;
 
 	resource blas_resource = {};
 	resource_view blas = {};
@@ -58,7 +58,7 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 		device->destroy_resource_view(blas);
 		device->destroy_resource(blas_resource);
 
-		device->destroy_resource(shader_binding_table);
+		device->destroy_resource(sbt_resource);
 
 		device->destroy_pipeline(pipeline);
 		device->destroy_pipeline_layout(layout);
@@ -78,7 +78,7 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 		if (!device->create_pipeline_layout(static_cast<uint32_t>(std::size(params)), params, &layout))
 			return false;
 
-		std::ifstream shaders_file(s_addon_path / (device->get_api() == device_api::vulkan ? L"ray_tracing_shaders.spv" : L"ray_tracing_shaders.cso"), std::ios::binary);
+		std::ifstream shaders_file((device->get_api() == device_api::vulkan ? L"ray_tracing_shaders.spv" : L"ray_tracing_shaders.cso"), std::ios::binary);
 		const std::vector<char> shaders_data { std::istreambuf_iterator<char>(shaders_file), std::istreambuf_iterator<char>() };
 
 		shader_desc raygen;
@@ -110,28 +110,36 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 			{ pipeline_subobject_type::max_payload_size, 1, (void *)&max_payload_size}
 		};
 
-		return device->create_pipeline(layout, static_cast<uint32_t>(std::size(subobjects)), subobjects, &pipeline);
+		if (!device->create_pipeline(layout, static_cast<uint32_t>(std::size(subobjects)), subobjects, &pipeline))
+			return false;
+
+		return true;
 	}
 	bool init_shader_binding_table(device *device)
 	{
-		device->get_property(device_properties::shader_group_handle_size, &shader_binding_table_handle_size);
-		device->get_property(device_properties::shader_group_alignment, &shader_binding_table_alignment);
-		device->get_property(device_properties::shader_group_handle_alignment, &shader_binding_table_handle_alignment);
+		device->get_property(device_properties::shader_group_handle_size, &sbt_handle_size);
+		device->get_property(device_properties::shader_group_alignment, &sbt_alignment);
+		device->get_property(device_properties::shader_group_handle_alignment, &sbt_handle_alignment);
 
-		std::vector<uint8_t> sbt(3 * std::max(shader_binding_table_alignment, shader_binding_table_handle_size));
-		device->get_pipeline_shader_group_handles(pipeline, 0, 1, sbt.data() + shader_binding_table_alignment * 0);
-		device->get_pipeline_shader_group_handles(pipeline, 1, 1, sbt.data() + shader_binding_table_alignment * 1);
-		device->get_pipeline_shader_group_handles(pipeline, 2, 1, sbt.data() + shader_binding_table_alignment * 2);
+		std::vector<uint8_t> sbt(3 * std::max(sbt_alignment, sbt_handle_size));
+		device->get_pipeline_shader_group_handles(pipeline, 0, 1, sbt.data() + sbt_alignment * 0);
+		device->get_pipeline_shader_group_handles(pipeline, 1, 1, sbt.data() + sbt_alignment * 1);
+		device->get_pipeline_shader_group_handles(pipeline, 2, 1, sbt.data() + sbt_alignment * 2);
 
 		const subresource_data sbt_data = { sbt.data(), static_cast<uint32_t>(sbt.size()) };
 
-		return device->create_resource(resource_desc(sbt.size(), memory_heap::default_, resource_usage::shader_resource_non_pixel), &sbt_data, resource_usage::shader_resource_non_pixel, &shader_binding_table);
+		if (!device->create_resource(resource_desc(sbt.size(), memory_heap::default_, resource_usage::shader_resource_non_pixel), &sbt_data, resource_usage::shader_resource_non_pixel, &sbt_resource))
+			return false;
+
+		sbt_gpu_address = device->get_resource_gpu_address(sbt_resource);
+		return sbt_gpu_address != 0;
 	}
 	bool init_output_texture(device *device)
 	{
 		if (!device->create_resource(resource_desc(800, 600, 1, 1, format::r8g8b8a8_unorm, 1, memory_heap::default_, resource_usage::unordered_access | resource_usage::copy_source), nullptr, resource_usage::unordered_access, &output_texture) ||
 			!device->create_resource_view(output_texture, resource_usage::unordered_access, resource_view_desc(format::r8g8b8a8_unorm), &output_texture_view))
 			return false;
+
 		return true;
 	}
 	bool init_descriptor_table(device *device)
@@ -171,11 +179,11 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 		acceleration_structure_build_input geometry;
 		geometry.type = acceleration_structure_build_input_type::triangles;
 		geometry.flags = acceleration_structure_build_input_flags::opaque;
-		geometry.triangles.vertex_buffer = vertices_resource;
+		geometry.triangles.vertex_gpu_address = device->get_resource_gpu_address(vertices_resource);
 		geometry.triangles.vertex_count = 3;
 		geometry.triangles.vertex_stride = sizeof(float) * 3;
 		geometry.triangles.vertex_format = format::r32g32b32_float;
-		geometry.triangles.index_buffer = indices_resource;
+		geometry.triangles.index_gpu_address = device->get_resource_gpu_address(indices_resource);
 		geometry.triangles.index_count = 3;
 		geometry.triangles.index_format = format::r32_uint;
 
@@ -214,7 +222,7 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 		std::memcpy(instance.transform, transform, sizeof(transform));
 		instance.mask = 0xFF;
 		instance.flags = 0x1;
-		instance.acceleration_structure_gpu_address = device->get_resource_view_gpu_address(blas);
+		instance.acceleration_structure_gpu_address = device->get_resource_gpu_address(blas_resource);
 
 		const subresource_data instance_data = { (void *)&instance, sizeof(instance) };
 
@@ -225,7 +233,7 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 		acceleration_structure_build_input geometry;
 		geometry.type = acceleration_structure_build_input_type::instances;
 		geometry.flags = acceleration_structure_build_input_flags::opaque;
-		geometry.instances.buffer = instance_resource;
+		geometry.instances.gpu_address = device->get_resource_gpu_address(instance_resource);
 		geometry.instances.count = 1;
 		geometry.instances.array_of_pointers = false;
 
@@ -253,17 +261,17 @@ struct __declspec(uuid("CF2A5A7D-FF11-434F-AA7B-811A2935A8FE")) runtime_data
 
 	void frame(command_list *cmd_list, resource back_buffer)
 	{
-		if (pipeline == 0 || shader_binding_table == 0 || output_texture == 0 || descriptor_table == 0)
+		if (pipeline == 0 || sbt_gpu_address == 0 || output_texture == 0 || descriptor_table == 0)
 			return;
 
 		cmd_list->bind_pipeline(pipeline_stage::all_ray_tracing, pipeline);
 		cmd_list->bind_descriptor_table(shader_stage::all_ray_tracing, layout, 0, descriptor_table);
 
 		cmd_list->dispatch_rays(
-			shader_binding_table, shader_binding_table_alignment * 0, shader_binding_table_handle_size,
-			shader_binding_table, shader_binding_table_alignment * 1, shader_binding_table_handle_size, shader_binding_table_handle_alignment,
-			shader_binding_table, shader_binding_table_alignment * 2, shader_binding_table_handle_size, shader_binding_table_handle_alignment,
-			{}, 0, 0, 0,
+			sbt_gpu_address + sbt_alignment * 0, sbt_handle_size,
+			sbt_gpu_address + sbt_alignment * 1, sbt_handle_size, sbt_handle_alignment,
+			sbt_gpu_address + sbt_alignment * 2, sbt_handle_size, sbt_handle_alignment,
+			0, 0, 0,
 			800, 600, 1);
 
 		cmd_list->barrier(output_texture, resource_usage::unordered_access, resource_usage::copy_source);
@@ -300,14 +308,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID)
 	case DLL_PROCESS_ATTACH:
 		if (!reshade::register_addon(hModule))
 			return FALSE;
-
-		// Get add-on directory path
-		{
-			TCHAR module_path[MAX_PATH] = TEXT("");
-			GetModuleFileName(hModule, module_path, ARRAYSIZE(module_path));
-			s_addon_path = module_path;
-			s_addon_path = s_addon_path.parent_path();
-		}
 
 		reshade::register_event<reshade::addon_event::init_effect_runtime>(on_init);
 		reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy);

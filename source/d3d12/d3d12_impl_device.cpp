@@ -587,7 +587,7 @@ uint64_t reshade::d3d12::device_impl::get_resource_gpu_address(api::resource res
 
 	return reinterpret_cast<ID3D12Resource *>(resource.handle)->GetGPUVirtualAddress();
 }
-uint64_t reshade::d3d12::device_impl::get_resource_view_gpu_address(api::resource_view view) const
+uint64_t reshade::d3d12::device_impl::get_resource_gpu_address(api::resource_view view) const
 {
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 

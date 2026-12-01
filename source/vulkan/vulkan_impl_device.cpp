@@ -1000,28 +1000,6 @@ uint64_t reshade::vulkan::device_impl::get_resource_gpu_address(api::resource re
 
 	return vk.GetBufferDeviceAddress(_orig, &address_info);
 }
-uint64_t reshade::vulkan::device_impl::get_resource_view_gpu_address(api::resource_view view) const
-{
-	const auto data = get_private_data_for_object<VK_OBJECT_TYPE_IMAGE_VIEW>((VkImageView)view.handle);
-	if (data == nullptr || data->create_info.sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
-		return 0;
-#if VK_KHR_acceleration_structure
-	else if (data->create_info.sType == VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR)
-	{
-		VkAccelerationStructureDeviceAddressInfoKHR address_info { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
-		address_info.accelerationStructure = (VkAccelerationStructureKHR)view.handle;
-
-		return vk.GetAccelerationStructureDeviceAddressKHR(_orig, &address_info);
-	}
-	else
-#endif
-	{
-		VkBufferDeviceAddressInfo address_info { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
-		address_info.buffer = reinterpret_cast<const object_data<VK_OBJECT_TYPE_BUFFER_VIEW> *>(data)->create_info.buffer;
-
-		return vk.GetBufferDeviceAddress(_orig, &address_info) + reinterpret_cast<const object_data<VK_OBJECT_TYPE_BUFFER_VIEW> *>(data)->create_info.offset;
-	}
-}
 
 bool reshade::vulkan::device_impl::map_buffer_region(api::resource resource, uint64_t offset, uint64_t size, api::map_access, void **out_data)
 {

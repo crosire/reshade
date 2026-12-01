@@ -52,7 +52,7 @@ namespace reshade::opengl
 		api::resource get_resource_from_view(api::resource_view view) const final;
 		api::resource_view_desc get_resource_view_desc(api::resource_view view) const final;
 
-		uint64_t get_resource_view_gpu_address(api::resource_view) const final { return 0; }
+		uint64_t get_resource_gpu_address(api::resource) const final { return 0; }
 
 		api::resource_view get_framebuffer_attachment(GLuint framebuffer, GLenum type, uint32_t index = 0) const;
 

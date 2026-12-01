@@ -715,28 +715,28 @@ void reshade::vulkan::command_list_impl::dispatch_mesh(uint32_t group_count_x, u
 	assert(false);
 #endif
 }
-void reshade::vulkan::command_list_impl::dispatch_rays(api::resource raygen, uint64_t raygen_offset, uint64_t raygen_size, api::resource miss, uint64_t miss_offset, uint64_t miss_size, uint64_t miss_stride, api::resource hit_group, uint64_t hit_group_offset, uint64_t hit_group_size, uint64_t hit_group_stride, api::resource callable, uint64_t callable_offset, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth)
+void reshade::vulkan::command_list_impl::dispatch_rays(uint64_t raygen_gpu_address, uint64_t raygen_size, uint64_t miss_gpu_address, uint64_t miss_size, uint64_t miss_stride, uint64_t hit_group_gpu_address, uint64_t hit_group_size, uint64_t hit_group_stride, uint64_t callable_gpu_address, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth)
 {
 #if VK_KHR_ray_tracing_pipeline
 	_has_commands = true;
 
 	VkStridedDeviceAddressRegionKHR raygen_region;
-	raygen_region.deviceAddress = _device->get_resource_gpu_address(raygen) + raygen_offset;
+	raygen_region.deviceAddress = raygen_gpu_address;
 	raygen_region.stride = raygen_size;
 	raygen_region.size = raygen_size;
 
 	VkStridedDeviceAddressRegionKHR miss_region;
-	miss_region.deviceAddress = _device->get_resource_gpu_address(miss) + miss_offset;
+	miss_region.deviceAddress = miss_gpu_address;
 	miss_region.stride = miss_stride;
 	miss_region.size = miss_size;
 
 	VkStridedDeviceAddressRegionKHR hit_group_region;
-	hit_group_region.deviceAddress = _device->get_resource_gpu_address(hit_group) + hit_group_offset;
+	hit_group_region.deviceAddress = hit_group_gpu_address;
 	hit_group_region.stride = hit_group_stride;
 	hit_group_region.size = hit_group_size;
 
 	VkStridedDeviceAddressRegionKHR callable_region;
-	callable_region.deviceAddress = _device->get_resource_gpu_address(callable) + callable_offset;
+	callable_region.deviceAddress = callable_gpu_address;
 	callable_region.stride = callable_stride;
 	callable_region.size = callable_size;
 
