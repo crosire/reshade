@@ -844,16 +844,22 @@ void    STDMETHODCALLTYPE D3D11DeviceContext::ExecuteCommandList(ID3D11CommandLi
 #if RESHADE_ADDON
 	// Use secondary command list event here, since this may be called on deferred contexts as well
 	reshade::invoke_addon_event<reshade::addon_event::execute_secondary_command_list>(this, command_list_proxy);
+
+	if (_immediate)
+		reshade::invoke_addon_event<reshade::addon_event::execute_command_list>(this, this);
 #endif
 
 	// Get original command list pointer from proxy object and execute with it
 	_orig->ExecuteCommandList(command_list_proxy->_orig, RestoreContextState);
 
+#if RESHADE_ADDON
+	if (_immediate)
+		reshade::invoke_addon_event<reshade::addon_event::finish_execute_command_list>(this, this);
+#endif
+
 #if RESHADE_ADDON >= 2
 	if (!RestoreContextState)
-	{
 		invoke_bind_default_state_events();
-	}
 #endif
 }
 void    STDMETHODCALLTYPE D3D11DeviceContext::HSSetShaderResources(UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView *const *ppShaderResourceViews)

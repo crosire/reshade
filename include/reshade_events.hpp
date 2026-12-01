@@ -1619,6 +1619,7 @@ namespace reshade
 		/// <list type="bullet">
 		/// <item><description>IDirect3DDevice9::EndScene</description></item>
 		/// <item><description>ID3D10Device::Flush</description></item>
+		/// <item><description>ID3D11DeviceContext::ExecuteCommandList</description></item>
 		/// <item><description>ID3D11DeviceContext::Flush</description></item>
 		/// <item><description>ID3D11DeviceContext3::Flush1</description></item>
 		/// <item><description>ID3D12CommandQueue::ExecuteCommandLists</description></item>
@@ -1632,6 +1633,8 @@ namespace reshade
 		/// <summary>
 		/// Called after a command list was successfully submitted to a command queue, from:
 		/// <list type="bullet">
+		/// <item><description>IDirect3DDevice9::EndScene</description></item>
+		/// <item><description>ID3D11DeviceContext::ExecuteCommandList</description></item>
 		/// <item><description>ID3D12CommandQueue::ExecuteCommandLists</description></item>
 		/// <item><description>vkQueueSubmit</description></item>
 		/// <item><description>vkQueueSubmit2</description></item>
