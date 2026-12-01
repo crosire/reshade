@@ -9,12 +9,14 @@
 #include <cassert>
 #include <unordered_set>
 
+constexpr uint8_t GUID_EffectRuntime[] = { 0x77, 0xFF, 0x82, 0x02, 0x5B, 0xEC, 0x42, 0xAD, 0x8C, 0xE0, 0x39, 0x7F, 0x3E, 0x84, 0xEA, 0xA6 }; // {77FF8202-5BEC-42AD-8CE0-397F3E84EAA6}
+
 static std::shared_mutex s_runtime_config_names_mutex;
 static std::unordered_set<std::string> s_runtime_config_names;
 
 void reshade::create_effect_runtime(api::swapchain *swapchain, api::command_queue *graphics_queue, bool vr)
 {
-	if (graphics_queue == nullptr || swapchain->get_private_data<reshade::runtime>() != nullptr)
+	if (graphics_queue == nullptr || swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime) != nullptr)
 		return;
 
 	assert((graphics_queue->get_type() & api::command_queue_type::graphics) != 0);
@@ -44,35 +46,38 @@ void reshade::create_effect_runtime(api::swapchain *swapchain, api::command_queu
 	if (config.get("GENERAL", "Disable"))
 		return;
 
-	swapchain->create_private_data<reshade::runtime>(swapchain, graphics_queue, config.path(), vr);
+	const auto runtime = new reshade::runtime(swapchain, graphics_queue, config.path(), vr);
+	swapchain->set_private_data(GUID_EffectRuntime, reinterpret_cast<uintptr_t>(runtime));
 }
 void reshade::destroy_effect_runtime(api::swapchain *swapchain)
 {
-	if (const auto runtime = swapchain->get_private_data<reshade::runtime>())
-	{
-		const std::string config_name = runtime->get_config_path().stem().u8string();
+	const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime);
+	if (runtime == nullptr)
+		return;
+	swapchain->set_private_data(GUID_EffectRuntime, 0);
 
-		// Free up the configuration name of this effect runtime instance for reuse
-		const std::unique_lock<std::shared_mutex> lock(s_runtime_config_names_mutex);
+	const std::string config_name = runtime->get_config_path().stem().u8string();
 
-		s_runtime_config_names.erase(config_name);
-	}
+	delete runtime;
 
-	swapchain->destroy_private_data<reshade::runtime>();
+	// Free up the configuration name of this effect runtime instance for reuse
+	const std::unique_lock<std::shared_mutex> lock(s_runtime_config_names_mutex);
+
+	s_runtime_config_names.erase(config_name);
 }
 
 void reshade::init_effect_runtime(api::swapchain *swapchain)
 {
-	if (const auto runtime = swapchain->get_private_data<reshade::runtime>())
+	if (const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime))
 		runtime->on_init();
 }
 void reshade::reset_effect_runtime(api::swapchain *swapchain)
 {
-	if (const auto runtime = swapchain->get_private_data<reshade::runtime>())
+	if (const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime))
 		runtime->on_reset();
 }
 void reshade::present_effect_runtime(api::swapchain *swapchain)
 {
-	if (const auto runtime = swapchain->get_private_data<reshade::runtime>())
+	if (const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime))
 		runtime->on_present();
 }

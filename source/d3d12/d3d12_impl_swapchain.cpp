@@ -69,7 +69,7 @@ reshade::api::color_space reshade::d3d12::swapchain_impl::get_color_space() cons
 {
 	DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 	UINT color_space_size = sizeof(color_space);
-	if (FAILED(_orig->GetPrivateData(SKID_SwapChainColorSpace, &color_space_size, &color_space)))
+	if (FAILED(_orig->GetPrivateData(GUID_SwapChainColorSpace, &color_space_size, &color_space)))
 	{
 		DXGI_SWAP_CHAIN_DESC swap_desc = {};
 		_orig->GetDesc(&swap_desc);

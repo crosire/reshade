@@ -696,7 +696,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE Co
 		else
 		{
 			UINT prev_color_space_size = sizeof(prev_color_space);
-			_orig->GetPrivateData(SKID_SwapChainColorSpace, &prev_color_space_size, &prev_color_space);
+			_orig->GetPrivateData(GUID_SwapChainColorSpace, &prev_color_space_size, &prev_color_space);
 		}
 	}
 
@@ -709,7 +709,7 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE Co
 	g_in_dxgi_runtime = false;
 
 	if (SUCCEEDED(hr))
-		_orig->SetPrivateData(SKID_SwapChainColorSpace, sizeof(ColorSpace), &ColorSpace);
+		_orig->SetPrivateData(GUID_SwapChainColorSpace, sizeof(ColorSpace), &ColorSpace);
 
 	if (ColorSpace != prev_color_space)
 		on_init(true);

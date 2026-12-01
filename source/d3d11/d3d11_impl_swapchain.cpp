@@ -51,13 +51,13 @@ bool reshade::d3d11::swapchain_impl::check_color_space_support(api::color_space 
 	return SUCCEEDED(swapchain3->CheckColorSpaceSupport(convert_color_space(color_space), &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0;
 }
 
-inline constexpr GUID SKID_SwapChainColorSpace = { 0x18b57e4, 0x1493, 0x4953, { 0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5 } };
+inline constexpr GUID GUID_SwapChainColorSpace = { 0x18b57e4, 0x1493, 0x4953, { 0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5 } };
 
 reshade::api::color_space reshade::d3d11::swapchain_impl::get_color_space() const
 {
 	DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 	UINT color_space_size = sizeof(color_space);
-	if (FAILED(_orig->GetPrivateData(SKID_SwapChainColorSpace, &color_space_size, &color_space)))
+	if (FAILED(_orig->GetPrivateData(GUID_SwapChainColorSpace, &color_space_size, &color_space)))
 	{
 		DXGI_SWAP_CHAIN_DESC swap_desc = {};
 		_orig->GetDesc(&swap_desc);

@@ -261,7 +261,11 @@ namespace reshade::api
 	/// The base class for objects provided by the ReShade API.
 	/// <para>This lets you store and retrieve custom data with objects, e.g. to be able to communicate persistent information between event callbacks.</para>
 	/// </summary>
-	struct __declspec(novtable) api_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		api_object
 	{
 		/// <summary>
 		/// Gets the underlying native object for this API object.
@@ -286,15 +290,21 @@ namespace reshade::api
 		/// </remarks>
 		virtual     void set_private_data(const uint8_t guid[16], const uint64_t data)  = 0;
 
+		template <typename T>
+		T *get_private_data(const uint8_t guid[16]) const
+		{
+			uint64_t res;
+			get_private_data(guid, &res);
+			return reinterpret_cast<T *>(static_cast<uintptr_t>(res));
+		}
+#ifdef _MSC_VER
 		/// <summary>
 		/// Gets a reference to user-defined data from the object that was previously allocated via <see cref="create_private_data"/>.
 		/// </summary>
 		template <typename T>
 		T *get_private_data() const
 		{
-			uint64_t res;
-			get_private_data(reinterpret_cast<const uint8_t *>(&__uuidof(T)), &res);
-			return reinterpret_cast<T *>(static_cast<uintptr_t>(res));
+			return get_private_data<T>(reinterpret_cast<const uint8_t *>(&__uuidof(T)));
 		}
 		/// <summary>
 		/// Allocates user-defined data and stores it in the object.
@@ -315,6 +325,7 @@ namespace reshade::api
 			delete get_private_data<T>();
 			set_private_data(reinterpret_cast<const uint8_t *>(&__uuidof(T)), 0);
 		}
+#endif
 	};
 
 	/// <summary>
@@ -324,7 +335,11 @@ namespace reshade::api
 	/// <remarks>
 	/// This class is safe to use concurrently from multiple threads in D3D10+ and Vulkan.
 	/// </remarks>
-	struct __declspec(novtable) device : public api_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		device : public api_object
 	{
 		/// <summary>
 		/// Gets the underlying graphics API used by this device.
@@ -666,7 +681,11 @@ namespace reshade::api
 	/// <summary>
 	/// The base class for objects that are children to a <see cref="device"/>.
 	/// </summary>
-	struct __declspec(novtable) device_object : public api_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		device_object : public api_object
 	{
 		/// <summary>
 		/// Gets the parent device for this object.
@@ -695,7 +714,11 @@ namespace reshade::api
 	/// <remarks>
 	/// This class may NOT be used concurrently from multiple threads!
 	/// </remarks>
-	struct __declspec(novtable) command_list : public device_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		command_list : public device_object
 	{
 		/// <summary>
 		/// Adds a barrier for the specified <paramref name="resource"/> to the command stream.
@@ -1220,7 +1243,11 @@ namespace reshade::api
 	/// <remarks>
 	/// This class may NOT be used concurrently from multiple threads!
 	/// </remarks>
-	struct __declspec(novtable) command_queue : public device_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		command_queue : public device_object
 	{
 		/// <summary>
 		/// Gets the type of the command queue, which specifies what commands can be executed on it.
@@ -1342,7 +1369,11 @@ namespace reshade::api
 	/// A swap chain, used to present images to the screen.
 	/// <para>Functionally equivalent to a 'IDirect3DSwapChain9', 'IDXGISwapChain', 'HDC' or 'VkSwapchainKHR'.</para>
 	/// </summary>
-	struct __declspec(novtable) swapchain : public device_object
+	struct
+#ifdef _MSC_VER
+		__declspec(novtable)
+#endif
+		swapchain : public device_object
 	{
 		/// <summary>
 		/// Gets the handle of the window this swap chain was created with, or <see langword="nullptr"/> if this is an offscreen swap chain.
