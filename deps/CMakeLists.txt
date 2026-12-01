@@ -69,7 +69,7 @@ set(GLAD_APIS
 )
 set(GLAD_EXTENSIONS
   GL_ARB_texture_compression_bptc;GL_EXT_texture;GL_EXT_texture_compression_s3tc;GL_EXT_texture_storage;GL_EXT_memory_object;GL_EXT_semaphore
-  VK_EXT_conservative_rasterization;VK_EXT_custom_border_color;VK_EXT_debug_utils;VK_EXT_descriptor_indexing;VK_EXT_extended_dynamic_state;VK_EXT_extended_dynamic_state2;VK_EXT_extended_dynamic_state3;VK_EXT_full_screen_exclusive;VK_EXT_graphics_pipeline_library;VK_EXT_host_image_copy;VK_EXT_host_query_reset;VK_EXT_index_type_uint8;VK_EXT_load_store_op_none;VK_EXT_mesh_shader;VK_EXT_multi_draw;VK_EXT_private_data;VK_EXT_swapchain_colorspace;VK_EXT_tooling_info;VK_EXT_transform_feedback;VK_KHR_acceleration_structure;VK_KHR_bind_memory2;VK_KHR_buffer_device_address;VK_KHR_copy_commands2;VK_KHR_create_renderpass2;VK_KHR_dedicated_allocation;VK_KHR_depth_stencil_resolve;VK_KHR_descriptor_update_template;VK_KHR_device_group;VK_KHR_display_swapchain;VK_KHR_draw_indirect_count;VK_KHR_dynamic_rendering;VK_KHR_external_memory_capabilities;VK_KHR_format_feature_flags2;VK_KHR_get_memory_requirements2;VK_KHR_get_physical_device_properties2;VK_KHR_image_format_list;VK_KHR_incremental_present;VK_KHR_maintenance4;VK_KHR_maintenance5;VK_KHR_maintenance9;VK_KHR_pipeline_library;VK_KHR_push_descriptor;VK_KHR_ray_tracing_maintenance1;VK_KHR_ray_tracing_pipeline;VK_KHR_surface;VK_KHR_swapchain;VK_KHR_swapchain_mutable_format;VK_KHR_synchronization2;VK_KHR_timeline_semaphore
+  VK_EXT_conservative_rasterization;VK_EXT_custom_border_color;VK_EXT_debug_utils;VK_EXT_descriptor_indexing;VK_EXT_extended_dynamic_state;VK_EXT_extended_dynamic_state2;VK_EXT_extended_dynamic_state3;VK_EXT_graphics_pipeline_library;VK_EXT_host_query_reset;VK_EXT_index_type_uint8;VK_EXT_load_store_op_none;VK_EXT_mesh_shader;VK_EXT_multi_draw;VK_EXT_private_data;VK_EXT_swapchain_colorspace;VK_EXT_tooling_info;VK_EXT_transform_feedback;VK_KHR_acceleration_structure;VK_KHR_bind_memory2;VK_KHR_buffer_device_address;VK_KHR_copy_commands2;VK_KHR_create_renderpass2;VK_KHR_dedicated_allocation;VK_KHR_deferred_host_operations;VK_KHR_depth_stencil_resolve;VK_KHR_descriptor_update_template;VK_KHR_device_group;VK_KHR_display_swapchain;VK_KHR_draw_indirect_count;VK_KHR_dynamic_rendering;VK_KHR_external_memory_capabilities;VK_KHR_format_feature_flags2;VK_KHR_get_memory_requirements2;VK_KHR_get_physical_device_properties2;VK_KHR_image_format_list;VK_KHR_incremental_present;VK_KHR_maintenance4;VK_KHR_maintenance5;VK_KHR_maintenance9;VK_KHR_maintenance10;VK_KHR_pipeline_library;VK_KHR_present_id;VK_KHR_present_wait;VK_KHR_push_descriptor;VK_KHR_ray_tracing_maintenance1;VK_KHR_ray_tracing_pipeline;VK_KHR_sampler_mirror_clamp_to_edge;VK_KHR_surface;VK_KHR_swapchain;VK_KHR_swapchain_maintenance1;VK_KHR_swapchain_mutable_format;VK_KHR_synchronization2;VK_KHR_timeline_semaphore;VK_NV_present_metering
 )
 set(GLAD_GENERATED_FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/glad/target/src/gl.c
@@ -85,7 +85,7 @@ if(WIN32)
   set(GLAD_EXTENSIONS
     ${GLAD_EXTENSIONS}
     GL_EXT_memory_object_win32;GL_EXT_semaphore_win32
-    VK_KHR_external_memory_win32;VK_KHR_external_semaphore_win32;VK_KHR_win32_surface
+    VK_EXT_full_screen_exclusive;VK_KHR_external_memory_win32;VK_KHR_external_semaphore_win32;VK_KHR_win32_surface
     WGL_ARB_create_context;WGL_ARB_create_context_profile;WGL_ARB_framebuffer_sRGB;WGL_ARB_multisample;WGL_ARB_pbuffer;WGL_ARB_pixel_format;WGL_ARB_render_texture;WGL_EXT_swap_control
   )
   set(GLAD_GENERATED_FILES
@@ -97,20 +97,29 @@ endif()
 
 string(REPLACE ";" "," GLAD_APIS "${GLAD_APIS}")
 string(REPLACE ";" "," GLAD_EXTENSIONS "${GLAD_EXTENSIONS}")
-file(GLOB GLAD_SPECIFICATIONS "khronos/*.xml")
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  set(GLAD_PYTHON ${Python3_EXECUTABLE})
+else()
+  set(GLAD_PYTHON python)
+endif()
+# Install the glad requirements into the build directory, so that this also works with externally managed Python environments
+set(GLAD_PYTHON_PACKAGES ${CMAKE_CURRENT_BINARY_DIR}/glad_python_packages)
+
 add_custom_command(
   OUTPUT
     ${GLAD_GENERATED_FILES}
   COMMAND
-    pip install -r requirements.txt
-  COMMAND 
-    ${CMAKE_COMMAND} -E copy ${GLAD_SPECIFICATIONS} ./
+    ${GLAD_PYTHON} -m pip install --quiet --disable-pip-version-check --target ${GLAD_PYTHON_PACKAGES} -r requirements.txt
   COMMAND
-    python -m glad --out-path ./target --api ${GLAD_APIS} --extensions ${GLAD_EXTENSIONS} c --mx
-  COMMAND
-    ${CMAKE_COMMAND} -E remove gl.xml vk.xml wgl.xml
+    ${CMAKE_COMMAND} -E env PYTHONPATH=${GLAD_PYTHON_PACKAGES}
+    ${GLAD_PYTHON} -m glad --out-path ./target --api ${GLAD_APIS} --extensions ${GLAD_EXTENSIONS} c --mx
   WORKING_DIRECTORY
     ${CMAKE_CURRENT_SOURCE_DIR}/glad
+  COMMENT
+    "Generating OpenGL and Vulkan headers ..."
+  VERBATIM
 )
 
 target_sources(
@@ -255,10 +264,10 @@ target_sources(
   stb
   PUBLIC
     stb/stb_image.h
-    stb/stb_image_resize2.h
     stb/stb_image_write.h
     stb_image/stb_image_dds.h
     stb_image/stb_image_write_hdr_png.h
+    stb_image_resize/stb_image_resize2.h
   PRIVATE
     stb_impl.c
 )
@@ -267,6 +276,7 @@ target_include_directories(
   PUBLIC
     stb
     stb_image
+    stb_image_resize
 )
 target_compile_definitions(
   stb

@@ -2,12 +2,33 @@ cmake_minimum_required(VERSION 3.23)
 project(ReShade LANGUAGES C;CXX)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CONFIGURATION_TYPES Debug;Release)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# User options
+get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT is_multi_config AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
+endif()
+
+option(RESHADE_GUI "Build with the in-game overlay" ON)
+if(WIN32)
+  set(RESHADE_ADDON 2 CACHE STRING "Build with add-on support")
+  set_property(CACHE RESHADE_ADDON PROPERTY STRINGS 0 1 2)
+else()
+  set(RESHADE_ADDON 0)
+endif()
+
+
+# Third-party dependencies
 add_subdirectory(deps)
 
+
+#
 # ReShade
+#
 
 add_library(ReShade SHARED)
 
@@ -19,31 +40,29 @@ endif()
 set_target_properties(ReShade PROPERTIES PREFIX "")
 set_target_properties(ReShade PROPERTIES SUFFIX ${RESHADE_SUFFIX}${CMAKE_SHARED_LIBRARY_SUFFIX})
 
+
+# Source files shared by all platforms
 set(RESHADE_SOURCE
-  examples/09-depth/generic_depth_addon.cpp
-  examples/15-effect_runtime_sync/runtime_sync_addon.cpp
   res/fonts/forkawesome.h
   res/fonts/forkawesome.inl
-  res/exports.def
   res/resource.h
-  res/resource.rc
   res/version.h
-  res/version.rc2
-  source/addon.cpp
-  source/addon.hpp
-  source/addon_manager.cpp
-  source/addon_manager.hpp
-  source/com_ptr.hpp
-  source/com_utils.hpp
-  source/dll_log.cpp
-  source/dll_log.hpp
-  source/dll_main.cpp
-  source/dll_resources.cpp
-  source/dll_resources.hpp
-  source/hook.cpp
-  source/hook.hpp
-  source/hook_manager.cpp
-  source/hook_manager.hpp
+  source/ini_file.cpp
+  source/ini_file.hpp
+  source/input.cpp
+  source/input.hpp
+  source/platform_utils.hpp
+  source/runtime.cpp
+  source/runtime.hpp
+  source/runtime_api.cpp
+  source/runtime_gui.cpp
+  source/runtime_internal.hpp
+  source/runtime_manager.cpp
+  source/runtime_manager.hpp
+  source/state_block.cpp
+  source/state_block.hpp
+)
+set(RESHADE_SOURCE_GUI
   source/imgui_code_editor.cpp
   source/imgui_code_editor.hpp
   source/imgui_function_table.cpp
@@ -65,22 +84,43 @@ set(RESHADE_SOURCE
   source/imgui_function_table_19250.hpp
   source/imgui_widgets.cpp
   source/imgui_widgets.hpp
-  source/ini_file.cpp
-  source/ini_file.hpp
-  source/input.cpp
-  source/input.hpp
-  source/platform_utils.hpp
-  source/runtime.cpp
-  source/runtime.hpp
-  source/runtime_api.cpp
-  source/runtime_gui.cpp
-  source/runtime_internal.hpp
-  source/runtime_manager.cpp
-  source/runtime_manager.hpp
-  source/runtime_update_check.cpp
-  source/state_block.cpp
-  source/state_block.hpp
 )
+set(RESHADE_SOURCE_ADDON
+  source/addon.cpp
+  source/addon.hpp
+  source/addon_manager.cpp
+  source/addon_manager.hpp
+  # Add-ons that are built into ReShade by default
+  examples/09-depth/generic_depth_addon.cpp
+  examples/15-effect_runtime_sync/runtime_sync_addon.cpp
+)
+# Source files containing Windows-specific code
+set(RESHADE_SOURCE_WINDOWS
+  res/exports.def
+  res/resource.rc
+  res/version.rc2
+  source/com_ptr.hpp
+  source/com_utils.hpp
+  source/dll_log.cpp
+  source/dll_log.hpp
+  source/dll_main.cpp
+  source/dll_resources.cpp
+  source/dll_resources.hpp
+  source/hook.cpp
+  source/hook.hpp
+  source/hook_manager.cpp
+  source/hook_manager.hpp
+  source/input_windows.cpp
+  source/input_windows_xinput.cpp
+  source/platform_utils_windows.cpp
+  source/runtime_update_check.cpp
+  source/windows/dinput.cpp
+  source/windows/dinput8.cpp
+  source/windows/user32.cpp
+  source/windows/ws2_32.cpp
+)
+
+# Source files containing the DirectX hooks and backend
 set(RESHADE_SOURCE_DIRECTX
   source/d2d1/d2d1.cpp
   source/d3d10/d3d10.cpp
@@ -189,6 +229,7 @@ set(RESHADE_SOURCE_DIRECTX
   source/dxgi/dxgi_swapchain.cpp
   source/dxgi/dxgi_swapchain.hpp
 )
+# Source files containing the OpenGL hooks and backend
 set(RESHADE_SOURCE_OPENGL
   source/opengl/opengl.cpp
   source/opengl/opengl_hooks.hpp
@@ -206,6 +247,7 @@ set(RESHADE_SOURCE_OPENGL
   source/opengl/opengl_impl_type_convert.cpp
   source/opengl/opengl_impl_type_convert.hpp
 )
+# Source files containing the Vulkan hooks and backend
 set(RESHADE_SOURCE_VULKAN
   source/vulkan/vulkan.cpp
   source/vulkan/vulkan_hooks.hpp
@@ -226,6 +268,7 @@ set(RESHADE_SOURCE_VULKAN
   source/vulkan/vulkan_impl_type_convert.cpp
   source/vulkan/vulkan_impl_type_convert.hpp
 )
+# Source files containing the OpenVR/OpenXR hooks and backend
 set(RESHADE_SOURCE_VR
   source/openvr/openvr.cpp
   source/openvr/openvr_impl_swapchain.cpp
@@ -237,12 +280,6 @@ set(RESHADE_SOURCE_VR
   source/openxr/openxr_impl_swapchain.cpp
   source/openxr/openxr_impl_swapchain.hpp
   source/runtime_gui_vr.cpp
-)
-set(RESHADE_SOURCE_WINDOWS
-  source/windows/dinput.cpp
-  source/windows/dinput8.cpp
-  source/windows/user32.cpp
-  source/windows/ws2_32.cpp
 )
 
 target_sources(
@@ -262,48 +299,58 @@ target_sources(
       include/reshade_overlay.hpp
   PRIVATE
     ${RESHADE_SOURCE}
-    ${RESHADE_SOURCE_OPENGL}
     ${RESHADE_SOURCE_VULKAN}
-    ${RESHADE_SOURCE_DIRECTX}
-    ${RESHADE_SOURCE_VR}
-    ${RESHADE_SOURCE_WINDOWS}
+    $<$<BOOL:${RESHADE_GUI}>:${RESHADE_SOURCE_GUI}>
+    $<$<BOOL:${RESHADE_ADDON}>:${RESHADE_SOURCE_ADDON}>
+    $<$<PLATFORM_ID:Windows>:${RESHADE_SOURCE_DIRECTX}>
+    $<$<PLATFORM_ID:Windows>:${RESHADE_SOURCE_OPENGL}>
+    $<$<PLATFORM_ID:Windows>:${RESHADE_SOURCE_VR}>
+    $<$<PLATFORM_ID:Windows>:${RESHADE_SOURCE_WINDOWS}>
 )
-if(WIN32)
-  target_sources(
-    ReShade
-    PRIVATE
-      source/input_windows.cpp
-      source/input_windows_xinput.cpp
-      source/platform_utils_windows.cpp
+
+set_source_files_properties(
+  source/input_windows_xinput.cpp
+  PROPERTIES
+    COMPILE_DEFINITIONS
+      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:_AMD64_>"
+      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>:_X86_>"
+      "_WIN32_WINNT=_WIN32_WINNT_WIN7"
+)
+set_source_files_properties(
+  source/vulkan/vulkan_impl_device.cpp
+  PROPERTIES
+    COMPILE_DEFINITIONS
+      VMA_IMPLEMENTATION
+)
+set_source_files_properties(
+  examples/09-depth/generic_depth_addon.cpp
+  examples/15-effect_runtime_sync/runtime_sync_addon.cpp
+  PROPERTIES
+    COMPILE_DEFINITIONS BUILTIN_ADDON
+    COMPILE_OPTIONS
+      "$<$<CXX_COMPILER_ID:MSVC>:/FIreshade.hpp>"
+      "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-include>"
+      "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:reshade.hpp>"
+)
+
+if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86|x86)$")
+  # Uses SSE4.1 and F16C intrinsics, which are always accepted by MSVC, but have to be enabled explicitly with other compilers
+  set_source_files_properties(
+    source/runtime.cpp
+    PROPERTIES
+    COMPILE_OPTIONS
+      "-msse4.1;-mf16c"
   )
 endif()
 
-set_source_files_properties(source/input_windows_xinput.cpp PROPERTIES COMPILE_DEFINITIONS "$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,_AMD64_,_X86_>;_WIN32_WINNT=_WIN32_WINNT_WIN7")
-set_source_files_properties(source/vulkan/vulkan_impl_device.cpp PROPERTIES COMPILE_DEFINITIONS VMA_IMPLEMENTATION)
-
-set_source_files_properties(examples/09-depth/generic_depth_addon.cpp PROPERTIES COMPILE_DEFINITIONS BUILTIN_ADDON)
-set_source_files_properties(examples/15-effect_runtime_sync/runtime_sync_addon.cpp PROPERTIES COMPILE_DEFINITIONS BUILTIN_ADDON)
-if(MSVC)
-  set_source_files_properties(examples/09-depth/generic_depth_addon.cpp PROPERTIES COMPILE_FLAGS /FIreshade.hpp)
-  set_source_files_properties(examples/15-effect_runtime_sync/runtime_sync_addon.cpp PROPERTIES COMPILE_FLAGS /FIreshade.hpp)
-else()
-  set_source_files_properties(examples/09-depth/generic_depth_addon.cpp PROPERTIES COMPILE_FLAGS "-include reshade.hpp")
-  set_source_files_properties(examples/15-effect_runtime_sync/runtime_sync_addon.cpp PROPERTIES COMPILE_FLAGS "-include reshade.hpp")
-endif()
-
-target_include_directories(
-  ReShade
-  PRIVATE
-    res
-    source
-)
+target_include_directories(ReShade PRIVATE res source)
 
 target_compile_definitions(
   ReShade
   PRIVATE
-    RESHADE_GUI
     RESHADE_API_LIBRARY_EXPORT
-    RESHADE_ADDON=2
+    $<$<BOOL:${RESHADE_GUI}>:RESHADE_GUI>
+    RESHADE_ADDON=${RESHADE_ADDON}
     $<$<CXX_COMPILER_ID:MSVC>:RESHADE_LOCALIZATION>
     $<$<CONFIG:Debug>:RESHADE_VERBOSE_LOG>
     _GDI32_
@@ -312,6 +359,7 @@ target_compile_definitions(
     _SILENCE_ALL_CXX17_DEPRECATION_WARNINGS
     $<$<CONFIG:Debug>:_DEBUG>
     $<$<CONFIG:Release>:NDEBUG>
+    $<$<NOT:$<PLATFORM_ID:Windows>>:HWND=void*>
 )
 
 if(MSVC)
@@ -334,16 +382,24 @@ else()
   target_compile_options(
     ReShade
     PRIVATE
-      -DSTDMETHODCALLTYPE=
       -Wno-changes-meaning
       -fPIC
       $<$<CONFIG:Release>:-fno-rtti>
   )
 endif()
 
-target_link_libraries(ReShade PRIVATE ReShadeFX D3D12On7 fpng glad ImGui jxl MinHook OpenVR OpenXR stb utfcpp VMA Windows)
+target_link_libraries(
+  ReShade
+  PRIVATE
+    ReShadeFX fpng glad jxl stb utfcpp VMA
+    $<$<BOOL:${RESHADE_GUI}>:ImGui>
+    $<$<PLATFORM_ID:Windows>:D3D12On7 MinHook OpenVR OpenXR Windows>
+)
 
+
+#
 # ReShade FX
+#
 
 add_library(ReShadeFX STATIC)
 
@@ -363,6 +419,8 @@ target_sources(
       source/effect_symbol_table.hpp
       source/effect_token.hpp
   PRIVATE
+    $<$<PLATFORM_ID:Windows>:source/effect_codegen_dxbc.cpp>
+    $<$<PLATFORM_ID:Windows>:source/effect_codegen_dxil.cpp>
     source/effect_codegen_glsl.cpp
     source/effect_codegen_hlsl.cpp
     source/effect_codegen_spirv.cpp
@@ -374,14 +432,6 @@ target_sources(
     source/effect_symbol_table.cpp
     source/effect_symbol_table_intrinsics.inl
 )
-if(WIN32)
-  target_sources(
-    ReShadeFX 
-    PRIVATE
-      source/effect_codegen_dxbc.cpp
-      source/effect_codegen_dxil.cpp
-  )
-endif()
 
 target_compile_definitions(
   ReShadeFX
