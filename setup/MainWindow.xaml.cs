@@ -31,6 +31,8 @@ namespace ReShade.Setup
 		{
 			InitializeComponent();
 
+			appPage.PathBox.TextChanged += (sender2, e2) => NextButton.IsEnabled = !string.IsNullOrEmpty(appPage.FileName) && Path.GetExtension(appPage.FileName).Equals(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(appPage.FileName);
+
 			var assembly = Assembly.GetExecutingAssembly();
 			var productVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
 			Title = "ReShade Setup v" + productVersion;
@@ -47,9 +49,9 @@ namespace ReShade.Setup
 				ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)0x3000 /* Tls13 */;
 			}
 
+			// Parse command line arguments
 			string[] args = Environment.GetCommandLineArgs().Skip(1).ToArray();
 
-			// Parse command line arguments
 			for (int i = 0; i < args.Length; i++)
 			{
 				if (args[i] == "--headless")
@@ -62,6 +64,12 @@ namespace ReShade.Setup
 				if (args[i] == "--elevated")
 				{
 					isElevated = true;
+					continue;
+				}
+
+				if (args[i] == "--uninstall-layer")
+				{
+					currentOperation = InstallOperation.UninstallLayer;
 					continue;
 				}
 
@@ -140,7 +148,11 @@ namespace ReShade.Setup
 				}
 			}
 
-			if (currentInfo.targetPath != null)
+			if (currentOperation == InstallOperation.UninstallLayer)
+			{
+				RunTaskWithExceptionHandling(InstallStep_UninstallLayer);
+			}
+			else if (currentInfo.targetPath != null)
 			{
 				if (currentOperation == InstallOperation.Finished)
 				{
@@ -167,10 +179,6 @@ namespace ReShade.Setup
 			}
 			else
 			{
-				NextButton.IsEnabled = false;
-
-				appPage.PathBox.TextChanged += (sender2, e2) => NextButton.IsEnabled = !string.IsNullOrEmpty(appPage.FileName) && Path.GetExtension(appPage.FileName).Equals(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(appPage.FileName);
-
 				ResetStatus();
 
 #if RESHADE_ADDON
@@ -398,6 +406,8 @@ namespace ReShade.Setup
 
 		void ResetStatus()
 		{
+			NextButton.IsEnabled = false;
+
 			currentInfo = new InstallInfo();
 			currentOperation = InstallOperation.Install;
 
@@ -517,6 +527,9 @@ namespace ReShade.Setup
 					break;
 				case InstallOperation.Uninstall:
 					startInfo.Arguments += " --state uninstall";
+					break;
+				case InstallOperation.UninstallLayer:
+					startInfo.Arguments += " --uninstall-layer";
 					break;
 			}
 
@@ -1072,48 +1085,6 @@ namespace ReShade.Setup
 					return;
 				}
 
-				try
-				{
-					string commonPathLocal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReShade");
-					string appConfigPath = Path.Combine(commonPath, "ReShadeApps.ini");
-					string appConfigPathLocal = Path.Combine(commonPathLocal, "ReShadeApps.ini");
-
-					// Try to migrate previous ReShade installation
-					if (!File.Exists(appConfigPath) && File.Exists(appConfigPathLocal))
-					{
-						File.Move(appConfigPathLocal, appConfigPath);
-					}
-
-					// Unregister any layers from previous ReShade installations
-					using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Khronos\Vulkan\ExplicitLayers", true))
-					{
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade32", "ReShade32.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade64", "ReShade64.json"), false);
-					}
-					using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Khronos\Vulkan\ImplicitLayers", true))
-					{
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "VkLayer_override.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade32_vk_override_layer.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade64_vk_override_layer.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade32", "ReShade32.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade64", "ReShade64.json"), false);
-					}
-					using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"Software\Khronos\Vulkan\ImplicitLayers", true))
-					{
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade32", "ReShade32.json"), false);
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade64", "ReShade64.json"), false);
-					}
-					using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"Software\Wow6432Node\Khronos\Vulkan\ImplicitLayers", true))
-					{
-						key.DeleteValue(Path.Combine(commonPathLocal, "ReShade32", "ReShade32.json"), false);
-					}
-				}
-				catch (SystemException)
-				{
-					// Ignore errors
-				}
-
 				foreach (string layerModuleName in new[] { "ReShade32", "ReShade64" })
 				{
 					string layerModulePath = Path.Combine(commonPath, layerModuleName + ".dll");
@@ -1172,16 +1143,6 @@ namespace ReShade.Setup
 							return;
 						}
 					}
-				}
-
-				var appConfig = new IniFile(Path.Combine(commonPath, "ReShadeApps.ini"));
-				if (appConfig.GetValue(string.Empty, "Apps", out string[] appKeys) == false || !appKeys.Contains(currentInfo.targetPath))
-				{
-					List<string> appKeysList = appKeys?.ToList() ?? new List<string>();
-					appKeysList.Add(currentInfo.targetPath);
-
-					appConfig.SetValue(string.Empty, "Apps", appKeysList.ToArray());
-					appConfig.SaveFile();
 				}
 			}
 			else
@@ -1337,73 +1298,65 @@ In that event here are some steps you can try to resolve this:
 
 			InstallStep_Finish();
 		}
-		void InstallStep_UninstallReShadeModule()
+		void InstallStep_UninstallLayer()
 		{
-			if (currentInfo.targetApi == Api.Vulkan || currentInfo.targetOpenXR)
+			if (!isElevated)
 			{
-				if (!isElevated)
+				Dispatcher.Invoke(() =>
 				{
-					Dispatcher.Invoke(() =>
+					if (!RestartWithElevatedPrivileges())
 					{
-						if (!RestartWithElevatedPrivileges())
-						{
-							UpdateStatusAndFinish(false, "Failed to acquire elevated privileges to uninstall Vulkan layer.");
-						}
-					});
-					return;
-				}
-
-				var appConfig = new IniFile(Path.Combine(commonPath, "ReShadeApps.ini"));
-				if (appConfig.GetValue(string.Empty, "Apps", out string[] appKeys))
-				{
-					List<string> appKeysList = appKeys.ToList();
-					appKeysList.Remove(currentInfo.targetPath);
-					appConfig.SetValue(string.Empty, "Apps", appKeysList.ToArray());
-
-					if (appKeysList.Count == 0)
-					{
-						try
-						{
-							Directory.Delete(commonPath, true);
-
-							using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Khronos\Vulkan\ImplicitLayers"))
-							{
-								key.DeleteValue(Path.Combine(commonPath, "ReShade32.json"), false);
-								key.DeleteValue(Path.Combine(commonPath, "ReShade64.json"), false);
-							}
-
-							using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Khronos\OpenXR\1\ApiLayers\Implicit"))
-							{
-								key.DeleteValue(Path.Combine(commonPath, "ReShade32_XR.json"), false);
-								key.DeleteValue(Path.Combine(commonPath, "ReShade64_XR.json"), false);
-							}
-
-							if (Environment.Is64BitOperatingSystem)
-							{
-								using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Wow6432Node\Khronos\Vulkan\ImplicitLayers"))
-								{
-									key.DeleteValue(Path.Combine(commonPath, "ReShade32.json"), false);
-								}
-
-								using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Wow6432Node\Khronos\OpenXR\1\ApiLayers\Implicit"))
-								{
-									key.DeleteValue(Path.Combine(commonPath, "ReShade32_XR.json"), false);
-								}
-							}
-						}
-						catch (SystemException ex)
-						{
-							UpdateStatusAndFinish(false, "Failed to delete Vulkan layer manifest:\n" + ex.Message);
-							return;
-						}
+						UpdateStatusAndFinish(false, "Failed to acquire elevated privileges to uninstall Vulkan/OpenXR layer.");
 					}
-					else
-					{
-						appConfig.SaveFile();
-					}
-				}
+				});
+				return;
 			}
 
+			UpdateStatus("Uninstalling Vulkan/OpenXR layer ...");
+
+			try
+			{
+				using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Khronos\Vulkan\ImplicitLayers"))
+				{
+					key.DeleteValue(Path.Combine(commonPath, "ReShade32.json"), false);
+					key.DeleteValue(Path.Combine(commonPath, "ReShade64.json"), false);
+				}
+
+				using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Khronos\OpenXR\1\ApiLayers\Implicit"))
+				{
+					key.DeleteValue(Path.Combine(commonPath, "ReShade32_XR.json"), false);
+					key.DeleteValue(Path.Combine(commonPath, "ReShade64_XR.json"), false);
+				}
+
+				if (Environment.Is64BitOperatingSystem)
+				{
+					using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Wow6432Node\Khronos\Vulkan\ImplicitLayers"))
+					{
+						key.DeleteValue(Path.Combine(commonPath, "ReShade32.json"), false);
+					}
+
+					using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"Software\Wow6432Node\Khronos\OpenXR\1\ApiLayers\Implicit"))
+					{
+						key.DeleteValue(Path.Combine(commonPath, "ReShade32_XR.json"), false);
+					}
+				}
+
+				if (Directory.Exists(commonPath))
+				{
+					Directory.Delete(commonPath, true);
+				}
+			}
+			catch (SystemException ex)
+			{
+				UpdateStatusAndFinish(false, "Failed to uninstall Vulkan/OpenXR layer:\n" + ex.Message +
+					"\n\nMake sure no Vulkan or OpenXR application is still running!");
+				return;
+			}
+
+			UpdateStatusAndFinish(true, "Successfully uninstalled Vulkan/OpenXR layer." + (isHeadless ? string.Empty : "\nClick the \"Finish\" button to exit the setup tool."));
+		}
+		void InstallStep_UninstallReShadeModule()
+		{
 			try
 			{
 				string basePath = Path.GetDirectoryName(currentInfo.configPath);
@@ -1941,6 +1894,21 @@ In that event here are some steps you can try to resolve this:
 
 			Close();
 		}
+		void OnUninstallLayerButtonClick(object sender, RoutedEventArgs e)
+		{
+			if (MessageBox.Show(this, "This removes the Vulkan/OpenXR layer, so ReShade stops working in every Vulkan or OpenXR application it was installed to.\nTheir configuration and effect files are kept, so installing ReShade again restores them.\n\nDo you want to continue?", "Warning", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+			{
+				return;
+			}
+
+			appPage.Cancel();
+			UninstallLayerButton.Visibility = Visibility.Collapsed;
+
+			currentInfo = new InstallInfo();
+			currentOperation = InstallOperation.UninstallLayer;
+
+			RunTaskWithExceptionHandling(InstallStep_UninstallLayer);
+		}
 
 		void OnCurrentPageNavigated(object sender, NavigationEventArgs e)
 		{
@@ -1952,6 +1920,9 @@ In that event here are some steps you can try to resolve this:
 
 			SkipButton.Visibility = isSkippable ? Visibility.Visible : Visibility.Collapsed;
 			CancelButton.Visibility = isSkippable ? Visibility.Collapsed : Visibility.Visible;
+
+			// Only offer to uninstall the Vulkan/OpenXR layer on the initial page, before an application was selected
+			UninstallLayerButton.Visibility = e.Content is SelectAppPage && Directory.Exists(commonPath) ? Visibility.Visible : Visibility.Collapsed;
 
 			BackButton.IsEnabled = isFinished;
 			CancelButton.IsEnabled = !(e.Content is StatusPage);

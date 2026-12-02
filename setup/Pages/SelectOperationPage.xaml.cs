@@ -13,6 +13,7 @@ namespace ReShade.Setup.Pages
 		Update,
 		UpdateWithEffects,
 		Uninstall,
+		UninstallLayer,
 		Finished
 	}
 
