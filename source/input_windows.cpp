@@ -791,27 +791,59 @@ static LRESULT CALLBACK handle_windows_hook(int nCode, WPARAM wParam, LPARAM lPa
 {
 	if ((nCode == HC_ACTION || nCode == HC_NOREMOVE) && !is_blocking_input(nullptr))
 	{
-		const UINT64 global_lookup_key = (static_cast<UINT64>(hook_id) << 32);
-		const UINT64 thread_lookup_key = GetCurrentThreadId() | global_lookup_key;
+		constexpr bool is_low_level_hook = hook_id == WH_KEYBOARD_LL || hook_id == WH_MOUSE_LL;
+
+		// Low-level hooks are always global, while other hooks are only replaced when registered for a specific thread (see 'HookSetWindowsHookExA'), in which case they are called on that thread
+		const UINT64 lookup_key = (is_low_level_hook ? 0 : GetCurrentThreadId()) | (static_cast<UINT64>(hook_id) << 32);
 
 		// Look up original hook function for the current thread and hook type
-		if (const auto it = s_windows_hooks.find(thread_lookup_key);
-			it != s_windows_hooks.end())
+		if (const auto it = s_windows_hooks.find(lookup_key);
+			it != s_windows_hooks.end() && it->second.second != nullptr)
 		{
 			const HOOKPROC orig_hook_proc = it->second.second;
-			// A non-zero result value prevents the system from passing the message to the target window procedure
-			// In that case our 'GetMessage' and 'PeekMessage' hooks will not receive them, so ignore that result and continue with the hook chain instead below
-			if (orig_hook_proc(nCode, wParam, lParam) == 0)
-				return 0;
-		}
 
-		// Alternatively look up global hook function for this hook type (registered for thread ID zero)
-		if (const auto it = s_windows_hooks.find(global_lookup_key);
-			it != s_windows_hooks.end())
-		{
-			const HOOKPROC orig_hook_proc = it->second.second;
-			if (orig_hook_proc(nCode, wParam, lParam) == 0)
+			// A non-zero result value prevents the system from passing the message to the target window procedure
+			const LRESULT result = orig_hook_proc(nCode, wParam, lParam);
+			if (result == 0)
 				return 0;
+
+			// Some applications handle all input in their own hook functions and prevent messages from reaching the window procedure (e.g. Wizardry 8)
+			// In that case our 'GetMessage' and 'PeekMessage' hooks will not receive them, so handle them here directly, but only for hook functions of the application itself, to not also see input that third-party tools intentionally hide
+			if constexpr (!is_low_level_hook)
+			{
+				if (HMODULE hook_module = nullptr;
+					GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(orig_hook_proc), &hook_module) &&
+					hook_module == GetModuleHandleW(nullptr))
+				{
+					MSG details = {};
+					details.time = GetTickCount();
+
+					switch (hook_id)
+					{
+					case WH_KEYBOARD:
+						details.hwnd = GetFocus(); // Hook function is called in the context of the thread retrieving the message, so this is the window receiving the keyboard message
+						details.message = (lParam & 0x80000000) != 0 ? WM_KEYUP : WM_KEYDOWN;
+						details.wParam = wParam;
+						details.lParam = lParam;
+						GetCursorPos(&details.pt);
+						break;
+					case WH_MOUSE:
+						if (const auto mouse_info = reinterpret_cast<const MOUSEHOOKSTRUCTEX *>(lParam))
+						{
+							details.hwnd = mouse_info->hwnd;
+							details.message = static_cast<UINT>(wParam);
+							details.wParam = MAKEWPARAM(0, HIWORD(mouse_info->mouseData));
+							details.pt = mouse_info->pt;
+						}
+						break;
+					}
+
+					if (details.hwnd != nullptr)
+						reshade::input::handle_window_message(&details);
+				}
+			}
+
+			return result;
 		}
 	}
 
@@ -826,9 +858,9 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTAN
 #endif
 
 	HOOKPROC orig_hook_proc = lpfn;
-	const UINT64 thread_lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
+	const UINT64 lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
 
-	if (const auto it = s_windows_hooks.find(thread_lookup_key);
+	if (const auto it = s_windows_hooks.find(lookup_key);
 		it == s_windows_hooks.end() || it->second.first == nullptr)
 	{
 		switch (idHook)
@@ -867,7 +899,7 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTAN
 		reshade::log::message(reshade::log::level::info, "Windows hook function of type %d registered for thread %lu.", idHook, dwThreadId);
 #endif
 
-		s_windows_hooks[thread_lookup_key] = std::make_pair(result, orig_hook_proc);
+		s_windows_hooks[lookup_key] = std::make_pair(result, orig_hook_proc);
 	}
 
 	return result;
@@ -879,9 +911,9 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTAN
 #endif
 
 	HOOKPROC orig_hook_proc = lpfn;
-	const UINT64 thread_lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
+	const UINT64 lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
 
-	if (const auto it = s_windows_hooks.find(thread_lookup_key);
+	if (const auto it = s_windows_hooks.find(lookup_key);
 		it == s_windows_hooks.end() || it->second.first == nullptr)
 	{
 		switch (idHook)
@@ -920,7 +952,7 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTAN
 		reshade::log::message(reshade::log::level::info, "Windows hook function of type %d registered for thread %lu.", idHook, dwThreadId);
 #endif
 
-		s_windows_hooks[thread_lookup_key] = std::make_pair(result, orig_hook_proc);
+		s_windows_hooks[lookup_key] = std::make_pair(result, orig_hook_proc);
 	}
 
 	return result;
