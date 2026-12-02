@@ -13,6 +13,7 @@
 #endif
 #include "lockfree_linear_map.hpp"
 #include "version.h"
+#include <vector>
 #include <cstring> // std::strncmp, std::strncpy
 #include <algorithm> // std::find_if
 

@@ -16,6 +16,7 @@
 #include "addon_manager.hpp"
 #endif
 #include "lockfree_linear_map.hpp"
+#include <vector>
 #include <cstring> // std::strcmp, std::strncmp
 #include <algorithm> // std::find_if, std::min
 
