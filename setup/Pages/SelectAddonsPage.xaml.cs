@@ -91,7 +91,7 @@ namespace ReShade.Setup.Pages
 		public IEnumerable<Addon> SelectedItems => Items.Where(x => x.Selected);
 		public ObservableCollection<Addon> Items { get; } = new ObservableCollection<Addon>();
 
-		private void OnSortByChanged(object sender, SelectionChangedEventArgs e)
+		void OnSortByChanged(object sender, SelectionChangedEventArgs e)
 		{
 			var view = CollectionViewSource.GetDefaultView(Items);
 			view.SortDescriptions.Clear();
@@ -108,7 +108,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
+		void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
 		{
 			try
 			{

@@ -75,10 +75,6 @@ namespace ReShade.Setup.Utilities
 				throw new InvalidOperationException();
 			}
 
-			SaveFile(filePath);
-		}
-		public void SaveFile(string path)
-		{
 			var text = new StringBuilder();
 
 			foreach (var section in sections)
@@ -98,7 +94,7 @@ namespace ReShade.Setup.Utilities
 
 			text.AppendLine();
 
-			File.WriteAllText(path, text.ToString(), Encoding.UTF8);
+			File.WriteAllText(filePath, text.ToString(), Encoding.UTF8);
 		}
 
 		public bool HasValue(string section)
@@ -134,38 +130,6 @@ namespace ReShade.Setup.Utilities
 			}
 
 			sectionData[key] = value ?? new string[] { };
-		}
-
-		public void RenameValue(string section, string key, string newKey)
-		{
-			var value = GetString(section, key);
-			if (value != null)
-			{
-				SetValue(section, newKey, value);
-				RemoveValue(section, key);
-			}
-		}
-		public void RenameValue(string section, string key, string newSection, string newKey)
-		{
-			var value = GetString(section, key);
-			if (value != null)
-			{
-				SetValue(newSection, newKey, value);
-				RemoveValue(section, key);
-			}
-		}
-
-		public void RemoveValue(string section, string key)
-		{
-			if (sections.TryGetValue(section, out var sectionData))
-			{
-				sectionData.Remove(key);
-
-				if (sectionData.Count == 0)
-				{
-					sections.Remove(section);
-				}
-			}
 		}
 
 		public string GetString(string section, string key, string defaultValue = null)

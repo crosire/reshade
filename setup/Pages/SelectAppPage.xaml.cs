@@ -22,27 +22,13 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Xml;
 using Microsoft.Win32;
+using ReShade.Setup.Utilities;
 
 static class StringExtensionMethods
 {
 	public static bool ContainsIgnoreCase(this string s, string value)
 	{
 		return s.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
-	}
-}
-
-static class HashSetExtensionMethods
-{
-	public static T Dequeue<T>(this HashSet<T> items)
-	{
-		if (items.Count == 0)
-		{
-			throw new InvalidOperationException();
-		}
-
-		var item = items.First();
-		items.Remove(item);
-		return item;
 	}
 }
 
@@ -77,6 +63,8 @@ namespace ReShade.Setup.Pages
 				using (var ico = System.Drawing.Icon.ExtractAssociatedIcon(path))
 				{
 					Icon = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+					// Freeze so that the icon can be used on a thread other than the one that created it
+					Icon.Freeze();
 				}
 
 				LastAccess = File.GetLastAccessTime(path).ToString("s");
@@ -103,294 +91,42 @@ namespace ReShade.Setup.Pages
 
 			UpdateThread = new Thread(() =>
 			{
-				var files = new List<string>();
-#if !RESHADE_SETUP_USE_MUI_CACHE
-				var searchPaths = new HashSet<string>();
+				var paths = new[] { GetSteamExecutables(), GetOriginExecutables(), GetEpicGamesExecutables(), GetGogGalaxyExecutables() };
+				var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-				// Add Steam install locations
-				try
+				foreach (string path in paths.SelectMany(path => path))
 				{
-					string steamInstallPath = Registry.LocalMachine.OpenSubKey(@"Software\Wow6432Node\Valve\Steam")?.GetValue("InstallPath") as string;
-					if (!string.IsNullOrEmpty(steamInstallPath) && Directory.Exists(steamInstallPath))
+					if (SuspendUpdateThread)
 					{
-						searchPaths.Add(Path.Combine(steamInstallPath, "steamapps", "common"));
-
-						string steamConfig = File.ReadAllText(Path.Combine(steamInstallPath, "config", "libraryfolders.vdf"));
-						foreach (Match match in new Regex("\"path\"\\s+\"(.+)\"").Matches(steamConfig))
-						{
-							searchPaths.Add(Path.Combine(match.Groups[1].Value.Replace("\\\\", "\\"), "steamapps", "common"));
-						}
-					}
-				}
-				catch { }
-
-				// Add Origin install locations
-				try
-				{
-					string originConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Origin", "local.xml");
-					if (File.Exists(originConfigPath))
-					{
-						var originConfig = new XmlDocument();
-						originConfig.Load(originConfigPath);
-
-						foreach (string searchPath in originConfig["Settings"].ChildNodes.Cast<XmlNode>()
-							.Where(x => x.Attributes["key"].Value == "DownloadInPlaceDir")
-							.Select(x => x.Attributes["value"].Value))
-						{
-							// Avoid adding short paths to the search paths so not to scan the entire drive
-							if (searchPath.Length > 25)
-							{
-								searchPaths.Add(searchPath);
-							}
-						}
-					}
-				}
-				catch { }
-
-				// Add EA Desktop install locations
-				try
-				{
-					string eaDesktopConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Electronic Arts", "EA Desktop");
-					if (Directory.Exists(eaDesktopConfigPath))
-					{
-						foreach (string userConfigPath in Directory.EnumerateFiles(eaDesktopConfigPath, "user_*.ini"))
-						{
-							var userConfig = new Utilities.IniFile(userConfigPath);
-							var searchPath = userConfig.GetString(string.Empty, "user.downloadinplacedir");
-
-							if (!string.IsNullOrEmpty(searchPath) && Directory.Exists(searchPath))
-							{
-								if (searchPath.Last() == Path.DirectorySeparatorChar)
-								{
-									searchPath = searchPath.Remove(searchPath.Length - 1);
-								}
-
-								searchPaths.Add(searchPath);
-							}
-						}
-					}
-				}
-				catch { }
-
-				// Add Epic Games Launcher install location
-				try
-				{
-					string epicGamesConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EpicGamesLauncher", "Saved", "Config", "WindowsEditor", "GameUserSettings.ini");
-					if (File.Exists(epicGamesConfigPath))
-					{
-						var epicGamesConfig = new Utilities.IniFile(epicGamesConfigPath);
-						var searchPath = epicGamesConfig.GetString("Launcher", "DefaultAppInstallLocation");
-
-						if (!string.IsNullOrEmpty(searchPath) && Directory.Exists(searchPath))
-						{
-							searchPaths.Add(searchPath);
-						}
-					}
-				}
-				catch { }
-
-				// Add GOG Galaxy install locations
-				try
-				{
-					var gogGamesKey = Registry.LocalMachine.OpenSubKey(@"Software\Wow6432Node\GOG.com\Games");
-					if (gogGamesKey != null)
-					{
-						foreach (var gogGame in gogGamesKey.GetSubKeyNames())
-						{
-							string gameDir = gogGamesKey.OpenSubKey(gogGame)?.GetValue("path") as string;
-							if (!string.IsNullOrEmpty(gameDir) && Directory.Exists(gameDir))
-							{
-								searchPaths.Add(gameDir);
-							}
-						}
-					}
-				}
-				catch { }
-#else
-				foreach (var name in new string[] {
-					"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache",
-					"Software\\Microsoft\\Windows\\ShellNoRoam\\MUICache",
-					"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Compatibility Assistant\\Persisted",
-					"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Compatibility Assistant\\Store" })
-				{
-					try
-					{
-						string[] values = Registry.CurrentUser.OpenSubKey(name)?.GetValueNames();
-						if (values != null)
-						{
-							files.AddRange(values);
-						}
-					}
-					catch
-					{
-						// Ignore permission errors
-						continue;
-					}
-				}
-#endif
-
-				const int SPLIT_SIZE = 50;
-
-#if !RESHADE_SETUP_USE_MUI_CACHE
-				while (searchPaths.Count != 0)
-				{
-					string searchPath = searchPaths.Dequeue();
-
-					if (searchPath.Last() != Path.DirectorySeparatorChar)
-					{
-						searchPath += Path.DirectorySeparatorChar;
+						SuspendUpdateThreadEvent.WaitOne();
 					}
 
-					// Ignore certain folders that are unlikely to contain useful executables
-					if (searchPath.ContainsIgnoreCase("docs") ||
-						searchPath.ContainsIgnoreCase("cache") ||
-						searchPath.ContainsIgnoreCase("support") ||
-						searchPath.Contains("Data") || // AppData, ProgramData, _Data
-						searchPath.Contains("_CommonRedist") ||
-						searchPath.Contains("__Installer") ||
-						searchPath.Contains("\\$") ||
-						searchPath.Contains("\\.") ||
-						searchPath.Contains("\\Windows") ||
-						searchPath.Contains("\\System Volume Information") ||
-						searchPath.ContainsIgnoreCase("java") ||
-						searchPath.ContainsIgnoreCase("steamvr") ||
-						searchPath.Contains("\\Portal\\bin") ||
-						searchPath.Contains("DotNet") ||
-						searchPath.Contains("\\lib\\"))
-					{
-						continue;
-					}
+					App item;
 
 					try
 					{
-						if (searchPath != Path.GetPathRoot(searchPath))
+						string fullPath = Path.GetFullPath(path);
+
+						// Launcher records may refer to games that were moved or deleted since
+						if (!seenPaths.Add(fullPath) || !File.Exists(fullPath))
 						{
-							// Ignore hidden directories and symlinks
-							var attributes = File.GetAttributes(searchPath);
-							if (attributes.HasFlag(FileAttributes.Hidden) || attributes.HasFlag(FileAttributes.ReparsePoint))
-							{
-								continue;
-							}
+							continue;
 						}
 
-						files = Directory.GetFiles(searchPath, "*.exe", SearchOption.TopDirectoryOnly).ToList();
+						// Reading the version info and icon is the expensive part, so do it here rather than on the UI thread
+						item = new App(fullPath, FileVersionInfo.GetVersionInfo(fullPath));
 					}
 					catch
 					{
-						// Skip permission errors
+						// Skip invalid paths and files that cannot be accessed
 						continue;
 					}
-#endif
 
-					for (int offset = 0; offset < files.Count; offset += SPLIT_SIZE)
-					{
-						if (SuspendUpdateThread)
-						{
-							SuspendUpdateThreadEvent.WaitOne();
-						}
+					Dispatcher.Invoke(() => Items.Add(item), DispatcherPriority.Background);
 
-						var items = new KeyValuePair<string, FileVersionInfo>[SPLIT_SIZE];
-
-						for (int i = 0; i < Math.Min(SPLIT_SIZE, files.Count - offset); ++i)
-						{
-							string path = files[offset + i];
-
-							if (!Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
-							{
-								continue;
-							}
-
-							// Exclude common installer, support and launcher executables
-							if (path.ContainsIgnoreCase("activation") ||
-								path.ContainsIgnoreCase("apputil") ||
-								path.ContainsIgnoreCase("autorun") ||
-								path.ContainsIgnoreCase("benchmark") ||
-								path.ContainsIgnoreCase("cefprocess") ||
-								path.ContainsIgnoreCase("compile") ||
-								path.ContainsIgnoreCase("compress") ||
-								path.ContainsIgnoreCase("config") ||
-								path.ContainsIgnoreCase("console") ||
-								path.ContainsIgnoreCase("convert") ||
-								path.ContainsIgnoreCase("crash") ||
-								path.ContainsIgnoreCase("dotnetfx") ||
-								path.ContainsIgnoreCase("diagnostics") ||
-								path.ContainsIgnoreCase("download") ||
-								path.ContainsIgnoreCase("error") ||
-								path.ContainsIgnoreCase("handler") ||
-								path.ContainsIgnoreCase("helper") ||
-								path.ContainsIgnoreCase("inject") ||
-								path.ContainsIgnoreCase("install") ||
-								path.ContainsIgnoreCase("launch") ||
-								path.ContainsIgnoreCase("openvr") ||
-								path.ContainsIgnoreCase("overlay") ||
-								path.ContainsIgnoreCase("patch") ||
-								path.ContainsIgnoreCase("plugin") ||
-								path.ContainsIgnoreCase("redis") ||
-								path.ContainsIgnoreCase("register") ||
-								path.ContainsIgnoreCase("report") ||
-								path.ContainsIgnoreCase("server") ||
-								path.ContainsIgnoreCase("service") ||
-								path.ContainsIgnoreCase("setup") ||
-								path.ContainsIgnoreCase("steamvr") ||
-								path.ContainsIgnoreCase("subprocess") ||
-								path.ContainsIgnoreCase("support") ||
-								path.ContainsIgnoreCase("tool") ||
-								path.ContainsIgnoreCase("unins") ||
-								path.ContainsIgnoreCase("update") ||
-								path.ContainsIgnoreCase("util") ||
-								path.ContainsIgnoreCase("validate") ||
-								path.ContainsIgnoreCase("wallpaper") ||
-								path.ContainsIgnoreCase("webengine") ||
-								path.ContainsIgnoreCase("webview") ||
-								path.Contains("7za") ||
-								path.Contains("createdump") ||
-								path.Contains("crs-") ||
-								path.Contains("fossilize") ||
-								path.Contains("fxc") ||
-								path.Contains("Rpt") || // CrashRpt, SndRpt
-								path.Contains("svc") ||
-								path.Contains("SystemSoftware") ||
-								path.Contains("TagesClient"))
-							{
-								continue;
-							}
-
-							items[i] = new KeyValuePair<string, FileVersionInfo>(path, FileVersionInfo.GetVersionInfo(path));
-						}
-
-						Dispatcher.Invoke(new Action<KeyValuePair<string, FileVersionInfo>[]>(arg =>
-						{
-							foreach (var item in arg)
-							{
-								if (string.IsNullOrEmpty(item.Key) || Items.Any(x => x.Path == item.Key))
-								{
-									continue;
-								}
-
-								Items.Add(new App(item.Key, item.Value));
-							}
-						}), DispatcherPriority.Background, items);
-
-						// Give back control to the OS
-						Thread.Sleep(5);
-					}
-
-#if !RESHADE_SETUP_USE_MUI_CACHE
-					try
-					{
-						// Continue searching in sub-directories
-						foreach (var path in Directory.GetDirectories(searchPath))
-						{
-							searchPaths.Add(path);
-						}
-					}
-					catch
-					{
-						// Skip permission errors
-						continue;
-					}
+					// Give back control to the OS
+					Thread.Sleep(5);
 				}
-#endif
 			});
 
 			UpdateThread.IsBackground = true;
@@ -409,12 +145,398 @@ namespace ReShade.Setup.Pages
 			set => PathBox.Text = value;
 		}
 
+		/// <summary>
+		/// Steam keeps a manifest per installed game in the "steamapps" directory of each library, which names the directory the game is installed to.
+		/// </summary>
+		static IEnumerable<string> GetSteamExecutables()
+		{
+			var libraryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+			try
+			{
+				RegistryKey steamKey = Registry.LocalMachine.OpenSubKey(Environment.Is64BitOperatingSystem ? @"Software\Wow6432Node\Valve\Steam" : @"Software\Valve\Steam");
+				string steamInstallPath = steamKey?.GetValue("InstallPath") as string;
+				if (string.IsNullOrEmpty(steamInstallPath) || !Directory.Exists(steamInstallPath))
+				{
+					yield break;
+				}
+
+				libraryPaths.Add(steamInstallPath);
+
+				string libraryConfig = File.ReadAllText(Path.Combine(steamInstallPath, "config", "libraryfolders.vdf"));
+				foreach (Match match in new Regex("\"path\"\\s+\"(.+?)\"").Matches(libraryConfig))
+				{
+					libraryPaths.Add(match.Groups[1].Value.Replace("\\\\", "\\"));
+				}
+			}
+			catch
+			{
+				// Continue with the libraries found so far
+			}
+
+			var installDirRegex = new Regex("\"installdir\"\\s+\"(.+?)\"", RegexOptions.IgnoreCase);
+
+			foreach (string libraryPath in libraryPaths)
+			{
+				string steamAppsPath;
+				string[] manifestPaths;
+
+				try
+				{
+					steamAppsPath = Path.Combine(libraryPath, "steamapps");
+					manifestPaths = Directory.GetFiles(steamAppsPath, "appmanifest_*.acf");
+				}
+				catch
+				{
+					// Skip libraries that no longer exist or cannot be accessed
+					continue;
+				}
+
+				foreach (string manifestPath in manifestPaths)
+				{
+					string installPath;
+
+					try
+					{
+						Match match = installDirRegex.Match(File.ReadAllText(manifestPath));
+						if (!match.Success)
+						{
+							continue;
+						}
+
+						installPath = Path.Combine(steamAppsPath, "common", match.Groups[1].Value.Replace("\\\\", "\\"));
+					}
+					catch
+					{
+						// Skip manifests that cannot be read or contain invalid paths
+						continue;
+					}
+
+					foreach (string path in EnumerateExecutablesInDirectory(installPath))
+					{
+						yield return path;
+					}
+				}
+			}
+		}
+
+		/// <summary>
+		/// The EA app (and Origin before it) installs games into subdirectories of a configurable library directory.
+		/// </summary>
+		static IEnumerable<string> GetOriginExecutables()
+		{
+			var libraryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+			// Origin
+			try
+			{
+				string originConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Origin", "local.xml");
+				if (File.Exists(originConfigPath))
+				{
+					var originConfig = new XmlDocument();
+					originConfig.Load(originConfigPath);
+
+					XmlElement settings = originConfig["Settings"];
+					if (settings != null)
+					{
+						foreach (XmlNode node in settings.ChildNodes)
+						{
+							if (node.Attributes?["key"]?.Value == "DownloadInPlaceDir" && node.Attributes["value"] != null)
+							{
+								libraryPaths.Add(node.Attributes["value"].Value.TrimEnd(Path.DirectorySeparatorChar));
+							}
+						}
+					}
+				}
+			}
+			catch
+			{
+				// Ignore a missing or invalid Origin configuration
+			}
+
+			// EA app
+			try
+			{
+				string eaDesktopConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Electronic Arts", "EA Desktop");
+				if (Directory.Exists(eaDesktopConfigPath))
+				{
+					foreach (string userConfigPath in Directory.GetFiles(eaDesktopConfigPath, "user_*.ini"))
+					{
+						string libraryPath = new IniFile(userConfigPath).GetString(string.Empty, "user.downloadinplacedir");
+						if (!string.IsNullOrEmpty(libraryPath))
+						{
+							libraryPaths.Add(libraryPath.TrimEnd(Path.DirectorySeparatorChar));
+						}
+					}
+				}
+			}
+			catch
+			{
+				// Ignore a missing or invalid EA app configuration
+			}
+
+			foreach (string libraryPath in libraryPaths)
+			{
+				if (!Directory.Exists(libraryPath) || Path.GetPathRoot(libraryPath).TrimEnd(Path.DirectorySeparatorChar) == libraryPath)
+				{
+					// Avoid scanning an entire drive
+					continue;
+				}
+
+				foreach (string path in EnumerateExecutablesInDirectory(libraryPath))
+				{
+					yield return path;
+				}
+			}
+		}
+
+		/// <summary>
+		/// The Epic Games Launcher keeps a JSON manifest per installed game in "%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests".
+		/// </summary>
+		static IEnumerable<string> GetEpicGamesExecutables()
+		{
+			string GetJsonString(string json, string key)
+			{
+				Match match = new Regex("\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").Match(json);
+				if (!match.Success)
+				{
+					return null;
+				}
+
+				// Unescape the JSON string (only the escapes that can appear in paths are handled)
+				return Regex.Replace(match.Groups[1].Value, @"\\(u[0-9a-fA-F]{4}|.)", escape =>
+				{
+					string value = escape.Groups[1].Value;
+					return value.Length == 5 ? ((char)Convert.ToInt32(value.Substring(1), 16)).ToString() : value;
+				});
+			}
+
+			string[] manifestPaths;
+
+			try
+			{
+				string manifestsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic", "EpicGamesLauncher", "Data", "Manifests");
+				manifestPaths = Directory.GetFiles(manifestsPath, "*.item");
+			}
+			catch
+			{
+				// The Epic Games Launcher is not installed
+				yield break;
+			}
+
+			foreach (string manifestPath in manifestPaths)
+			{
+				string path;
+
+				try
+				{
+					string manifest = File.ReadAllText(manifestPath);
+
+					string installLocation = GetJsonString(manifest, "InstallLocation");
+					string launchExecutable = GetJsonString(manifest, "LaunchExecutable");
+					if (string.IsNullOrEmpty(installLocation) || string.IsNullOrEmpty(launchExecutable))
+					{
+						continue;
+					}
+
+					path = Path.Combine(installLocation, launchExecutable);
+				}
+				catch
+				{
+					// Skip manifests that cannot be read or contain invalid paths
+					continue;
+				}
+
+				yield return path;
+			}
+		}
+
+		/// <summary>
+		/// GOG Galaxy registers each installed game in "HKLM\Software\GOG.com\Games\[id]", including the path to its executable.
+		/// </summary>
+		static IEnumerable<string> GetGogGalaxyExecutables()
+		{
+			RegistryKey gogGamesKey = null;
+			string[] gogGameNames = null;
+
+			try
+			{
+				gogGamesKey = Registry.LocalMachine.OpenSubKey(Environment.Is64BitOperatingSystem ? @"Software\Wow6432Node\GOG.com\Games" : @"Software\GOG.com\Games");
+				gogGameNames = gogGamesKey?.GetSubKeyNames();
+			}
+			catch
+			{
+				// Ignore registry access errors
+			}
+
+			if (gogGamesKey == null || gogGameNames == null)
+			{
+				yield break;
+			}
+
+			using (gogGamesKey)
+			{
+				foreach (string gogGameName in gogGameNames)
+				{
+					string path = null;
+
+					try
+					{
+						using (RegistryKey gogGameKey = gogGamesKey.OpenSubKey(gogGameName))
+						{
+							path = gogGameKey?.GetValue("exe") as string;
+						}
+					}
+					catch
+					{
+						// Skip games whose registry key cannot be read
+					}
+
+					if (!string.IsNullOrEmpty(path))
+					{
+						yield return path;
+					}
+				}
+			}
+		}
+
+		static IEnumerable<string> EnumerateExecutablesInDirectory(string rootDirectory)
+		{
+			var directories = new Queue<string>();
+			directories.Enqueue(rootDirectory);
+
+			while (directories.Count != 0)
+			{
+				string directory = directories.Dequeue();
+				string[] files;
+
+				try
+				{
+					// Ignore hidden directories and symlinks
+					FileAttributes attributes = File.GetAttributes(directory);
+					if (attributes.HasFlag(FileAttributes.Hidden) || attributes.HasFlag(FileAttributes.ReparsePoint))
+					{
+						continue;
+					}
+
+					files = Directory.GetFiles(directory, "*.exe");
+
+					foreach (string subdirectory in Directory.EnumerateDirectories(directory))
+					{
+						if (IsUnlikelyGameDirectory(subdirectory))
+						{
+							continue;
+						}
+
+						directories.Enqueue(subdirectory);
+					}
+				}
+				catch
+				{
+					// Skip directories that cannot be accessed
+					continue;
+				}
+
+				foreach (string path in files)
+				{
+					if (IsUnlikelyGame(path))
+					{
+						continue;
+					}
+
+					yield return path;
+				}
+			}
+		}
+
+		static bool IsUnlikelyGame(string path)
+		{
+			// Exclude common installer, support and launcher executables
+			return !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
+				path.ContainsIgnoreCase("activation") ||
+				path.ContainsIgnoreCase("apputil") ||
+				path.ContainsIgnoreCase("autorun") ||
+				path.ContainsIgnoreCase("benchmark") ||
+				path.ContainsIgnoreCase("cefprocess") ||
+				path.ContainsIgnoreCase("compile") ||
+				path.ContainsIgnoreCase("compress") ||
+				path.ContainsIgnoreCase("config") ||
+				path.ContainsIgnoreCase("console") ||
+				path.ContainsIgnoreCase("convert") ||
+				path.ContainsIgnoreCase("crash") ||
+				path.ContainsIgnoreCase("dotnetfx") ||
+				path.ContainsIgnoreCase("diagnostics") ||
+				path.ContainsIgnoreCase("download") ||
+				path.ContainsIgnoreCase("error") ||
+				path.ContainsIgnoreCase("handler") ||
+				path.ContainsIgnoreCase("helper") ||
+				path.ContainsIgnoreCase("inject") ||
+				path.ContainsIgnoreCase("install") ||
+				path.ContainsIgnoreCase("launch") ||
+				path.ContainsIgnoreCase("openvr") ||
+				path.ContainsIgnoreCase("overlay") ||
+				path.ContainsIgnoreCase("patch") ||
+				path.ContainsIgnoreCase("plugin") ||
+				path.ContainsIgnoreCase("redis") ||
+				path.ContainsIgnoreCase("register") ||
+				path.ContainsIgnoreCase("report") ||
+				path.ContainsIgnoreCase("server") ||
+				path.ContainsIgnoreCase("service") ||
+				path.ContainsIgnoreCase("setup") ||
+				path.ContainsIgnoreCase("steamvr") ||
+				path.ContainsIgnoreCase("subprocess") ||
+				path.ContainsIgnoreCase("support") ||
+				path.ContainsIgnoreCase("tool") ||
+				path.ContainsIgnoreCase("unins") ||
+				path.ContainsIgnoreCase("update") ||
+				path.ContainsIgnoreCase("util") ||
+				path.ContainsIgnoreCase("validate") ||
+				path.ContainsIgnoreCase("wallpaper") ||
+				path.ContainsIgnoreCase("webengine") ||
+				path.ContainsIgnoreCase("webview") ||
+				path.Contains("7za") ||
+				path.Contains("createdump") ||
+				path.Contains("crs-") ||
+				path.Contains("fossilize") ||
+				path.Contains("fxc") ||
+				path.Contains("Rpt") || // CrashRpt, SndRpt
+				path.Contains("svc") ||
+				path.Contains("SystemSoftware") ||
+				path.Contains("TagesClient");
+		}
+
+		static bool IsUnlikelyGameDirectory(string searchPath)
+		{
+			// Expects a full path, with a trailing separator so that patterns like "\lib\" also match the last directory
+			if (!searchPath.EndsWith(Path.DirectorySeparatorChar.ToString()))
+			{
+				searchPath += Path.DirectorySeparatorChar;
+			}
+
+			return
+				searchPath.ContainsIgnoreCase("docs") ||
+				searchPath.ContainsIgnoreCase("cache") ||
+				searchPath.ContainsIgnoreCase("support") ||
+				searchPath.Contains("Data") || // AppData, ProgramData, _Data
+				searchPath.Contains("_CommonRedist") ||
+				searchPath.Contains("__Installer") ||
+				searchPath.Contains("\\$") ||
+				searchPath.Contains("\\.") ||
+				searchPath.Contains("\\Windows") ||
+				searchPath.Contains("\\System Volume Information") ||
+				searchPath.ContainsIgnoreCase("java") ||
+				searchPath.ContainsIgnoreCase("steamvr") ||
+				searchPath.Contains("\\Portal\\bin") ||
+				searchPath.Contains("DotNet") ||
+				searchPath.Contains("\\lib\\");
+		}
+
 		public void Cancel()
 		{
 			UpdateThread.Abort();
 		}
 
-		private void OnBrowseClick(object sender, RoutedEventArgs e)
+		void OnBrowseClick(object sender, RoutedEventArgs e)
 		{
 			SuspendUpdateThread = true;
 
@@ -441,12 +563,12 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnPathGotFocus(object sender, RoutedEventArgs e)
+		void OnPathGotFocus(object sender, RoutedEventArgs e)
 		{
 			Dispatcher.BeginInvoke(new Action(PathBox.SelectAll));
 		}
 
-		private void OnPathTextChanged(object sender, TextChangedEventArgs e)
+		void OnPathTextChanged(object sender, TextChangedEventArgs e)
 		{
 			if (IgnorePathBoxChanged)
 			{
@@ -474,7 +596,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnSortByChanged(object sender, SelectionChangedEventArgs e)
+		void OnSortByChanged(object sender, SelectionChangedEventArgs e)
 		{
 			var view = CollectionViewSource.GetDefaultView(Items);
 
@@ -502,7 +624,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+		void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
 		{
 			if (ItemsListBox.SelectedItem is App item)
 			{

@@ -68,7 +68,7 @@ namespace ReShade.Setup.Pages
 			set => ApiOpenXR.IsChecked = value;
 		}
 
-		private void OnHyperlinkNavigate(object sender, RequestNavigateEventArgs e)
+		void OnHyperlinkNavigate(object sender, RequestNavigateEventArgs e)
 		{
 			Process.Start(e.Uri.ToString());
 			e.Handled = true;

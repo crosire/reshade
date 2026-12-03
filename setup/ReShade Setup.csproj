@@ -72,7 +72,6 @@
       <DependentUpon>App.xaml</DependentUpon>
     </Compile>
     <Compile Include="Utilities\DWM.cs" />
-    <Compile Include="Utilities\FileOpenDialog.cs" />
     <Compile Include="Utilities\IniFile.cs" />
     <Compile Include="Utilities\PEInfo.cs" />
     <Page Include="Pages\SelectAddonsPage.xaml">

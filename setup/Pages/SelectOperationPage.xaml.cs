@@ -43,12 +43,6 @@ namespace ReShade.Setup.Pages
 
 				return InstallOperation.Install;
 			}
-			set
-			{
-				UpdateButton.IsChecked = value == InstallOperation.Update;
-				ModifyButton.IsChecked = value == InstallOperation.UpdateWithEffects;
-				UninstallButton.IsChecked = value == InstallOperation.Uninstall;
-			}
 		}
 	}
 }

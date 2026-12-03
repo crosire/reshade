@@ -198,7 +198,28 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnCheckAllClick(object sender, RoutedEventArgs e)
+		static T GetVisualTreeChild<T>(DependencyObject element) where T : DependencyObject
+		{
+			if (element.GetType() == typeof(T))
+			{
+				return (T)element;
+			}
+			if (element is FrameworkElement frameworkElement)
+			{
+				frameworkElement.ApplyTemplate();
+			}
+			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+			{
+				var foundElement = GetVisualTreeChild<T>(VisualTreeHelper.GetChild(element, i));
+				if (foundElement != null)
+				{
+					return foundElement;
+				}
+			}
+			return null;
+		}
+
+		void OnCheckAllClick(object sender, RoutedEventArgs e)
 		{
 			if (Items.Count == 0)
 			{
@@ -226,7 +247,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnSortByChanged(object sender, SelectionChangedEventArgs e)
+		void OnSortByChanged(object sender, SelectionChangedEventArgs e)
 		{
 			var view = CollectionViewSource.GetDefaultView(Items);
 			view.SortDescriptions.Clear();
@@ -243,7 +264,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnBrowsePresetClick(object sender, RoutedEventArgs e)
+		void OnBrowsePresetClick(object sender, RoutedEventArgs e)
 		{
 			var dlg = new OpenFileDialog
 			{
@@ -260,7 +281,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
+		void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
 		{
 			try
 			{
@@ -273,28 +294,7 @@ namespace ReShade.Setup.Pages
 			}
 		}
 
-		private static T GetVisualTreeChild<T>(DependencyObject element) where T : DependencyObject
-		{
-			if (element.GetType() == typeof(T))
-			{
-				return (T)element;
-			}
-			if (element is FrameworkElement frameworkElement)
-			{
-				frameworkElement.ApplyTemplate();
-			}
-			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-			{
-				var foundElement = GetVisualTreeChild<T>(VisualTreeHelper.GetChild(element, i));
-				if (foundElement != null)
-				{
-					return foundElement;
-				}
-			}
-			return null;
-		}
-
-		private void OnEffectFileListBoxPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+		void OnEffectFileListBoxPreviewMouseWheel(object sender, MouseWheelEventArgs e)
 		{
 			if (e.Handled)
 			{

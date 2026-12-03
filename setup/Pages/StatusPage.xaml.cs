@@ -36,7 +36,7 @@ namespace ReShade.Setup.Pages
 			ProgressText.Text = message;
 		}
 
-		private void OnPatreonButtonClick(object sender, RoutedEventArgs e)
+		void OnPatreonButtonClick(object sender, RoutedEventArgs e)
 		{
 			Process.Start("https://patreon.com/crosire");
 		}

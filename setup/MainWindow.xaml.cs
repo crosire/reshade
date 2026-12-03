@@ -193,6 +193,9 @@ namespace ReShade.Setup
 		readonly bool isElevated = WindowsIdentity.GetCurrent().Owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
 		static readonly string commonPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReShade");
 
+		// Proxy DLL names ReShade can be installed as, which are checked for conflicting installations
+		static readonly string[] moduleNames = { "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "opengl32.dll" };
+
 		IniFile compatibilityIni;
 
 		readonly StatusPage status = new StatusPage();
@@ -212,10 +215,8 @@ namespace ReShade.Setup
 
 		static void MoveFiles(string sourcePath, string targetPath)
 		{
-			if (Directory.Exists(targetPath) == false)
-			{
-				Directory.CreateDirectory(targetPath);
-			}
+			// Does nothing if the directory already exists
+			Directory.CreateDirectory(targetPath);
 
 			foreach (string source in Directory.EnumerateFiles(sourcePath))
 			{
@@ -242,7 +243,7 @@ namespace ReShade.Setup
 		{
 			try
 			{
-				File.Create(Path.Combine(targetPath, Path.GetRandomFileName()), 1, FileOptions.DeleteOnClose);
+				File.Create(Path.Combine(targetPath, Path.GetRandomFileName()), 1, FileOptions.DeleteOnClose).Dispose();
 				return true;
 			}
 			catch
@@ -260,6 +261,23 @@ namespace ReShade.Setup
 				FileSecurity access = File.GetAccessControl(targetPath);
 				access.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.Modify, AccessControlType.Allow));
 				File.SetAccessControl(targetPath, access);
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+		static bool IsValidPath(string path)
+		{
+			if (string.IsNullOrEmpty(path) || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || path.IndexOf('*') >= 0)
+			{
+				return false;
+			}
+
+			try
+			{
+				Path.GetFullPath(path);
 				return true;
 			}
 			catch
@@ -297,26 +315,8 @@ namespace ReShade.Setup
 				return;
 			}
 
-			// Filter out invalid search paths (and those with remaining wildcards that were not handled above)
-			var validSearchPaths = searchPaths.Where(searchPath =>
-				{
-					if (searchPath.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || searchPath.IndexOf('*') >= 0)
-					{
-						return false;
-					}
-					try
-					{
-						Path.GetFullPath(searchPath);
-						return true;
-					}
-					catch
-					{
-						return false;
-					}
-				});
-
-			// Avoid adding duplicate search paths (relative or absolute)
-			if (validSearchPaths.Any(searchPath => Path.GetFullPath(searchPath) == Path.GetFullPath(newPath)))
+			// Avoid adding duplicate search paths (relative or absolute), ignoring invalid ones (and those with remaining wildcards that were not handled above)
+			if (searchPaths.Where(IsValidPath).Any(searchPath => Path.GetFullPath(searchPath) == Path.GetFullPath(newPath)))
 			{
 				return;
 			}
@@ -377,22 +377,7 @@ namespace ReShade.Setup
 				searchPaths = effectSearchPaths
 					.Where(searchPath => !string.IsNullOrWhiteSpace(searchPath))
 					.Select(searchPath => searchPath.EndsWith(wildcard) ? new KeyValuePair<string, bool>(searchPath.Remove(searchPath.Length - 1 - wildcard.Length), true) : new KeyValuePair<string, bool>(searchPath, false))
-					.Where(searchPath =>
-						{
-							if (searchPath.Key.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || searchPath.Key.IndexOf('*') >= 0)
-							{
-								return false;
-							}
-							try
-							{
-								Path.GetFullPath(searchPath.Key);
-								return true;
-							}
-							catch
-							{
-								return false;
-							}
-						})
+					.Where(searchPath => IsValidPath(searchPath.Key))
 					.Select(searchPath => new KeyValuePair<string, bool>(Path.GetFullPath(searchPath.Key), searchPath.Value))
 					.ToList();
 			}
@@ -581,21 +566,13 @@ namespace ReShade.Setup
 
 					string latestVersion = data.Substring(tagBeg, tagEnd - tagBeg);
 
-					if (new Version(latestVersion) > new Version(currentVersion))
+					if (Version.TryParse(latestVersion, out Version latest) && Version.TryParse(currentVersion, out Version current) && latest > current)
 					{
 						MessageBox.Show(this, "This build of ReShade is outdated. A newer version (v" + latestVersion + ") can be downloaded from https://reshade.me.", "Update", MessageBoxButton.OK, MessageBoxImage.Information);
 					}
 				};
 
-				try
-				{
-
-					client.DownloadStringAsync(new Uri("https://api.github.com/repos/crosire/reshade/tags"));
-				}
-				catch (WebException)
-				{
-					// Ignore if update check failed
-				}
+				client.DownloadStringAsync(new Uri("https://api.github.com/repos/crosire/reshade/tags"));
 			}
 		}
 
@@ -675,10 +652,8 @@ namespace ReShade.Setup
 			if (compatibilityIni?.GetString(executableName, "Banned") == "1")
 			{
 				// Automatically uninstall ReShade from banned applications
-				foreach (string conflictingModuleName in new[] { "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "opengl32.dll" })
+				foreach (string conflictingModulePath in moduleNames.Select(moduleName => Path.Combine(basePath, moduleName)))
 				{
-					string conflictingModulePath = Path.Combine(basePath, conflictingModuleName);
-
 					try
 					{
 						if (GetModuleProductName(conflictingModulePath) == "ReShade")
@@ -956,7 +931,7 @@ namespace ReShade.Setup
 				}
 			}
 
-			foreach (string conflictingModuleName in new[] { "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "opengl32.dll" })
+			foreach (string conflictingModuleName in moduleNames)
 			{
 				string conflictingModulePath = Path.Combine(basePath, conflictingModuleName);
 
@@ -1033,10 +1008,8 @@ namespace ReShade.Setup
 			string basePath = Path.GetDirectoryName(currentInfo.configPath);
 
 			// Delete any existing and conflicting ReShade installations first
-			foreach (string conflictingModuleName in new[] { "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "opengl32.dll" })
+			foreach (string conflictingModulePath in moduleNames.Select(moduleName => Path.Combine(basePath, moduleName)))
 			{
-				string conflictingModulePath = Path.Combine(basePath, conflictingModuleName);
-
 				try
 				{
 					if (GetModuleProductName(conflictingModulePath) == "ReShade")
@@ -1067,10 +1040,7 @@ namespace ReShade.Setup
 
 				try
 				{
-					if (!Directory.Exists(commonPath))
-					{
-						Directory.CreateDirectory(commonPath);
-					}
+					Directory.CreateDirectory(commonPath);
 
 					// Make sure the DLLs will have permissions set up for 'ALL_APPLICATION_PACKAGES', so that loading the layer won't fail in UWP apps
 					var sid = new SecurityIdentifier("S-1-15-2-1");
@@ -1078,34 +1048,18 @@ namespace ReShade.Setup
 					DirectorySecurity access = Directory.GetAccessControl(commonPath);
 					access.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
 					Directory.SetAccessControl(commonPath, access);
-				}
-				catch (SystemException ex)
-				{
-					UpdateStatusAndFinish(false, "Failed to create installation directory:\n" + ex.Message);
-					return;
-				}
 
-				foreach (string layerModuleName in new[] { "ReShade32", "ReShade64" })
-				{
-					string layerModulePath = Path.Combine(commonPath, layerModuleName + ".dll");
-
-					try
+					foreach (string layerModuleName in new[] { "ReShade32", "ReShade64" })
 					{
+						string layerModulePath = Path.Combine(commonPath, layerModuleName + ".dll");
+
 						ZipArchiveEntry module = zip.GetEntry(Path.GetFileName(layerModulePath)) ?? throw new FileFormatException("Setup archive is missing ReShade DLL file.");
 						module.ExtractToFile(layerModulePath, true);
-					}
-					catch (SystemException ex)
-					{
-						UpdateStatusAndFinish(false, "Failed to install " + Path.GetFileName(layerModulePath) + ":\n" + ex.Message);
-						return;
-					}
 
-					if (currentInfo.targetApi == Api.Vulkan)
-					{
-						string layerManifestPath = Path.Combine(commonPath, layerModuleName + ".json");
-
-						try
+						if (currentInfo.targetApi == Api.Vulkan)
 						{
+							string layerManifestPath = Path.Combine(commonPath, layerModuleName + ".json");
+
 							ZipArchiveEntry manifest = zip.GetEntry(Path.GetFileName(layerManifestPath)) ?? throw new FileFormatException("Setup archive is missing Vulkan layer manifest file.");
 							manifest.ExtractToFile(layerManifestPath, true);
 
@@ -1115,19 +1069,11 @@ namespace ReShade.Setup
 								key.SetValue(layerManifestPath, 0, RegistryValueKind.DWord);
 							}
 						}
-						catch (SystemException ex)
-						{
-							UpdateStatusAndFinish(false, "Failed to install Vulkan layer manifest:\n" + ex.Message);
-							return;
-						}
-					}
 
-					if (currentInfo.targetOpenXR)
-					{
-						string layerManifestPathXR = Path.Combine(commonPath, layerModuleName + "_XR.json");
-
-						try
+						if (currentInfo.targetOpenXR)
 						{
+							string layerManifestPathXR = Path.Combine(commonPath, layerModuleName + "_XR.json");
+
 							ZipArchiveEntry manifest = zip.GetEntry(Path.GetFileName(layerManifestPathXR)) ?? throw new FileFormatException("Setup archive is missing OpenXR layer manifest file.");
 							manifest.ExtractToFile(layerManifestPathXR, true);
 
@@ -1137,18 +1083,16 @@ namespace ReShade.Setup
 								key.SetValue(layerManifestPathXR, 0, RegistryValueKind.DWord);
 							}
 						}
-						catch (SystemException ex)
-						{
-							UpdateStatusAndFinish(false, "Failed to install OpenXR layer manifest:\n" + ex.Message);
-							return;
-						}
 					}
+				}
+				catch (SystemException ex)
+				{
+					UpdateStatusAndFinish(false, "Failed to install Vulkan/OpenXR layer:\n" + ex.Message);
+					return;
 				}
 			}
 			else
 			{
-				string parentPath = Path.GetDirectoryName(currentInfo.modulePath);
-
 				try
 				{
 					ZipArchiveEntry module = zip.GetEntry(currentInfo.is64Bit ? "ReShade64.dll" : "ReShade32.dll") ?? throw new FileFormatException("Setup archive is missing ReShade DLL file.");
@@ -1271,7 +1215,7 @@ In that event here are some steps you can try to resolve this:
 			{
 				currentInfo.presetPath = config.GetString("GENERAL", "PresetPath", string.Empty);
 
-				if (!string.IsNullOrEmpty(currentInfo.presetPath))
+				if (IsValidPath(currentInfo.presetPath))
 				{
 					// Change current directory so that "Path.GetFullPath" resolves correctly
 					string currentPath = Directory.GetCurrentDirectory();
@@ -1407,7 +1351,7 @@ In that event here are some steps you can try to resolve this:
 				}
 
 				// Delete all other existing ReShade installations too
-				foreach (string conflictingModuleName in new[] { "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "opengl32.dll" })
+				foreach (string conflictingModuleName in moduleNames)
 				{
 					string conflictingModulePath = Path.Combine(basePath, conflictingModuleName);
 
@@ -1514,11 +1458,7 @@ In that event here are some steps you can try to resolve this:
 				{
 					string[] extensions = { "*.png", "*.jpg", "*.jpeg" };
 
-					string path = extensions.SelectMany(ext => Directory.EnumerateFiles(tempPath, ext, SearchOption.AllDirectories)).Select(x => Path.GetDirectoryName(x)).OrderBy(x => x.Length).FirstOrDefault();
-					if (!string.IsNullOrEmpty(path))
-					{
-						tempPathTextures = tempPathTextures != null ? tempPathTextures.Union(path).ToString() : path;
-					}
+					tempPathTextures = extensions.SelectMany(ext => Directory.EnumerateFiles(tempPath, ext, SearchOption.AllDirectories)).Select(x => Path.GetDirectoryName(x)).OrderBy(x => x.Length).FirstOrDefault();
 				}
 
 				// Skip any effects not in the shader directory
@@ -1718,16 +1658,11 @@ In that event here are some steps you can try to resolve this:
 				}
 			}
 
-			string basePath = Path.GetDirectoryName(currentInfo.configPath);
-			string targetPathAddon = Path.GetDirectoryName(currentInfo.targetPath);
-			string targetPathEffects = Path.GetFullPath(Path.Combine(basePath, addon.EffectInstallPath));
+			var globalConfig = new IniFile(Path.Combine(Path.GetDirectoryName(currentInfo.targetPath), "ReShade.ini"));
 
-			string globalConfigPath = Path.Combine(targetPathAddon, "ReShade.ini");
-			if (File.Exists(globalConfigPath))
-			{
-				var globalConfig = new IniFile(globalConfigPath);
-				targetPathAddon = globalConfig.GetString("ADDON", "AddonPath", targetPathAddon);
-			}
+			string basePath = Path.GetDirectoryName(currentInfo.configPath);
+			string targetPathAddon = globalConfig.GetString("ADDON", "AddonPath", Path.GetDirectoryName(currentInfo.targetPath));
+			string targetPathEffects = Path.GetFullPath(Path.Combine(basePath, addon.EffectInstallPath));
 
 			try
 			{
