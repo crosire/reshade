@@ -1075,12 +1075,12 @@ bool reshadefx::parser::parse_annotations(std::vector<annotation> &annotations)
 
 bool reshadefx::parser::parse_struct()
 {
-	const location struct_location = std::move(_token.location);
+	location struct_location = std::move(_token.location);
 
 	struct_type info;
 	// The structure name is optional
 	if (accept(tokenid::identifier))
-		info.name = std::move(_token.literal_as_string);
+		info.name = std::move(_token.literal_as_string), struct_location = std::move(_token.location);
 	else
 		info.name = "_anonymous_struct_" + std::to_string(struct_location.line) + '_' + std::to_string(struct_location.column);
 
@@ -1241,7 +1241,7 @@ bool reshadefx::parser::parse_struct()
 	if (!insert_symbol(info.name, symbol, true))
 	{
 		error(struct_location, 3003, "redefinition of '" + info.name + '\'');
-		return false;
+		parse_success = false;
 	}
 
 	return expect('}') && parse_success;
@@ -1494,20 +1494,17 @@ bool reshadefx::parser::parse_function(type type, std::string name, shader_type 
 
 	if (!insert_symbol(name, symbol, true))
 	{
-		_codegen->leave_function();
-
 		error(function_location, 3003, "redefinition of '" + name + '\'');
-		return false;
+		// Continue parsing the function body, to avoid follow-up syntax errors
+		parse_success = false;
 	}
 
 	for (const member_type &param : info.parameter_list)
 	{
 		if (!insert_symbol(param.name, { symbol_type::variable, param.id, param.type }))
 		{
-			_codegen->leave_function();
-
 			error(param.location, 3003, "redefinition of '" + param.name + '\'');
-			return false;
+			parse_success = false;
 		}
 	}
 

@@ -6,7 +6,7 @@
 #include "effect_symbol_table.hpp"
 #include <cassert>
 #include <malloc.h> // alloca
-#include <algorithm> // std::upper_bound, std::sort
+#include <algorithm> // std::equal, std::upper_bound, std::sort
 #include <functional> // std::greater
 
 enum class intrinsic_id
@@ -237,8 +237,34 @@ bool reshadefx::symbol_table::insert_symbol(const std::string &name, const symbo
 	assert(symbol.id != 0 || symbol.op == symbol_type::constant);
 
 	// Make sure the symbol does not exist yet
-	if (symbol.op != symbol_type::function && find_symbol(name, _current_scope, true).id != 0)
-		return false;
+	if (const auto stack_it = _symbol_stack.find(name); stack_it != _symbol_stack.end())
+	{
+		// Functions are always global, but the function scope was already entered at this point, so compare them against the namespace level
+		const uint32_t current_level = symbol.op == symbol_type::function ? _current_scope.namespace_level : _current_scope.level;
+
+		for (auto it = stack_it->second.rbegin(), end = stack_it->second.rend(); it != end; ++it)
+		{
+			if (it->scope.level != current_level || it->scope.name != _current_scope.name)
+				continue;
+
+			// Constants can be redefined, since some effects rely on that
+			if (it->op == symbol_type::constant)
+				continue;
+
+			if (it->op != symbol_type::function || symbol.op != symbol_type::function)
+				return false;
+
+			const function *const function = it->function;
+
+			if (function == nullptr || symbol.function == nullptr)
+				continue;
+
+			// Functions can be overloaded, but only if the parameter types differ (qualifiers are not considered, since GLSL cannot overload on them)
+			if (std::equal(function->parameter_list.begin(), function->parameter_list.end(), symbol.function->parameter_list.begin(), symbol.function->parameter_list.end(),
+					[](const member_type &lhs, const member_type &rhs) { return lhs.type == rhs.type; }))
+				return false;
+		}
+	}
 
 	// Insertion routine which keeps the symbol stack sorted by namespace level
 	const auto insert_sorted = [](auto &vec, const auto &item) {
@@ -284,27 +310,25 @@ reshadefx::scoped_symbol reshadefx::symbol_table::find_symbol(const std::string 
 }
 reshadefx::scoped_symbol reshadefx::symbol_table::find_symbol(const std::string &name, const scope &scope, bool exclusive) const
 {
-	const auto stack_it = _symbol_stack.find(name);
-
-	// Check if symbol does exist
-	if (stack_it == _symbol_stack.end() || stack_it->second.empty())
-		return {};
-
-	// Walk up the scope chain starting at the requested scope level and find a matching symbol
 	scoped_symbol result = {};
 
-	for (auto it = stack_it->second.rbegin(), end = stack_it->second.rend(); it != end; ++it)
+	// Check if symbol does exist
+	if (const auto stack_it = _symbol_stack.find(name); stack_it != _symbol_stack.end())
 	{
-		if (it->scope.level > scope.level ||
-			it->scope.namespace_level > scope.namespace_level || (it->scope.namespace_level == scope.namespace_level && it->scope.name != scope.name))
-			continue;
-		if (exclusive && it->scope.level < scope.level)
-			continue;
+		// Walk up the scope chain starting at the requested scope level and find a matching symbol
+		for (auto it = stack_it->second.rbegin(), end = stack_it->second.rend(); it != end; ++it)
+		{
+			if (it->scope.level > scope.level ||
+				it->scope.namespace_level > scope.namespace_level || (it->scope.namespace_level == scope.namespace_level && it->scope.name != scope.name))
+				continue;
+			if (exclusive && it->scope.level < scope.level)
+				continue;
 
-		if (it->op == symbol_type::constant || it->op == symbol_type::variable || it->op == symbol_type::structure)
-			return *it; // Variables and structures have the highest priority and are always picked immediately
-		else if (result.id == 0)
-			result = *it; // Function names have a lower priority, so continue searching in case a variable with the same name exists
+			if (it->op == symbol_type::constant || it->op == symbol_type::variable || it->op == symbol_type::structure)
+				return *it; // Variables and structures have the highest priority and are always picked immediately
+			else if (result.id == 0)
+				result = *it; // Function names have a lower priority, so continue searching in case a variable with the same name exists
+		}
 	}
 
 	return result;
@@ -368,9 +392,7 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 	unsigned int overload_namespace = scope.namespace_level;
 
 	// Look up function name in the symbol stack and loop through the associated symbols
-	const auto stack_it = _symbol_stack.find(name);
-
-	if (stack_it != _symbol_stack.end() && !stack_it->second.empty())
+	if (const auto stack_it = _symbol_stack.find(name); stack_it != _symbol_stack.end())
 	{
 		for (auto it = stack_it->second.rbegin(), end = stack_it->second.rend(); it != end; ++it)
 		{
