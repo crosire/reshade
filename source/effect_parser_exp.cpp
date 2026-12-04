@@ -947,7 +947,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 
 			exp.reset_to_rvalue_constant(location, std::move(result), type);
 		}
-		else if (arguments.size() > 1)
+		else if (arguments.size() > 1 || (arguments[0].type.is_matrix() && type.is_vector())) // Constructing a vector from a matrix is not a valid cast, so has to be done component-wise too
 		{
 			// Flatten all arguments to a list of scalars
 			for (auto it = arguments.begin(); it != arguments.end();)
@@ -972,7 +972,8 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 					for (unsigned int i = argument_exp.type.components(); i > 0; --i)
 					{
 						expression argument_scalar_exp = argument_exp;
-						argument_scalar_exp.add_constant_index_access(i - 1);
+
+						argument_scalar_exp.add_swizzle_access(static_cast<signed char>(argument_exp.type.is_matrix() ? ((i - 1) / argument_exp.type.cols) * 4 + (i - 1) % argument_exp.type.cols : i - 1));
 
 						it = arguments.insert(it, argument_scalar_exp);
 					}

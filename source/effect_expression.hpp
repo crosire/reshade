@@ -227,10 +227,15 @@ namespace reshadefx
 		/// <param name="index_expression">SSA ID of the indexing value.</param>
 		void add_dynamic_index_access(uint32_t index_expression);
 		/// <summary>
-		/// Adds an constant index operation to the current access chain.
+		/// Adds a constant index operation to the current access chain.
 		/// </summary>
 		/// <param name="index">Constant indexing value.</param>
 		void add_constant_index_access(unsigned int index);
+		/// <summary>
+		/// Adds an index swizzle operation to the current access chain.
+		/// </summary>
+		/// <param name="index">Constant indexing value.</param>
+		void add_swizzle_access(signed char index);
 		/// <summary>
 		/// Adds a swizzle operation to the current access chain.
 		/// </summary>

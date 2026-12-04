@@ -360,8 +360,9 @@ void reshadefx::expression::add_constant_index_access(unsigned int index)
 	// Indexing into a swizzled vector selects one of the swizzled components, so treat it like another swizzle (which is then merged with the previous one)
 	if (!chain.empty() && (chain.back().op == operation::op_swizzle || chain.back().op == operation::op_matrix_swizzle))
 	{
-		signed char swizzle[4] = { static_cast<signed char>(index), -1, -1, -1 };
-		add_swizzle_access(swizzle, 1);
+		assert(index < type.components());
+
+		add_swizzle_access(static_cast<signed char>(index));
 		return;
 	}
 
@@ -407,6 +408,11 @@ void reshadefx::expression::add_constant_index_access(unsigned int index)
 	{
 		chain.push_back({ operation::op_constant_index, prev_type, type, index });
 	}
+}
+void reshadefx::expression::add_swizzle_access(signed char index)
+{
+	signed char swizzle[4] = { index, -1, -1, -1 };
+	add_swizzle_access(swizzle, 1);
 }
 void reshadefx::expression::add_swizzle_access(signed char swizzle[4], unsigned int length)
 {
