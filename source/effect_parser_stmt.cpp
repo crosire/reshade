@@ -74,6 +74,10 @@ bool reshadefx::parser::parse_top(bool &parse_success)
 
 		if (!expect(')'))
 			return false;
+
+		// The pragma is a top-level statement of its own, so return here instead of trying to parse a declaration right after it (which would fail if another pragma follows)
+		parse_success = true;
+		return true;
 	}
 
 	if (accept(tokenid::namespace_))

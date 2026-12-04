@@ -99,11 +99,10 @@ static bool read_file(const std::filesystem::path &path, std::string &file_data)
 	return true;
 }
 
-template <char ESCAPE_CHAR = '\\'>
-static std::string escape_string(std::string s)
+static std::string escape_string(std::string s, const char *escape_chars = "\\\"")
 {
-	for (size_t offset = 0; (offset = s.find(ESCAPE_CHAR, offset)) != std::string::npos; offset += 2)
-		s.insert(offset, "\\", 1);
+	for (size_t offset = 0; (offset = s.find_first_of(escape_chars, offset)) != std::string::npos; offset += 2)
+		s.insert(offset, 1, '\\');
 	return '\"' + s + '\"';
 }
 
@@ -706,7 +705,7 @@ void reshadefx::preprocessor::parse_pragma()
 	}
 
 	// Convert preprocessor pragma directive to pragma operator
-	_output += "_Pragma(\"" + pragma + "\")\n";
+	_output += "_Pragma(" + escape_string(pragma) + ")\n";
 }
 
 void reshadefx::preprocessor::parse_include()
@@ -1294,7 +1293,7 @@ void reshadefx::preprocessor::expand_macro(const std::string &name, const macro 
 			break;
 		case macro_replacement_stringize:
 			// Adds backslashes to escape quotes
-			input += escape_string<'\"'>(arguments[index]);
+			input += escape_string(arguments[index], "\"");
 			break;
 		}
 	}
