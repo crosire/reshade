@@ -422,6 +422,14 @@ bool reshadefx::parser::parse_statement(bool scoped)
 			std::vector<codegen::id> case_literal_and_labels, case_blocks;
 			size_t last_case_label_index = 0;
 
+			// The switch statement body has to start with a label (unless it is empty)
+			if (!peek(tokenid::case_) && !peek(tokenid::default_) && !peek('}'))
+			{
+				error(_token_next.location, 3000, "syntax error: unexpected '" + token::id_to_name(_token_next.id) + '\'');
+				consume_until('}');
+				return false;
+			}
+
 			// Enter first switch statement body block
 			_codegen->enter_block(current_label);
 
@@ -492,15 +500,17 @@ bool reshadefx::parser::parse_statement(bool scoped)
 				// Handle fall-through case and end of switch statement
 				if (peek(tokenid::case_) || peek(tokenid::default_) || end_of_switch)
 				{
-					if (_codegen->is_in_block()) // Disallow fall-through for now
+					// Disallow fall-through for now (except for labels without statements at the end of the switch statement, which implicitly break, and empty switch statements)
+					if (_codegen->is_in_block() && _token != tokenid::colon && (!case_literal_and_labels.empty() || default_label != merge_block))
 					{
 						parse_success = false;
-						error(_token_next.location, 3533, "non-empty case statements must have break or return");
+						error(_token.location, 3533, "non-empty case statements must have break or return");
 					}
 
 					const codegen::id next_label = end_of_switch ? merge_block : _codegen->create_block();
 					// This is different from 'current_label', since there may have been branching logic inside the case, which would have changed the active block
-					const codegen::id current_block = _codegen->leave_block_and_branch(next_label);
+					// Labels without statements at the end of the switch statement implicitly break (which is made explicit here, so that code generation does not produce an empty case)
+					const codegen::id current_block = _codegen->leave_block_and_branch(next_label, _token == tokenid::colon ? 1 : 0);
 
 					if (0 == default_block)
 						default_block = current_block;

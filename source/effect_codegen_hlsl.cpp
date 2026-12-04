@@ -1980,7 +1980,16 @@ protected:
 
 		code += _blocks.at(selector_block);
 
-		if (_shader_model >= 40)
+		// An empty switch statement is not valid HLSL, so leave it out
+		if (case_literal_and_labels.empty() && default_block == _current_block)
+		{
+			_blocks.erase(selector_block);
+			return;
+		}
+
+		const size_t switch_offset = code.size();
+
+		if (_shader_model >= 40 && !case_literal_and_labels.empty())
 		{
 			write_location(code, loc);
 
@@ -2049,34 +2058,37 @@ protected:
 
 			code += "\t[unroll] do { "; // This dummy loop makes "break" statements work
 
-			if (flags & 0x1) code += "[flatten] ";
-			if (flags & 0x2) code += "[branch] ";
-
-			std::vector<id> labels = case_literal_and_labels;
-			for (size_t i = 0; i < labels.size(); i += 2)
+			if (!case_literal_and_labels.empty())
 			{
-				if (labels[i + 1] == 0)
-					continue; // Happens if a case was already handled, see below
+				if (flags & 0x1) code += "[flatten] ";
+				if (flags & 0x2) code += "[branch] ";
 
-				code += "if (" + id_to_name(selector_value) + " == " + std::to_string(labels[i]);
-
-				for (size_t k = i + 2; k < labels.size(); k += 2)
+				std::vector<id> labels = case_literal_and_labels;
+				for (size_t i = 0; i < labels.size(); i += 2)
 				{
-					if (labels[k + 1] == 0 || labels[k + 1] != labels[i + 1])
-						continue;
+					if (labels[i + 1] == 0)
+						continue; // Happens if a case was already handled, see below
 
-					code += " || " + id_to_name(selector_value) + " == " + std::to_string(labels[k]);
-					labels[k + 1] = 0;
+					code += "if (" + id_to_name(selector_value) + " == " + std::to_string(labels[i]);
+
+					for (size_t k = i + 2; k < labels.size(); k += 2)
+					{
+						if (labels[k + 1] == 0 || labels[k + 1] != labels[i + 1])
+							continue;
+
+						code += " || " + id_to_name(selector_value) + " == " + std::to_string(labels[k]);
+						labels[k + 1] = 0;
+					}
+
+					assert(case_blocks[i / 2] != 0);
+					std::string &case_data = _blocks.at(case_blocks[i / 2]);
+
+					increase_indentation_level(case_data);
+
+					code += ")\n\t{\n";
+					code += case_data;
+					code += "\t}\n\telse\n\t";
 				}
-
-				assert(case_blocks[i / 2] != 0);
-				std::string &case_data = _blocks.at(case_blocks[i / 2]);
-
-				increase_indentation_level(case_data);
-
-				code += ")\n\t{\n";
-				code += case_data;
-				code += "\t}\n\telse\n\t";
 			}
 
 			code += "{\n";
@@ -2093,6 +2105,20 @@ protected:
 			}
 
 			code += "\t} } while (false);\n";
+		}
+
+		// HLSL does not allow "continue" in switch statements, so replace them with setting a flag and breaking out of the switch statement, after which the actual "continue" is done
+		if (const size_t continue_offset = code.find("__CONTINUE__", switch_offset); continue_offset != std::string::npos)
+		{
+			const std::string continue_id = code.substr(continue_offset, code.find('\t', continue_offset) - continue_offset);
+
+			const std::string replacement = '\t' + id_to_name(_current_block) + " = true; break;";
+			for (size_t offset = continue_offset; (offset = code.find(continue_id, offset)) != std::string::npos; offset += replacement.size())
+				code.replace(offset, code.find("continue;", offset) + 9 - offset, replacement);
+
+			code.insert(switch_offset, "\tbool " + id_to_name(_current_block) + " = false;\n");
+			// This is again replaced by the next outer switch statement, if there is one inside the same loop
+			code += "\tif (" + id_to_name(_current_block) + ")\n\t{\n" + continue_id + "\t\tcontinue;\n\t}\n";
 		}
 
 		// Remove consumed blocks to save memory
