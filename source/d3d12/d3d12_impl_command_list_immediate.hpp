@@ -36,7 +36,15 @@ namespace reshade::d3d12
 		com_ptr<ID3D12Fence> _fence[NUM_COMMAND_FRAMES];
 		com_ptr<ID3D12CommandAllocator> _cmd_alloc[NUM_COMMAND_FRAMES];
 
-		// List of query fences scheduled for signaling during next flush
-		std::vector<std::pair<ID3D12Fence *, UINT64>> _current_query_fences;
+		// List of queries to resolve and whose fences to signal during next flush
+		struct pending_query
+		{
+			api::query_heap heap;
+			api::query_type type;
+			uint32_t index;
+			std::pair<ID3D12Fence *, UINT64> fence;
+			ID3D12Resource *readback_resource;
+		};
+		std::vector<pending_query> _pending_queries;
 	};
 }

@@ -63,16 +63,8 @@ void reshade::d3d12::command_list_immediate_impl::end_query(api::query_heap heap
 	UINT extra_data_size = sizeof(extra_data);
 	if (SUCCEEDED(heap_object->GetPrivateData(extra_data_guid, &extra_data_size, &extra_data)))
 	{
-		// Heaps created with CPU resolve support do not have a readback resource (see 'device_impl::create_query_heap')
-		if (extra_data.readback_resource != nullptr)
-		{
-			const uint32_t query_size = get_query_size(type).first;
-
-			_orig->ResolveQueryData(heap_object, convert_query_type(type), index, 1, extra_data.readback_resource, static_cast<UINT64>(index) * query_size);
-		}
-
 		extra_data.fences[index].second++;
-		_current_query_fences.push_back(extra_data.fences[index]);
+		_pending_queries.push_back({ heap, type, index, extra_data.fences[index], extra_data.readback_resource });
 	}
 }
 void reshade::d3d12::command_list_immediate_impl::query_acceleration_structures(uint32_t count, const api::resource_view *acceleration_structures, api::query_heap heap, api::query_type type, uint32_t first)
@@ -107,7 +99,7 @@ void reshade::d3d12::command_list_immediate_impl::query_acceleration_structures(
 		for (uint32_t i = 0; i < copy_count; ++i)
 		{
 			extra_data.fences[first + i].second++;
-			_current_query_fences.push_back(extra_data.fences[first + i]);
+			_pending_queries.push_back({ heap, type, first + i, extra_data.fences[first + i] });
 		}
 	}
 }
@@ -140,11 +132,22 @@ bool reshade::d3d12::command_list_immediate_impl::flush(bool wait)
 
 	assert(_orig != nullptr);
 
+	// Resolving of queries is deferred until here, so that it does not end up between the timestamps they are measuring
+	for (const pending_query &query : _pending_queries)
+	{
+		if (query.readback_resource == nullptr)
+			continue;
+
+		const uint32_t query_size = get_query_size(query.type).first;
+
+		_orig->ResolveQueryData(reinterpret_cast<ID3D12QueryHeap *>(query.heap.handle), convert_query_type(query.type), query.index, 1, query.readback_resource, static_cast<UINT64>(query.index) * query_size);
+	}
+
 	if (const HRESULT hr = _orig->Close(); FAILED(hr))
 	{
 		log::message(log::level::error, "Failed to close immediate command list with error code %s!", reshade::log::hr_to_string(hr).c_str());
 
-		_current_query_fences.clear();
+		_pending_queries.clear();
 
 		// A command list that failed to close can never be reset, so destroy it and create a new one
 		_orig->Release(); _orig = nullptr;
@@ -164,9 +167,9 @@ bool reshade::d3d12::command_list_immediate_impl::flush(bool wait)
 		_fence_value[_cmd_index] = sync_value;
 
 	// Signal all the fences associated with queries that ran with this command list
-	for (const std::pair<ID3D12Fence *, UINT64> &fence : _current_query_fences)
-		_parent_queue->Signal(fence.first, fence.second);
-	_current_query_fences.clear();
+	for (const pending_query &query : _pending_queries)
+		_parent_queue->Signal(query.fence.first, query.fence.second);
+	_pending_queries.clear();
 
 	if (!wait)
 	{
