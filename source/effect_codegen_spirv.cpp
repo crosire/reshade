@@ -2119,6 +2119,37 @@ private:
 
 		add_location(loc, *_current_block_data);
 
+		// Unary operators generally only work on scalars and vectors in SPIR-V, so need to apply them to matrices component-wise
+		if (res_type.is_matrix() && res_type.rows != 1)
+		{
+			std::vector<spv::Id> ids;
+			ids.reserve(res_type.rows);
+
+			type vector_type = res_type;
+			vector_type.rows = res_type.cols;
+			vector_type.cols = 1;
+
+			for (unsigned int row = 0; row < res_type.rows; ++row)
+			{
+				const spv::Id elem = add_instruction(spv::OpCompositeExtract, convert_type(vector_type))
+					.add(val)
+					.add(row);
+
+				spirv_instruction &inst = add_instruction(spv_op, convert_type(vector_type));
+				inst.add(elem); // Operand
+
+				if (res_type.has(type::q_precise))
+					add_decoration(inst, spv::DecorationNoContraction);
+
+				ids.push_back(inst);
+			}
+
+			spirv_instruction &inst = add_instruction(spv::OpCompositeConstruct, convert_type(res_type));
+			inst.add(ids.begin(), ids.end());
+
+			return inst;
+		}
+
 		spirv_instruction &inst = add_instruction(spv_op, convert_type(res_type));
 		inst.add(val); // Operand
 
