@@ -259,7 +259,7 @@ void reshadefx::expression::add_cast_operation(const reshadefx::type &cast_type)
 	// First try to simplify the cast with a swizzle operation (only works with scalars and vectors)
 	if (type.cols == 1 && cast_type.cols == 1 && type.rows != cast_type.rows)
 	{
-		signed char swizzle[] = { 0, 1, 2, 3 };
+		signed char swizzle[4] = { 0, 1, 2, 3 };
 		// Ignore components in a demotion cast
 		for (unsigned int i = cast_type.rows; i < 4; ++i)
 			swizzle[i] = -1;
@@ -357,6 +357,14 @@ void reshadefx::expression::add_constant_index_access(unsigned int index)
 {
 	assert(type.is_array() || (type.is_numeric() && !type.is_scalar()));
 
+	// Indexing into a swizzled vector selects one of the swizzled components, so treat it like another swizzle (which is then merged with the previous one)
+	if (!chain.empty() && (chain.back().op == operation::op_swizzle || chain.back().op == operation::op_matrix_swizzle))
+	{
+		signed char swizzle[4] = { static_cast<signed char>(index), -1, -1, -1 };
+		add_swizzle_access(swizzle, 1);
+		return;
+	}
+
 	struct type prev_type = type;
 
 	if (type.is_array())
@@ -400,12 +408,12 @@ void reshadefx::expression::add_constant_index_access(unsigned int index)
 		chain.push_back({ operation::op_constant_index, prev_type, type, index });
 	}
 }
-void reshadefx::expression::add_swizzle_access(const signed char swizzle[4], unsigned int length)
+void reshadefx::expression::add_swizzle_access(signed char swizzle[4], unsigned int length)
 {
 	assert(type.is_numeric() && !type.is_array());
 	assert(length <= 4);
 
-	const struct type prev_type = type;
+	struct type prev_type = type;
 
 	type.rows = length;
 	type.cols = 1;
@@ -415,6 +423,15 @@ void reshadefx::expression::add_swizzle_access(const signed char swizzle[4], uns
 		for (unsigned int k = i + 1; k < length; ++k)
 			if (swizzle[k] == swizzle[i])
 				type.qualifiers |= type::q_const;
+
+	// Merge consecutive swizzles into a single one, so that code generation does not have to deal with them
+	if (!chain.empty() && (chain.back().op == operation::op_swizzle || chain.back().op == operation::op_matrix_swizzle))
+	{
+		for (unsigned int i = 0; i < length; ++i)
+			swizzle[i] = chain.back().swizzle[swizzle[i]];
+		prev_type = chain.back().from;
+		chain.pop_back();
+	}
 
 	if (is_constant)
 	{
@@ -434,10 +451,12 @@ void reshadefx::expression::add_swizzle_access(const signed char swizzle[4], uns
 	{
 		chain.push_back({ operation::op_matrix_swizzle, prev_type, type, 0, { swizzle[0], swizzle[1], swizzle[2], swizzle[3] } });
 	}
-	else
+	else if (length > 1 || !prev_type.is_scalar()) // Selecting the only component of a scalar does not change it
 	{
 		chain.push_back({ operation::op_swizzle, prev_type, type, 0, { swizzle[0], swizzle[1], swizzle[2], swizzle[3] } });
 	}
+
+	swizzle[0] = swizzle[1] = swizzle[2] = swizzle[3] = -1;
 }
 
 bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op)

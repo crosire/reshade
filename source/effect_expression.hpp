@@ -235,7 +235,7 @@ namespace reshadefx
 		/// </summary>
 		/// <param name="swizzle">Swizzle for each component. -1 = unused, 0 = x, 1 = y, 2 = z, 3 = w.</param>
 		/// <param name="length">Number of components in the swizzle. The maximum is 4.</param>
-		void add_swizzle_access(const signed char swizzle[4], unsigned int length);
+		void add_swizzle_access(signed char swizzle[4], unsigned int length);
 
 		/// <summary>
 		/// Applies an unary operation to this constant expression.
