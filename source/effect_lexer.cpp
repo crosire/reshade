@@ -1134,7 +1134,7 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 	}
 
 	// Various suffixes force specific literal types
-	if (*end == 'F' || *end == 'f' || *end == 'L' || *end == 'l')
+	if (radix == 10 && (*end == 'h' || *end == 'H' || *end == 'f' || *end == 'F'))
 	{
 		end++; // Consume the suffix
 		tok.id = tokenid::float_literal;
@@ -1150,7 +1150,7 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 		}
 
 		// The 'u' suffix is only valid on integers and needs to be ignored otherwise
-		if (*end == 'U' || *end == 'u')
+		if (*end == 'u' || *end == 'U')
 		{
 			end++; // Consume the suffix
 			tok.id = tokenid::uint_literal;
