@@ -1879,16 +1879,22 @@ protected:
 		if (condition_block == 0)
 		{
 			// Convert the last SSA variable initializer to an assignment statement
-			const size_t pos_assign = continue_data.rfind(condition_name);
-			const size_t pos_prev_assign = continue_data.rfind('\t', pos_assign);
-			continue_data.erase(pos_prev_assign + 1, pos_assign - pos_prev_assign - 1);
+			// The condition may also be a constant or an existing variable/expression (e.g. "while (false)"), in which case there is no initializer to convert and no variable to declare
+			const size_t pos_assign = continue_data.rfind(' ' + condition_name + " = ");
+			const bool is_condition_declared_in_continue_block = pos_assign != std::string::npos;
+			if (is_condition_declared_in_continue_block)
+			{
+				const size_t pos_prev_assign = continue_data.rfind('\t', pos_assign);
+				continue_data.erase(pos_prev_assign + 1, pos_assign - pos_prev_assign);
+			}
 
 			// We need to add the continue block to all "continue" statements as well
 			const std::string continue_id = "__CONTINUE__" + std::to_string(continue_block);
 			for (size_t offset = 0; (offset = loop_data.find(continue_id, offset)) != std::string::npos; offset += continue_data.size())
 				loop_data.replace(offset, continue_id.size(), continue_data);
 
-			code += "\tbool " + condition_name + ";\n";
+			if (is_condition_declared_in_continue_block)
+				code += "\tbool " + condition_name + ";\n";
 
 			write_location(code, loc);
 
