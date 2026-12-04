@@ -1056,6 +1056,13 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 
 			assert(symbol.function != nullptr);
 
+			// Functions can only call functions declared before them, so a function calling itself is the only possible recursion
+			if (symbol.function == _codegen->_current_function)
+			{
+				error(location, 3500, "recursive functions not allowed");
+				return false;
+			}
+
 			std::vector<expression> parameters(symbol.function->parameter_list.size());
 
 			// We need to allocate some temporary variables to pass in and load results from pointer parameters
