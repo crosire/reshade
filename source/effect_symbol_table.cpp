@@ -443,7 +443,7 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				result = out_data.function;
 				num_overloads = 1;
 			}
-			else if (comparison == 0 && overload_namespace == 0) // Both functions are equally viable, so the call is ambiguous (intrinsics are always in the global namespace)
+			else if (comparison == 0) // Both functions are equally viable, so the call is ambiguous
 			{
 				++num_overloads;
 			}
