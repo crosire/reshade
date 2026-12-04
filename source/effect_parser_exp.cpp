@@ -1443,8 +1443,8 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			// Add index expression to current access chain
 			if (index_exp.is_constant)
 			{
-				// Check array bounds if known
-				if (exp.type.is_bounded_array() && index_exp.constant.as_uint[0] >= exp.type.array_length)
+				// Check array bounds if known (indexing a vector selects a component, indexing a matrix selects a row)
+				if ((exp.type.is_bounded_array() && index_exp.constant.as_uint[0] >= exp.type.array_length) || (!exp.type.is_array() && index_exp.constant.as_uint[0] >= exp.type.rows))
 				{
 					error(index_exp.location, 3504, "array index out of bounds");
 					return false;

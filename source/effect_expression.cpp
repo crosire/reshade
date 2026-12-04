@@ -367,14 +367,14 @@ void reshadefx::expression::add_constant_index_access(unsigned int index)
 	}
 	else if (type.is_matrix())
 	{
-		assert(index < type.components());
+		assert(index < type.rows);
 
 		type.rows = type.cols;
 		type.cols = 1;
 	}
 	else if (type.is_vector())
 	{
-		assert(index < type.components());
+		assert(index < type.rows);
 
 		type.rows = 1;
 	}
