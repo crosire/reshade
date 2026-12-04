@@ -523,41 +523,6 @@ static bool is_hexadecimal_digit(char c)
 	return is_decimal_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-static bool is_digit(char c, int radix)
-{
-	switch (radix)
-	{
-	case 8:
-		return is_octal_digit(c);
-	case 10:
-		return is_decimal_digit(c);
-	case 16:
-		return is_hexadecimal_digit(c);
-	}
-
-	return false;
-}
-static long long octal_to_decimal(long long n)
-{
-	long long m = 0;
-
-	while (n != 0)
-	{
-		m *= 8;
-		m += n & 7;
-		n >>= 3;
-	}
-
-	while (m != 0)
-	{
-		n *= 10;
-		n += m & 7;
-		m >>= 3;
-	}
-
-	return n;
-}
-
 std::string reshadefx::token::id_to_name(tokenid id)
 {
 	const auto it = s_token_lookup.find(id);
@@ -1044,7 +1009,7 @@ void reshadefx::lexer::parse_string_literal(token &tok, bool escape)
 					while (is_hexadecimal_digit(*end) && end < _end)
 					{
 						c = *end++;
-						n = (n << 4) | (is_decimal_digit(c) ? (c - '0') : (c - 55 - 32 * (c & 0x20)));
+						n = (n << 4) | (is_decimal_digit(c) ? (c - '0') : (c >= 'a' ? (c - 'a' + 10) : (c - 'A' + 10)));
 					}
 
 					// For simplicity the number is limited to what fits in a single character
@@ -1070,23 +1035,18 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 	// This routine handles both integer and floating point numbers
 	auto *const begin = _cur, *end = _cur;
 	int mantissa_size = 0, decimal_location = -1, radix = 10;
-	long long mantissa = 0, exponent = 0;
+	unsigned long long mantissa = 0; // Unsigned so that 19 decimal digits fit without overflow
+	long long exponent = 0;
 
 	// If a literal starts with '0' it is either an octal or hexadecimal ('0x') value
-	if (begin[0] == '0')
+	// Octal values are parsed as decimal first, since a leading zero can also start a floating-point literal
+	if (begin[0] == '0' && (begin[1] == 'x' || begin[1] == 'X'))
 	{
-		if (begin[1] == 'x' || begin[1] == 'X')
-		{
-			end = begin + 2;
-			radix = 16;
-		}
-		else
-		{
-			radix = 8;
-		}
+		end = begin + 2;
+		radix = 16;
 	}
 
-	for (; mantissa_size <= 18; mantissa_size++, end++)
+	for (;; end++)
 	{
 		auto c = *end;
 
@@ -1112,23 +1072,30 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 			if (c != '.' || decimal_location >= 0)
 				break;
 
-			// Found a decimal character, as such convert current values
-			if (radix == 8)
-			{
-				mantissa = octal_to_decimal(mantissa);
-				radix = 10;
-			}
-
 			decimal_location = mantissa_size;
 			continue;
 		}
 
-		mantissa = mantissa * radix + c;
-	}
+		// Leading zeros do not contribute to the value, so skip them to leave room for significant digits (but keep track of their position after the decimal point)
+		if (mantissa == 0 && c == 0)
+		{
+			if (decimal_location >= 0)
+				exponent--;
+			continue;
+		}
 
-	// Ignore additional digits that cannot affect the value
-	while (is_digit(*end, radix))
-		end++;
+		// Only accumulate as many digits as fit into the mantissa, but keep consuming the rest of the literal
+		if (mantissa_size < 19)
+		{
+			mantissa = mantissa * radix + c;
+			mantissa_size++;
+			continue;
+		}
+
+		// Digits that do not fit into the mantissa are dropped, but those before the decimal point still scale the value
+		if (decimal_location < 0)
+			exponent++;
+	}
 
 	// If a decimal character was found, this is a floating point value, otherwise an integer one
 	if (decimal_location < 0)
@@ -1138,7 +1105,6 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 	else
 	{
 		tok.id = tokenid::float_literal;
-		mantissa_size -= 1;
 	}
 
 	// Literals can be followed by an exponent
@@ -1152,12 +1118,15 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 
 		if (is_decimal_digit(*tmp))
 		{
+			long long literal_exponent = 0;
 			do {
-				exponent = exponent * 10 + (*tmp++) - '0';
+				// Saturate instead of overflowing, the result is clamped further below anyway
+				if (literal_exponent < 100000)
+					literal_exponent = literal_exponent * 10 + (*tmp - '0');
+				tmp++;
 			} while (is_decimal_digit(*tmp));
 
-			if (exponent_negative)
-				exponent = -exponent;
+			exponent += exponent_negative ? -literal_exponent : literal_exponent;
 
 			end = tmp;
 			tok.id = tokenid::float_literal;
@@ -1165,22 +1134,30 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 	}
 
 	// Various suffixes force specific literal types
-	if ((*end == 'U' || *end == 'u') && tok.id == tokenid::int_literal) // The 'u' suffix is only valid on integers and needs to be ignored otherwise
-	{
-		end++; // Consume the suffix
-		tok.id = tokenid::uint_literal;
-	}
-	else if (*end == 'F' || *end == 'f' || *end == 'L' || *end == 'l')
+	if (*end == 'F' || *end == 'f' || *end == 'L' || *end == 'l')
 	{
 		end++; // Consume the suffix
 		tok.id = tokenid::float_literal;
 	}
-
-	if (mantissa == 0)
+	else if (tok.id == tokenid::int_literal)
 	{
-		tok.literal_as_uint = 0;
+		// Integer literals with a leading zero are actually octal values, so parse those again as such
+		if (radix == 10 && begin[0] == '0')
+		{
+			mantissa = 0;
+			for (end = begin; *end >= '0' && *end <= '7'; end++)
+				mantissa = mantissa * 8 + (*end - '0');
+		}
+
+		// The 'u' suffix is only valid on integers and needs to be ignored otherwise
+		if (*end == 'U' || *end == 'u')
+		{
+			end++; // Consume the suffix
+			tok.id = tokenid::uint_literal;
+		}
 	}
-	else if (tok.id == tokenid::int_literal || tok.id == tokenid::uint_literal)
+
+	if (tok.id == tokenid::int_literal || tok.id == tokenid::uint_literal)
 	{
 		// Limit the maximum value to what fits into our token structure
 		tok.literal_as_uint = static_cast<unsigned int>(mantissa & 0xFFFFFFFF);
@@ -1188,7 +1165,9 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 	else
 	{
 #if 0
-		exponent += decimal_location - mantissa_size;
+		// Digits after the decimal point make the mantissa larger than the value it represents
+		if (decimal_location >= 0)
+			exponent += decimal_location - mantissa_size;
 
 		const bool exponent_negative = exponent < 0;
 		if (exponent_negative)
@@ -1216,7 +1195,7 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 			if (exponent & 1)
 				e *= *d;
 
-		tok.literal_as_float = exponent_negative ? mantissa / static_cast<float>(e) : mantissa * static_cast<float>(e);
+		tok.literal_as_float = static_cast<float>(exponent_negative ? static_cast<double>(mantissa) / e : static_cast<double>(mantissa) * e);
 #else
 		std::from_chars(begin, end, tok.literal_as_float);
 #endif
