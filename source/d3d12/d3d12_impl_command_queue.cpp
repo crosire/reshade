@@ -143,8 +143,7 @@ bool reshade::d3d12::command_queue_impl::signal(api::fence fence, uint64_t value
 uint64_t reshade::d3d12::command_queue_impl::get_timestamp_frequency() const
 {
 	UINT64 frequency;
-	if (SUCCEEDED(_orig->GetTimestampFrequency(&frequency)))
-		return frequency;
-
-	return 0;
+	if (FAILED(_orig->GetTimestampFrequency(&frequency)))
+		return 0;
+	return frequency;
 }

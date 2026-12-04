@@ -1810,86 +1810,87 @@ bool reshade::d3d12::device_impl::create_query_heap(api::query_type type, uint32
 {
 	*out_heap = { 0 };
 
-	query_heap_extra_data extra_data;
-	extra_data.count = count;
-
-	D3D12_RESOURCE_DESC readback_desc = {};
-	readback_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-	readback_desc.Width = static_cast<UINT64>(count) * get_query_size(type).first;
-	readback_desc.Height = 1;
-	readback_desc.DepthOrArraySize = 1;
-	readback_desc.MipLevels = 1;
-	readback_desc.SampleDesc = { 1, 0 };
-	readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	const D3D12_HEAP_PROPERTIES readback_heap_props = { D3D12_HEAP_TYPE_READBACK };
-
-	com_ptr<ID3D12Resource> readback_resource;
-	if (FAILED(_orig->CreateCommittedResource(&readback_heap_props, D3D12_HEAP_FLAG_NONE, &readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback_resource))))
-		return false;
-
 	std::vector<com_ptr<ID3D12Fence>> fences(count);
 	for (uint32_t i = 0; i < count; i++)
 		if (FAILED(_orig->CreateFence(0ull, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fences[i]))))
 			return false;
+
+	query_heap_extra_data extra_data = {};
+	extra_data.count = count;
 
 	if (type == api::query_type::acceleration_structure_size ||
 		type == api::query_type::acceleration_structure_compacted_size ||
 		type == api::query_type::acceleration_structure_serialization_size ||
 		type == api::query_type::acceleration_structure_bottom_level_acceleration_structure_pointers)
 	{
+		D3D12_RESOURCE_DESC readback_desc = {};
+		readback_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		readback_desc.Width = static_cast<UINT64>(count) * get_query_size(type).first;
+		readback_desc.Height = 1;
+		readback_desc.DepthOrArraySize = 1;
+		readback_desc.MipLevels = 1;
+		readback_desc.SampleDesc = { 1, 0 };
+		readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		const D3D12_HEAP_PROPERTIES readback_heap_props = { D3D12_HEAP_TYPE_READBACK };
+
+		com_ptr<ID3D12Resource> readback_resource;
+		if (FAILED(_orig->CreateCommittedResource(&readback_heap_props, D3D12_HEAP_FLAG_NONE, &readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback_resource))))
+			return false;
+
 		readback_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-		const D3D12_HEAP_PROPERTIES heap_props = { D3D12_HEAP_TYPE_DEFAULT };
+		const D3D12_HEAP_PROPERTIES postbuild_heap_props = { D3D12_HEAP_TYPE_DEFAULT };
 
-		if (com_ptr<ID3D12Resource> object;
-			SUCCEEDED(_orig->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &readback_desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&object))))
-		{
-			extra_data.readback_resource = readback_resource.release();
-			extra_data.fences = new std::pair<ID3D12Fence *, UINT64>[count];
-			for (uint32_t i = 0; i < extra_data.count; ++i)
-				extra_data.fences[i] = std::make_pair(fences[i].release(), 1ull);
+		com_ptr<ID3D12Resource> postbuild_resource;
+		if (FAILED(_orig->CreateCommittedResource(&postbuild_heap_props, D3D12_HEAP_FLAG_NONE, &readback_desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&postbuild_resource))))
+			return false;
 
-			object->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
+		extra_data.readback_resource = readback_resource.release();
+		extra_data.fences = new std::pair<ID3D12Fence *, UINT64>[count];
+		for (uint32_t i = 0; i < extra_data.count; ++i)
+			extra_data.fences[i] = std::make_pair(fences[i].release(), 1ull);
 
-			*out_heap = { reinterpret_cast<uintptr_t>(object.release()) };
-			return true;
-		}
+		postbuild_resource->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
 
-		return false;
+		*out_heap = { reinterpret_cast<uintptr_t>(postbuild_resource.release()) };
+		return true;
 	}
 
 	D3D12_QUERY_HEAP_DESC internal_desc = {};
 	internal_desc.Type = convert_query_type_to_heap_type(type);
 	internal_desc.Count = count;
 
-	com_ptr<ID3D12Device15> device15;
-	if (SUCCEEDED(_orig->QueryInterface(&device15)))
-	{
-		if (com_ptr<ID3D12QueryHeap> object;
-			SUCCEEDED(device15->CreateQueryHeap1(&internal_desc, D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, IID_PPV_ARGS(&object))))
-		{
-			*out_heap = { reinterpret_cast<uintptr_t>(object.release()) };
-			return true;
-		}
-	}
-	else
-	{
-		if (com_ptr<ID3D12QueryHeap> object;
-			SUCCEEDED(_orig->CreateQueryHeap(&internal_desc, IID_PPV_ARGS(&object))))
-		{
-			extra_data.readback_resource = readback_resource.release();
-			extra_data.fences = new std::pair<ID3D12Fence *, UINT64>[count];
-			for (uint32_t i = 0; i < extra_data.count; ++i)
-				// Start with fence value above the initial value, so that 'get_query_heap_results' will return false for the first frame as well
-				extra_data.fences[i] = std::make_pair(fences[i].release(), 1ull);
+	com_ptr<ID3D12QueryHeap> object;
 
-			object->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
+	if (com_ptr<ID3D12Device15> device15;
+		FAILED(_orig->QueryInterface(&device15)) ||
+		FAILED(device15->CreateQueryHeap1(&internal_desc, D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, IID_PPV_ARGS(&object))))
+	{
+		if (FAILED(_orig->CreateQueryHeap(&internal_desc, IID_PPV_ARGS(&object))))
+			return false;
 
-			*out_heap = { reinterpret_cast<uintptr_t>(object.release()) };
-			return true;
-		}
+		D3D12_RESOURCE_DESC readback_desc = {};
+		readback_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		readback_desc.Width = static_cast<UINT64>(count) * get_query_size(type).first;
+		readback_desc.Height = 1;
+		readback_desc.DepthOrArraySize = 1;
+		readback_desc.MipLevels = 1;
+		readback_desc.SampleDesc = { 1, 0 };
+		readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		const D3D12_HEAP_PROPERTIES readback_heap_props = { D3D12_HEAP_TYPE_READBACK };
+
+		if (FAILED(_orig->CreateCommittedResource(&readback_heap_props, D3D12_HEAP_FLAG_NONE, &readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&extra_data.readback_resource))))
+			return false;
 	}
 
-	return false;
+	extra_data.fences = new std::pair<ID3D12Fence *, UINT64>[count];
+	for (uint32_t i = 0; i < extra_data.count; ++i)
+		// Start with fence value above the initial value, so that 'get_query_heap_results' will return false for the first frame as well
+		extra_data.fences[i] = std::make_pair(fences[i].release(), 1ull);
+
+	object->SetPrivateData(extra_data_guid, sizeof(extra_data), &extra_data);
+
+	*out_heap = { reinterpret_cast<uintptr_t>(object.release()) };
+	return true;
 }
 void reshade::d3d12::device_impl::destroy_query_heap(api::query_heap heap)
 {
@@ -1902,7 +1903,8 @@ void reshade::d3d12::device_impl::destroy_query_heap(api::query_heap heap)
 	UINT extra_data_size = sizeof(extra_data);
 	if (SUCCEEDED(heap_object->GetPrivateData(extra_data_guid, &extra_data_size, &extra_data)))
 	{
-		extra_data.readback_resource->Release();
+		if (extra_data.readback_resource != nullptr)
+			extra_data.readback_resource->Release();
 
 		for (uint32_t i = 0; i < extra_data.count; ++i)
 			extra_data.fences[i].first->Release();
@@ -1919,18 +1921,6 @@ bool reshade::d3d12::device_impl::get_query_heap_results(api::query_heap heap, a
 
 	const auto heap_object = reinterpret_cast<ID3D12QueryHeap *>(heap.handle);
 
-	com_ptr<ID3D12Device15> device15;
-	com_ptr<ID3D12QueryHeap> query_heap;
-	if (SUCCEEDED(_orig->QueryInterface(&device15)) &&
-		// Acceleration structure query heaps are buffer resources rather than query heaps
-		SUCCEEDED(heap_object->QueryInterface(&query_heap)))
-	{
-		if (stride != get_query_size(type).first)
-			return false;
-
-		return SUCCEEDED(device15->ResolveQueryData(heap_object, convert_query_type(type), first, count, results));
-	}
-
 	query_heap_extra_data extra_data;
 	UINT extra_data_size = sizeof(extra_data);
 	if (SUCCEEDED(heap_object->GetPrivateData(extra_data_guid, &extra_data_size, &extra_data)))
@@ -1939,12 +1929,22 @@ bool reshade::d3d12::device_impl::get_query_heap_results(api::query_heap heap, a
 		{
 			const std::pair<ID3D12Fence *, UINT64> &fence = extra_data.fences[i + first];
 
-			// Verify that the query has finished executing on the GPU
+			// Verify that the query has finished executing on the GPU (resolving incomplete or uninitialized queries is undefined behavior)
 			if (fence.first->GetCompletedValue() < fence.second)
 				return false;
 		}
 
 		const std::pair<uint32_t, uint32_t> query_size_and_offset = get_query_size(type);
+
+		// Heaps without a readback resource were created with CPU resolve support (see 'create_query_heap')
+		if (extra_data.readback_resource == nullptr)
+		{
+			com_ptr<ID3D12Device15> device15;
+			if (stride != query_size_and_offset.first || FAILED(_orig->QueryInterface(&device15)))
+				return false;
+
+			return SUCCEEDED(device15->ResolveQueryData(heap_object, convert_query_type(type), first, count, results));
+		}
 
 		const D3D12_RANGE read_range = { static_cast<SIZE_T>(first) * query_size_and_offset.first, (static_cast<SIZE_T>(first) + static_cast<SIZE_T>(count)) * query_size_and_offset.first };
 		const D3D12_RANGE write_range = { 0, 0 };

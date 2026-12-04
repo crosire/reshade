@@ -8,37 +8,35 @@
 void reshade::d3d9::device_impl::wait_idle() const
 {
 	com_ptr<IDirect3DQuery9> temp_query;
-	if (SUCCEEDED(_orig->CreateQuery(D3DQUERYTYPE_EVENT, &temp_query)))
-	{
-		temp_query->Issue(D3DISSUE_END);
-		while (temp_query->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE)
-			Sleep(0);
-	}
+	if (FAILED(_orig->CreateQuery(D3DQUERYTYPE_EVENT, &temp_query)))
+		return;
+
+	temp_query->Issue(D3DISSUE_END);
+	while (temp_query->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE)
+		Sleep(0);
 }
 
 void reshade::d3d9::device_impl::flush_immediate_command_list() const
 {
 	com_ptr<IDirect3DQuery9> temp_query;
-	if (SUCCEEDED(_orig->CreateQuery(D3DQUERYTYPE_EVENT, &temp_query)))
-	{
-		temp_query->Issue(D3DISSUE_END);
-		temp_query->GetData(nullptr, 0, D3DGETDATA_FLUSH);
-	}
+	if (FAILED(_orig->CreateQuery(D3DQUERYTYPE_EVENT, &temp_query)))
+		return;
+
+	temp_query->Issue(D3DISSUE_END);
+	temp_query->GetData(nullptr, 0, D3DGETDATA_FLUSH);
 }
 
 uint64_t reshade::d3d9::device_impl::get_timestamp_frequency() const
 {
 	com_ptr<IDirect3DQuery9> temp_query;
-	if (SUCCEEDED(_orig->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &temp_query)))
-	{
-		temp_query->Issue(D3DISSUE_END);
+	if (FAILED(_orig->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &temp_query)))
+		return 0;
 
-		UINT64 frequency = 0;
-		while (temp_query->GetData(&frequency, sizeof(frequency), D3DGETDATA_FLUSH) == S_FALSE)
-			Sleep(1);
+	temp_query->Issue(D3DISSUE_END);
 
-		return frequency;
-	}
+	UINT64 frequency = 0;
+	while (temp_query->GetData(&frequency, sizeof(frequency), D3DGETDATA_FLUSH) == S_FALSE)
+		Sleep(1);
 
-	return 0;
+	return frequency;
 }

@@ -1145,10 +1145,15 @@ void reshade::d3d12::command_list_impl::copy_query_heap_results(api::query_heap 
 		const std::pair<uint32_t, uint32_t> query_size_and_offset = get_query_size(type);
 
 		if (stride == query_size_and_offset.first)
+		{
 			_orig->CopyBufferRegion(reinterpret_cast<ID3D12Resource *>(dst.handle), dst_offset, reinterpret_cast<ID3D12Resource *>(heap.handle), query_size_and_offset.second + static_cast<UINT64>(first) * query_size_and_offset.first, static_cast<UINT64>(count) * query_size_and_offset.first);
-		else
-			for (uint32_t i = 0; i < count; ++i)
-				_orig->CopyBufferRegion(reinterpret_cast<ID3D12Resource *>(dst.handle), dst_offset + static_cast<UINT64>(i) * stride, reinterpret_cast<ID3D12Resource *>(heap.handle), query_size_and_offset.second + static_cast<UINT64>(i + first) * query_size_and_offset.first, std::min(stride, query_size_and_offset.first - query_size_and_offset.second));
+			return;
+		}
+
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			_orig->CopyBufferRegion(reinterpret_cast<ID3D12Resource *>(dst.handle), dst_offset + static_cast<UINT64>(i) * stride, reinterpret_cast<ID3D12Resource *>(heap.handle), query_size_and_offset.second + static_cast<UINT64>(i + first) * query_size_and_offset.first, std::min(stride, query_size_and_offset.first - query_size_and_offset.second));
+		}
 	}
 }
 

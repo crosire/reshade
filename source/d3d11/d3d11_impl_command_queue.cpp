@@ -31,17 +31,16 @@ void reshade::d3d11::device_context_impl::wait_idle() const
 #if 0
 	assert(_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE);
 
-	D3D11_QUERY_DESC temp_query_desc;
+	D3D11_QUERY_DESC temp_query_desc = {};
 	temp_query_desc.Query = D3D11_QUERY_EVENT;
-	temp_query_desc.MiscFlags = 0;
 
 	com_ptr<ID3D11Query> temp_query;
-	if (SUCCEEDED(_device->_orig->CreateQuery(&temp_query_desc, &temp_query)))
-	{
-		_orig->End(temp_query.get());
-		while (_orig->GetData(temp_query.get(), nullptr, 0, 0) == S_FALSE)
-			Sleep(0);
-	}
+	if (FAILED(_device->_orig->CreateQuery(&temp_query_desc, &temp_query)))
+		return;
+
+	_orig->End(temp_query.get());
+	while (_orig->GetData(temp_query.get(), nullptr, 0, 0) == S_FALSE)
+		Sleep(0);
 #endif
 }
 
@@ -120,22 +119,19 @@ uint64_t reshade::d3d11::device_context_impl::get_timestamp_frequency() const
 {
 	assert(_orig->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE);
 
-	D3D11_QUERY_DESC temp_query_desc;
+	D3D11_QUERY_DESC temp_query_desc = {};
 	temp_query_desc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
-	temp_query_desc.MiscFlags = 0;
 
 	com_ptr<ID3D11Query> temp_query;
-	if (SUCCEEDED(_device->_orig->CreateQuery(&temp_query_desc, &temp_query)))
-	{
-		_orig->Begin(temp_query.get());
-		_orig->End(temp_query.get());
+	if (FAILED(_device->_orig->CreateQuery(&temp_query_desc, &temp_query)))
+		return 0;
 
-		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT temp_query_data = {};
-		while (_orig->GetData(temp_query.get(), &temp_query_data, sizeof(temp_query_data), 0) == S_FALSE)
-			Sleep(1);
+	_orig->Begin(temp_query.get());
+	_orig->End(temp_query.get());
 
-		return temp_query_data.Frequency;
-	}
+	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT temp_query_data = {};
+	while (_orig->GetData(temp_query.get(), &temp_query_data, sizeof(temp_query_data), 0) == S_FALSE)
+		Sleep(1);
 
-	return 0;
+	return temp_query_data.Frequency;
 }
