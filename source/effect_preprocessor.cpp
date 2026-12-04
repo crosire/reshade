@@ -940,6 +940,8 @@ bool reshadefx::preprocessor::evaluate_expression()
 							break;
 
 				rpn[rpn_index++] = { std::filesystem::exists(file_path, ec) ? 1 : 0, false };
+				// This evaluates to a value, so a following '+' or '-' is a binary operator
+				previous_token = tokenid::int_literal;
 				continue;
 			}
 			if (_token.literal_as_string == "defined")
@@ -955,6 +957,8 @@ bool reshadefx::preprocessor::evaluate_expression()
 					return false;
 
 				rpn[rpn_index++] = { is_defined(macro_name) ? 1 : 0, false };
+				// This evaluates to a value, so a following '+' or '-' is a binary operator
+				previous_token = tokenid::int_literal;
 				continue;
 			}
 
@@ -1258,7 +1262,7 @@ void reshadefx::preprocessor::expand_macro(const std::string &name, const macro 
 			if (definition.is_variadic)
 			{
 				// The concatenation operator has a special meaning when placed between a comma and a variable argument, deleting the preceding comma
-				if (type == macro_replacement_concat && input.back() == ',')
+				if (type == macro_replacement_concat && !input.empty() && input.back() == ',')
 					input.pop_back();
 				if (type == macro_replacement_stringize)
 					input += "\"\"";
