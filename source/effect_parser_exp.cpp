@@ -661,7 +661,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			return false;
 
 		// Unary operators are only valid on basic types
-		if (!exp.type.is_scalar() && !exp.type.is_vector() && !exp.type.is_matrix())
+		if (!exp.type.is_numeric() || exp.type.is_array())
 		{
 			error(exp.location, 3022, "scalar, vector, or matrix expected");
 			return false;
@@ -673,6 +673,11 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			if (exp.type.has(type::q_const) || !exp.is_lvalue)
 			{
 				error(location, 3025, "l-value specifies const object");
+				return false;
+			}
+			if (exp.type.is_boolean())
+			{
+				error(exp.location, 3020, "operator cannot be used with a bool lvalue");
 				return false;
 			}
 
@@ -901,7 +906,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 
 			// Constructors are only defined for numeric base types
-			if (!argument_exp.type.is_numeric())
+			if (!argument_exp.type.is_numeric() || argument_exp.type.is_array())
 			{
 				error(argument_exp.location, 3017, "cannot convert non-numeric types");
 				return false;
@@ -1235,14 +1240,20 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 		if (accept_postfix_op())
 		{
 			// Unary operators are only valid on basic types
-			if (!exp.type.is_scalar() && !exp.type.is_vector() && !exp.type.is_matrix())
+			if (!exp.type.is_numeric() || exp.type.is_array())
 			{
 				error(exp.location, 3022, "scalar, vector, or matrix expected");
 				return false;
 			}
+
 			if (exp.type.has(type::q_const) || !exp.is_lvalue)
 			{
 				error(exp.location, 3025, "l-value specifies const object");
+				return false;
+			}
+			if (exp.type.is_boolean())
+			{
+				error(exp.location, 3020, "operator cannot be used with a bool lvalue");
 				return false;
 			}
 
@@ -1523,7 +1534,7 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 			if (precise)
 				rhs_exp.type.qualifiers |= type::q_precise;
 
-			// Parse the right hand side of the binary operation
+			// Parse right hand side of the binary operation
 			if (!parse_expression_multary(rhs_exp, right_precedence))
 				return false;
 
@@ -1537,25 +1548,28 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 				// Equality checks return a boolean value
 				is_bool_result = true;
 
-				// Cannot check equality between incompatible types
-				if (lhs_exp.type.is_array() || rhs_exp.type.is_array() || lhs_exp.type.struct_definition != rhs_exp.type.struct_definition)
+				// Cannot check equality of non-basic types
+				if (!lhs_exp.type.is_numeric() || lhs_exp.type.is_array() || !rhs_exp.type.is_numeric() || rhs_exp.type.is_array())
 				{
 					error(rhs_exp.location, 3020, "type mismatch");
 					return false;
 				}
 			}
-			else if (op == tokenid::ampersand || op == tokenid::pipe || op == tokenid::caret)
+			else if (op == tokenid::ampersand || op == tokenid::pipe || op == tokenid::caret || op == tokenid::less_less || op == tokenid::greater_greater)
 			{
+				// Shift operations keep the base type of the left hand side, so that e.g. an arithmetic right shift is not turned into a logical one
+				if (op == tokenid::less_less || op == tokenid::greater_greater)
+					type.base = lhs_exp.type.base;
 				if (type.is_boolean())
 					type.base = type::t_int;
 
-				// Cannot perform bitwise operations on non-integral types
-				if (!lhs_exp.type.is_integral())
+				// Cannot perform bitwise or shift operations on non-integral or non-basic types
+				if (!lhs_exp.type.is_integral() || !lhs_exp.type.is_numeric() || lhs_exp.type.is_array())
 				{
 					error(lhs_exp.location, 3082, "int or unsigned int type required");
 					return false;
 				}
-				if (!rhs_exp.type.is_integral())
+				if (!rhs_exp.type.is_integral() || !rhs_exp.type.is_numeric() || rhs_exp.type.is_array())
 				{
 					error(rhs_exp.location, 3082, "int or unsigned int type required");
 					return false;
@@ -1571,12 +1585,12 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 					type.base = type::t_int; // Arithmetic with boolean values treats the operands as integers
 
 				// Cannot perform arithmetic operations on non-basic types
-				if (!lhs_exp.type.is_scalar() && !lhs_exp.type.is_vector() && !lhs_exp.type.is_matrix())
+				if (!lhs_exp.type.is_numeric() || lhs_exp.type.is_array())
 				{
 					error(lhs_exp.location, 3022, "scalar, vector, or matrix expected");
 					return false;
 				}
-				if (!rhs_exp.type.is_scalar() && !rhs_exp.type.is_vector() && !rhs_exp.type.is_matrix())
+				if (!rhs_exp.type.is_numeric() || rhs_exp.type.is_array())
 				{
 					error(rhs_exp.location, 3022, "scalar, vector, or matrix expected");
 					return false;
@@ -1771,22 +1785,85 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 		if (!parse_expression_assignment(rhs_exp))
 			return false;
 
+		// Check if this is an assignment with an additional arithmetic instruction
+		if (op != tokenid::equal)
+		{
+			// Deduce the result base type based on implicit conversion rules
+			type type = type::merge(lhs_exp.type, rhs_exp.type);
+
+			// Do some error checking depending on the operator
+			if (op == tokenid::ampersand_equal || op == tokenid::pipe_equal || op == tokenid::caret_equal || op == tokenid::less_less_equal || op == tokenid::greater_greater_equal)
+			{
+				// Shift operations keep the base type of the left hand side, so that e.g. an arithmetic right shift is not turned into a logical one
+				if (op == tokenid::less_less_equal || op == tokenid::greater_greater_equal)
+					type.base = lhs_exp.type.base;
+				if (type.is_boolean())
+					type.base = type::t_int;
+
+				// Cannot perform bitwise or shift operations on non-integral or non-basic types
+				if (!lhs_exp.type.is_integral() || !lhs_exp.type.is_numeric() || lhs_exp.type.is_array())
+				{
+					error(lhs_exp.location, 3082, "int or unsigned int type required");
+					return false;
+				}
+				if (!rhs_exp.type.is_integral() || !rhs_exp.type.is_numeric() || rhs_exp.type.is_array())
+				{
+					error(rhs_exp.location, 3082, "int or unsigned int type required");
+					return false;
+				}
+			}
+			else
+			{
+				if (type.is_boolean())
+					type.base = type::t_int; // Arithmetic with boolean values treats the operands as integers
+
+				// Cannot perform arithmetic operations on non-basic types
+				if (!lhs_exp.type.is_numeric() || lhs_exp.type.is_array())
+				{
+					error(lhs_exp.location, 3022, "scalar, vector, or matrix expected");
+					return false;
+				}
+				if (!rhs_exp.type.is_numeric() || rhs_exp.type.is_array())
+				{
+					error(rhs_exp.location, 3022, "scalar, vector, or matrix expected");
+					return false;
+				}
+			}
+
+			if (lhs_exp.type.is_boolean())
+			{
+				error(lhs_exp.location, 3020, "operator cannot be used with a bool lvalue");
+				return false;
+			}
+
+			// Perform implicit type conversion
+			if (lhs_exp.type.components() > type.components())
+				warning(lhs_exp.location, 3206, "implicit truncation of vector type");
+			if (rhs_exp.type.components() > type.components())
+				warning(rhs_exp.location, 3206, "implicit truncation of vector type");
+
+			expression lhs_value_exp = lhs_exp;
+			lhs_value_exp.add_cast_operation(type);
+			rhs_exp.add_cast_operation(type);
+
+			const codegen::id lhs_value = _codegen->emit_load(lhs_value_exp);
+			const codegen::id rhs_value = _codegen->emit_load(rhs_exp);
+
+			// Handle arithmetic assignment operation
+			const codegen::id result_value = _codegen->emit_binary_op(lhs_exp.location, op, type, lhs_value, rhs_value);
+
+			rhs_exp.reset_to_rvalue(lhs_exp.location, result_value, type);
+		}
+
 		// Check if the assignment is valid
 		if (lhs_exp.type.has(type::q_const) || !lhs_exp.is_lvalue)
 		{
 			error(lhs_exp.location, 3025, "l-value specifies const object");
 			return false;
 		}
-		if (!type::rank(lhs_exp.type, rhs_exp.type))
+		if (!type::rank(rhs_exp.type, lhs_exp.type))
 		{
-			error(rhs_exp.location, 3020, "cannot convert these types (from " + rhs_exp.type.description() + " to " + lhs_exp.type.description() + ')');
-			return false;
-		}
-
-		// Cannot perform bitwise operations on non-integral types
-		if (!lhs_exp.type.is_integral() && (op == tokenid::ampersand_equal || op == tokenid::pipe_equal || op == tokenid::caret_equal))
-		{
-			error(lhs_exp.location, 3082, "int or unsigned int type required");
+			error(rhs_exp.location, 3017, "cannot convert these types (from " + rhs_exp.type.description() + " to " + lhs_exp.type.description() + ')');
 			return false;
 		}
 
@@ -1796,17 +1873,7 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 
 		rhs_exp.add_cast_operation(lhs_exp.type);
 
-		codegen::id result_value = _codegen->emit_load(rhs_exp);
-
-		// Check if this is an assignment with an additional arithmetic instruction
-		if (op != tokenid::equal)
-		{
-			// Load value for modification
-			const codegen::id lhs_value = _codegen->emit_load(lhs_exp);
-
-			// Handle arithmetic assignment operation
-			result_value = _codegen->emit_binary_op(lhs_exp.location, op, lhs_exp.type, lhs_value, result_value);
-		}
+		const codegen::id result_value = _codegen->emit_load(rhs_exp);
 
 		// Write result back to variable
 		_codegen->emit_store(lhs_exp, result_value);
