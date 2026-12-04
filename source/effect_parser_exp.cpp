@@ -1890,8 +1890,7 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 		// Write result back to variable
 		_codegen->emit_store(lhs_exp, result_value);
 
-		// Return the result value since you can write assignments within expressions
-		lhs_exp.reset_to_rvalue(lhs_exp.location, result_value, lhs_exp.type);
+		// The result of an assignment is the left hand side itself, which remains an l-value, so that it can be assigned to again (e.g. "(a += b) += c") or passed to an output parameter
 	}
 
 	return true;
