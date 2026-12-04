@@ -77,7 +77,7 @@ static const std::unordered_map<tokenid, std::string_view> s_token_lookup = {
 	{ tokenid::minus_equal, "-=" },
 	{ tokenid::arrow, "->" },
 	{ tokenid::ellipsis, "..." },
-	{ tokenid::slash_equal, "|=" },
+	{ tokenid::slash_equal, "/=" },
 	{ tokenid::colon_colon, "::" },
 	{ tokenid::less_less_equal, "<<=" },
 	{ tokenid::less_less, "<<" },
@@ -711,18 +711,24 @@ next_token:
 		}
 		else if (_cur[1] == '*')
 		{
+			// Skip the opening "/*" first, so that "/*/" is not mistaken for a complete comment
+			skip(2);
+
 			while (_cur < _end)
 			{
 				if (*_cur == '\n')
 				{
+					_cur++;
 					_cur_location.line++;
 					_cur_location.column = 1;
+					continue;
 				}
 				else if (_cur[0] == '*' && _cur[1] == '/')
 				{
 					skip(2);
 					break;
 				}
+
 				skip(1);
 			}
 			if (_ignore_comments)
