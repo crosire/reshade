@@ -35,9 +35,9 @@ enum op_type
 	op_rightshift,
 	op_add,
 	op_subtract,
-	op_modulo,
-	op_divide,
 	op_multiply,
+	op_divide,
+	op_modulo,
 	op_plus,
 	op_negate,
 	op_not,
@@ -54,12 +54,12 @@ enum macro_replacement
 };
 
 static const int s_precedence_lookup[] = {
-	0, 1, 2, 3, 4, // bitwise operators
-	5, 6, 7, 7, 7, 7, // logical operators
-	8, 8, // left shift, right shift
-	9, 9, // add, subtract
-	10, 10, 10, // modulo, divide, multiply
-	11, 11, 11, 11 // unary operators
+	2, 3, 4, 5, 6, // bitwise operators
+	7, 7, 8, 8, 8, 8, // logical operators
+	9, 9, // left shift, right shift
+	10, 10, // add, subtract
+	11, 11, 11, // multiply, divide, modulo
+	12, 12, 12, 12 // unary operators
 };
 
 static bool read_file(const std::filesystem::path &path, std::string &file_data)
@@ -1067,18 +1067,18 @@ bool reshadefx::preprocessor::evaluate_expression()
 			case op_subtract:
 				IMPLEMENT_PP_BINARY_OPERATION(-);
 				break;
-			case op_modulo:
-				if (stack[stack_index - 1] == 0)
-					return error(_token.location, "right operand of '%' is zero"), 0;
-				IMPLEMENT_PP_BINARY_OPERATION(%);
+			case op_multiply:
+				IMPLEMENT_PP_BINARY_OPERATION(*);
 				break;
 			case op_divide:
 				if (stack[stack_index - 1] == 0)
 					return error(_token.location, "division by zero"), 0;
 				IMPLEMENT_PP_BINARY_OPERATION(/);
 				break;
-			case op_multiply:
-				IMPLEMENT_PP_BINARY_OPERATION(*);
+			case op_modulo:
+				if (stack[stack_index - 1] == 0)
+					return error(_token.location, "right operand of '%' is zero"), 0;
+				IMPLEMENT_PP_BINARY_OPERATION(%);
 				break;
 			case op_plus:
 				IMPLEMENT_PP_UNARY_OPERATION(+);
