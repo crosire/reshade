@@ -48,7 +48,11 @@ void reshadefx::parser::backup()
 }
 void reshadefx::parser::restore()
 {
-	_lexer->reset_to_offset(_token_backup.offset + _token_backup.length);
+	// Reset the lexer to the end of the backup token (which is on a single line, so only the column advances)
+	location location = _token_backup.location;
+	location.column += static_cast<unsigned int>(_token_backup.length);
+
+	_lexer->reset_to_offset(_token_backup.offset + _token_backup.length, location);
 	_token_next = _token_backup; // Copy instead of move here, since restore may be called twice (from 'accept_type_class' and then again from 'parse_expression_unary')
 }
 

@@ -554,7 +554,8 @@ next_token:
 		return tok;
 	case SPACE:
 		skip_space();
-		if (_ignore_whitespace || is_at_line_begin || *_cur == '\n')
+		// Whitespace at the beginning of a line is only skipped before preprocessor directives, so that these are still recognized (and is kept otherwise, so that columns in the preprocessed output match the source)
+		if (_ignore_whitespace || (is_at_line_begin && *_cur == '#') || *_cur == '\n')
 			goto next_token;
 		tok.id = tokenid::space;
 		tok.length = input_offset() - tok.offset;
@@ -857,10 +858,11 @@ void reshadefx::lexer::skip_to_next_line()
 	}
 }
 
-void reshadefx::lexer::reset_to_offset(size_t offset)
+void reshadefx::lexer::reset_to_offset(size_t offset, const location &location)
 {
 	assert(offset < _input.size());
 	_cur = _input.data() + offset;
+	_cur_location = location;
 }
 
 void reshadefx::lexer::parse_identifier(token &tok) const

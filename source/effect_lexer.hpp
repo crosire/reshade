@@ -41,8 +41,7 @@ namespace reshadefx
 		lexer &operator=(const lexer &lexer)
 		{
 			_input = lexer._input;
-			_cur_location = lexer._cur_location;
-			reset_to_offset(lexer._cur - lexer._input.data());
+			reset_to_offset(lexer._cur - lexer._input.data(), lexer._cur_location);
 			_end = _input.data() + _input.size();
 			_ignore_comments = lexer._ignore_comments;
 			_ignore_whitespace = lexer._ignore_whitespace;
@@ -84,7 +83,8 @@ namespace reshadefx
 		/// Resets position to the specified <paramref name="offset"/>.
 		/// </summary>
 		/// <param name="offset">Offset in characters from the start of the input string.</param>
-		void reset_to_offset(size_t offset);
+		/// <param name="location">Source location corresponding to that offset.</param>
+		void reset_to_offset(size_t offset, const location &location);
 
 	private:
 		/// <summary>
