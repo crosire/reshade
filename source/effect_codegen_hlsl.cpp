@@ -555,7 +555,7 @@ protected:
 			return;
 		}
 
-		if (type.rows > 1)
+		if (type.rows > 1 || type.cols > 1) // Matrices with a single row still need the row count (e.g. "float1x3")
 			s += to_digit(type.rows);
 		if (type.cols > 1)
 			s += 'x', s += to_digit(type.cols);

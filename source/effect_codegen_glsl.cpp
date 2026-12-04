@@ -9,7 +9,7 @@
 #include <cassert>
 #include <cstring> // std::memcmp
 #include <charconv> // std::from_chars, std::to_chars
-#include <algorithm> // std::find, std::find_if, std::max
+#include <algorithm> // std::any_of, std::find, std::find_if, std::max
 #include <unordered_set>
 
 using namespace reshadefx;
@@ -325,14 +325,17 @@ protected:
 				s += "out ";
 		}
 
+		// GLSL matrices are always floating point, and since there are no matrix types with a single row, those are represented as a vector instead (like in SPIR-V)
 		switch (type.base)
 		{
 		case type::t_void:
 			s += "void";
 			break;
 		case type::t_bool:
-			if (type.cols > 1)
+			if (type.rows > 1 && type.cols > 1)
 				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
+			else if (type.cols > 1)
+				s += "vec", s += to_digit(type.cols);
 			else if (type.rows > 1)
 				s += "bvec", s += to_digit(type.rows);
 			else
@@ -352,8 +355,10 @@ protected:
 				s += "mediump ";
 			[[fallthrough]];
 		case type::t_int:
-			if (type.cols > 1)
+			if (type.rows > 1 && type.cols > 1)
 				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
+			else if (type.cols > 1)
+				s += "vec", s += to_digit(type.cols);
 			else if (type.rows > 1)
 				s += "ivec", s += to_digit(type.rows);
 			else
@@ -373,8 +378,10 @@ protected:
 				s += "mediump ";
 			[[fallthrough]];
 		case type::t_uint:
-			if (type.cols > 1)
+			if (type.rows > 1 && type.cols > 1)
 				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
+			else if (type.cols > 1)
+				s += "vec", s += to_digit(type.cols);
 			else if (type.rows > 1)
 				s += "uvec", s += to_digit(type.rows);
 			else
@@ -394,8 +401,10 @@ protected:
 				s += "mediump ";
 			[[fallthrough]];
 		case type::t_float:
-			if (type.cols > 1)
+			if (type.rows > 1 && type.cols > 1)
 				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
+			else if (type.cols > 1)
+				s += "vec", s += to_digit(type.cols);
 			else if (type.rows > 1)
 				s += "vec", s += to_digit(type.rows);
 			else
@@ -897,10 +906,11 @@ protected:
 			//    according to rules (1), (2), and (3), and rounded up to the base alignment of a four-component vector.
 			// 7. If the member is a row-major matrix with C columns and R rows, the matrix is stored identically to an array of R row vectors with C components each, according to rule (4).
 			// 8. If the member is an array of S row-major matrices with C columns and R rows, the matrix is stored identically to a row of S*R row vectors with C components each, according to rule (4).
-			uint32_t alignment = (info.type.rows == 3 ? 4 /* (3) */ : info.type.rows /* (2) */) * 4 /* (1) */;
-			info.size = info.type.rows * 4;
+			const unsigned int components = info.type.rows == 1 ? info.type.cols : info.type.rows;
+			uint32_t alignment = (components == 3 ? 4 /* (3) */ : components /* (2) */) * 4 /* (1) */;
+			info.size = components * 4;
 
-			if (info.type.is_matrix())
+			if (info.type.is_matrix() && info.type.rows > 1)
 			{
 				alignment = 16 /* (4) */;
 				info.size = info.type.rows * alignment /* (7), (8) */;
@@ -1529,11 +1539,16 @@ protected:
 				expr_code += escape_name(get_struct(op.from.struct_definition).member_list[op.index].name);
 				break;
 			case expression::operation::op_dynamic_index:
+				// Ignore index into 1xN matrices, since they were translated to a vector type
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				// For matrices this will extract a column, but that is fine, since they are initialized column-wise too
 				// Also cast to an integer, since it could be a boolean too, but GLSL does not allow those in index expressions
 				expr_code += "[int(" + id_to_name(op.index) + ")]";
 				break;
 			case expression::operation::op_constant_index:
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				if (op.from.is_vector() && !op.from.is_array())
 					expr_code += '.',
 					expr_code += "xyzw"[op.index];
@@ -1551,24 +1566,53 @@ protected:
 					const char row = op.swizzle[0] / 4;
 					const char col = op.swizzle[0] % 4;
 
+					// Matrices with a single row are vectors in GLSL, so only need the column index
+					if (op.from.rows > 1)
+					{
+						expr_code += '[';
+						expr_code += to_digit(row);
+						expr_code += ']';
+					}
 					expr_code += '[';
-					expr_code += to_digit(row);
-					expr_code += "][";
 					expr_code += to_digit(col);
 					expr_code += ']';
 				}
 				else
 				{
-					// TODO: Implement matrix to vector swizzles
-					assert(false);
-					expr_code += "_NOT_IMPLEMENTED_"; // Make sure compilation fails
+					// GLSL has no matrix swizzles, so construct a vector from the individual components instead
+					type.clear();
+					write_type<false, false>(type, op.to);
+
+					const std::string component_code = std::move(expr_code);
+
+					expr_code = type + '(';
+					for (int i = 0; i < 4 && op.swizzle[i] >= 0; ++i)
+					{
+						const char row = op.swizzle[i] / 4;
+						const char col = op.swizzle[i] % 4;
+
+						if (i != 0)
+							expr_code += ", ";
+						expr_code += component_code;
+						if (op.from.rows > 1) // Matrices with a single row are vectors in GLSL, so only need the column index
+						{
+							expr_code += '[';
+							expr_code += to_digit(row);
+							expr_code += ']';
+						}
+						expr_code += '[';
+						expr_code += to_digit(col);
+						expr_code += ']';
+					}
+					expr_code += ')';
 				}
 				break;
 			}
 		}
 
 		// GLSL matrices are always floating point, so need to cast result to the target type
-		if (!exp.chain.empty() && exp.chain[0].from.is_matrix() && !exp.chain[0].from.is_floating_point())
+		if (std::any_of(exp.chain.begin(), exp.chain.end(),
+				[](const expression::operation &op) { return op.from.is_matrix() && !op.from.is_floating_point(); }))
 		{
 			type.clear();
 			write_type<false, false>(type, exp.type);
@@ -1617,9 +1661,14 @@ protected:
 				code += escape_name(get_struct(op.from.struct_definition).member_list[op.index].name);
 				break;
 			case expression::operation::op_dynamic_index:
+				// Ignore index into 1xN matrices, since they were translated to a vector type
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				code += "[int(" + id_to_name(op.index) + ")]";
 				break;
 			case expression::operation::op_constant_index:
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				code += '[' + std::to_string(op.index) + ']';
 				break;
 			case expression::operation::op_swizzle:
@@ -1633,17 +1682,58 @@ protected:
 					const char row = op.swizzle[0] / 4;
 					const char col = op.swizzle[0] % 4;
 
+					// Matrices with a single row are vectors in GLSL, so only need the column index
+					if (op.from.rows > 1)
+					{
+						code += '[';
+						code += to_digit(row);
+						code += ']';
+					}
 					code += '[';
-					code += to_digit(row);
-					code += "][";
 					code += to_digit(col);
 					code += ']';
 				}
 				else
 				{
-					// TODO: Implement matrix to vector swizzles
-					assert(false);
-					code += "_NOT_IMPLEMENTED_"; // Make sure compilation fails
+					// GLSL has no matrix swizzles, so assign the individual components separately instead
+					// The target was already written to the current line, so take it back out to repeat it for every component
+					const size_t target_offset = code.rfind('\n') + 1;
+					const std::string component_code = code.substr(target_offset);
+					code.erase(target_offset);
+
+					// The value may be an inlined expression that reads from the matrix being written (e.g. "m._m00_m11 = m._m11_m00"), so evaluate it only once before writing any component
+					// GLSL matrices are always floating point, so also cast it to floating point here
+					type float_type = exp.type;
+					float_type.base = type::t_float;
+
+					const id temp = make_id();
+					code += '\t';
+					write_type<false, false>(code, float_type);
+					code += ' ' + id_to_name(temp) + " = ";
+					write_type<false, false>(code, float_type);
+					code += '(' + id_to_name(value) + ");\n";
+
+					for (int k = 0; k < 4 && op.swizzle[k] >= 0; ++k)
+					{
+						const char row = op.swizzle[k] / 4;
+						const char col = op.swizzle[k] % 4;
+
+						code += component_code;
+						if (op.from.rows > 1) // Matrices with a single row are vectors in GLSL, so only need the column index
+						{
+							code += '[';
+							code += to_digit(row);
+							code += ']';
+						}
+						code += '[';
+						code += to_digit(col);
+						code += "] = ";
+						code += id_to_name(temp);
+						code += '.';
+						code += "xyzw"[k];
+						code += ";\n";
+					}
+					return;
 				}
 				break;
 			}
@@ -1652,11 +1742,18 @@ protected:
 		code += " = ";
 
 		// GLSL matrices are always floating point, so need to cast type
-		if (!exp.chain.empty() && exp.chain[0].from.is_matrix() && !exp.chain[0].from.is_floating_point())
-			// Only supporting scalar assignments to matrices currently, so can assume to always cast to float
-			code += "float(" + id_to_name(value) + ");\n";
+		if (std::any_of(exp.chain.begin(), exp.chain.end(),
+				[](const expression::operation &op) { return op.from.is_matrix() && !op.from.is_floating_point(); }))
+		{
+			type float_type = exp.type;
+			float_type.base = type::t_float;
+			write_type<false, false>(code, float_type);
+			code += '(' + id_to_name(value) + ");\n";
+		}
 		else
+		{
 			code += id_to_name(value) + ";\n";
+		}
 	}
 
 	id   emit_constant(const type &data_type, const constant &data) override
@@ -1774,7 +1871,7 @@ protected:
 			break;
 		case tokenid::star:
 		case tokenid::star_equal:
-			if (exp_type.is_matrix())
+			if (exp_type.is_matrix() && exp_type.rows > 1) // Matrices with a single row are vectors in GLSL
 				intrinsic = "matrixCompMult";
 			else
 				operator_code = '*';

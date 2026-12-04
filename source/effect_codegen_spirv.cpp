@@ -1621,17 +1621,21 @@ private:
 				if (access_chain == nullptr) access_chain =
 					&add_instruction(spv::OpAccessChain).add(result); // Base
 
-				// Ignore first index into 1xN matrices, since they were translated to a vector type in SPIR-V
-				if (exp.chain[0].from.rows == 1 && exp.chain[0].from.cols > 1)
-					i = 1;
-
 				for (; i < exp.chain.size() && (
 					exp.chain[i].op == expression::operation::op_member ||
 					exp.chain[i].op == expression::operation::op_dynamic_index ||
 					exp.chain[i].op == expression::operation::op_constant_index); ++i)
-					access_chain->add(exp.chain[i].op == expression::operation::op_dynamic_index ?
-						exp.chain[i].index :
-						emit_constant(exp.chain[i].index)); // Indexes
+				{
+					const expression::operation &op = exp.chain[i];
+
+					// Ignore index into 1xN matrices, since they were translated to a vector type
+					if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+						continue;
+
+					access_chain->add(op.op == expression::operation::op_dynamic_index ?
+						op.index :
+						emit_constant(op.index)); // Indexes
+				}
 
 				base_type = exp.chain[i - 1].to;
 				access_chain->type = convert_type(base_type, true, storage.first, storage.second); // Last type is the result
@@ -1772,6 +1776,9 @@ private:
 				}
 				break;
 			case expression::operation::op_dynamic_index:
+				// Ignore index into 1xN matrices, since they were translated to a vector type
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				assert(op.from.is_vector() && op.to.is_scalar());
 				result =
 					add_instruction(spv::OpVectorExtractDynamic, convert_type(op.to))
@@ -1780,6 +1787,8 @@ private:
 				break;
 			case expression::operation::op_member: // In case of struct return values, which are r-values
 			case expression::operation::op_constant_index:
+				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+					break;
 				assert(op.from.is_vector() || op.from.is_matrix() || op.from.is_struct());
 				result =
 					add_instruction(spv::OpCompositeExtract, convert_type(op.to))
@@ -1806,35 +1815,17 @@ private:
 				}
 				break;
 			case expression::operation::op_matrix_swizzle:
-				if (op.swizzle[1] < 0)
 				{
-					spirv_instruction &inst = add_instruction(spv::OpCompositeExtract, convert_type(op.to));
-					inst.add(result); // Composite
-					if (op.from.rows > 1)
-					{
-						const unsigned int row = op.swizzle[0] / 4;
-						const unsigned int column = op.swizzle[0] - row * 4;
-						inst.add(row);
-						inst.add(column);
-					}
-					else
-					{
-						inst.add(op.swizzle[0]);
-					}
+					type scalar_type = op.to;
+					scalar_type.rows = 1;
+					scalar_type.cols = 1;
 
-					result = inst;
-				}
-				else
-				{
+					// Extract each component of the matrix individually
 					spv::Id components[4];
 					for (int c = 0; c < 4 && op.swizzle[c] >= 0; ++c)
 					{
 						const unsigned int row = op.swizzle[c] / 4;
 						const unsigned int column = op.swizzle[c] - row * 4;
-
-						type scalar_type = op.to;
-						scalar_type.rows = 1;
-						scalar_type.cols = 1;
 
 						spirv_instruction &inst = add_instruction(spv::OpCompositeExtract, convert_type(scalar_type));
 						inst.add(result);
@@ -1845,10 +1836,18 @@ private:
 						components[c] = inst;
 					}
 
-					spirv_instruction &inst = add_instruction(spv::OpCompositeConstruct, convert_type(op.to));
-					for (int c = 0; c < 4 && op.swizzle[c] >= 0; ++c)
-						inst.add(components[c]);
-					result = inst;
+					// Result is only a vector if more than one component is read
+					if (op.swizzle[1] < 0)
+					{
+						result = components[0];
+					}
+					else
+					{
+						spirv_instruction &inst = add_instruction(spv::OpCompositeConstruct, convert_type(op.to));
+						for (int c = 0; c < 4 && op.swizzle[c] >= 0; ++c)
+							inst.add(components[c]);
+						result = inst;
+					}
 				}
 				break;
 			}
@@ -1867,11 +1866,11 @@ private:
 		spv::Id target = emit_access_chain(exp, i);
 		type base_type = exp.chain.empty() ? exp.type : i == 0 ? exp.chain[0].from : exp.chain[i - 1].to;
 
-		// TODO: Complex access chains like float4x4[0].m00m10[0] = 0;
 		// Work through all remaining operations in the access chain and apply them to the value
 		for (; i < exp.chain.size(); ++i)
 		{
 			const expression::operation &op = exp.chain[i];
+
 			switch (op.op)
 			{
 			case expression::operation::op_cast:
@@ -1904,33 +1903,40 @@ private:
 				}
 				break;
 			case expression::operation::op_matrix_swizzle:
-				if (op.swizzle[1] < 0)
 				{
+					type scalar_type = op.from;
+					scalar_type.rows = 1;
+					scalar_type.cols = 1;
+
 					spv::Id result =
 						add_instruction(spv::OpLoad, convert_type(base_type))
 							.add(target); // Pointer
 
-					spirv_instruction &inst = add_instruction(spv::OpCompositeInsert, convert_type(base_type));
-					inst.add(value); // Object
-					inst.add(result); // Composite
-					if (op.from.rows > 1)
+					// Insert each component of the value into the matrix individually
+					for (int k = 0; k < 4 && op.swizzle[k] >= 0; ++k)
 					{
-						const unsigned int row = op.swizzle[0] / 4;
-						const unsigned int column = op.swizzle[0] - row * 4;
-						inst.add(row);
+						spv::Id component = value;
+						if (op.swizzle[1] >= 0) // Value is only a vector if more than one component is written
+						{
+							component =
+								add_instruction(spv::OpCompositeExtract, convert_type(scalar_type))
+									.add(value) // Composite
+									.add(k);
+						}
+
+						spirv_instruction &inst = add_instruction(spv::OpCompositeInsert, convert_type(base_type));
+						inst.add(component); // Object
+						inst.add(result); // Composite
+						const unsigned int row = op.swizzle[k] / 4;
+						const unsigned int column = op.swizzle[k] - row * 4;
+						if (op.from.rows > 1) // Matrix types with a single row are actually vectors, so they don't need the extra index
+							inst.add(row);
 						inst.add(column);
-					}
-					else
-					{
-						inst.add(op.swizzle[0]);
+
+						result = inst;
 					}
 
-					value = inst;
-				}
-				else
-				{
-					// TODO: Implement matrix to vector swizzles
-					assert(false);
+					value = result;
 				}
 				break;
 			}
@@ -1963,17 +1969,21 @@ private:
 		spirv_instruction *access_chain =
 			&add_instruction(spv::OpAccessChain).add(exp.base); // Base
 
-		// Ignore first index into 1xN matrices, since they were translated to a vector type in SPIR-V
-		if (exp.chain[0].from.rows == 1 && exp.chain[0].from.cols > 1)
-			i = 1;
-
 		for (; i < exp.chain.size() && (
 			exp.chain[i].op == expression::operation::op_member ||
 			exp.chain[i].op == expression::operation::op_dynamic_index ||
 			exp.chain[i].op == expression::operation::op_constant_index); ++i)
-			access_chain->add(exp.chain[i].op == expression::operation::op_dynamic_index ?
-				exp.chain[i].index :
-				emit_constant(exp.chain[i].index)); // Indexes
+		{
+			const expression::operation &op = exp.chain[i];
+
+			// Ignore index into 1xN matrices, since they were translated to a vector type in SPIR-V
+			if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
+				continue;
+
+			access_chain->add(op.op == expression::operation::op_dynamic_index ?
+				op.index :
+				emit_constant(op.index)); // Indexes
+		}
 
 		access_chain->type = convert_type(exp.chain[i - 1].to, true, storage.first, storage.second); // Last type is the result
 		return access_chain->result;
