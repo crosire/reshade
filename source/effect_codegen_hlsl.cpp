@@ -623,7 +623,7 @@ protected:
 					break;
 				}
 				if (std::isinf(data.as_float[i])) {
-					s += std::signbit(data.as_float[i]) ? "1.#INF" : "-1.#INF";
+					s += std::signbit(data.as_float[i]) ? "-1.#INF" : "1.#INF";
 					break;
 				}
 				{
