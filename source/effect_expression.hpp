@@ -92,6 +92,7 @@ namespace reshadefx
 		bool is_signed() const { return base == t_min16int || base == t_int || (base >= t_sampler1d_int && base <= t_sampler3d_int) || (base >= t_storage1d_int && base <= t_storage3d_int) || is_floating_point(); }
 		bool is_unsigned() const { return base == t_min16uint || base == t_uint || (base >= t_sampler1d_uint && base <= t_sampler3d_uint) || (base >= t_storage1d_uint && base <= t_storage3d_uint); }
 
+		bool is_string() const { return base == t_string; }
 		bool is_struct() const { return base == t_struct; }
 		bool is_object() const { return is_texture() || is_sampler() || is_storage(); }
 		bool is_texture() const { return base >= t_texture1d && base <= t_texture3d; }

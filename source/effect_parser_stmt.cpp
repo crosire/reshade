@@ -1122,6 +1122,11 @@ bool reshadefx::parser::parse_struct()
 				parse_success = false;
 				error(member.location, 3038, '\'' + member.name + "': struct members cannot be void");
 			}
+			if (member.type.is_string())
+			{
+				parse_success = false;
+				error(member.location, 3038, '\'' + member.name + "': struct members cannot be string");
+			}
 			if (member.type.is_struct()) // Nesting structures would make input/output argument flattening more complicated, so prevent it for now
 			{
 				parse_success = false;
@@ -1249,6 +1254,12 @@ bool reshadefx::parser::parse_function(type type, std::string name, shader_type 
 	if (!expect('(')) // Functions always have a parameter list
 		return false;
 
+	if (type.is_string())
+	{
+		error(function_location, 3038, '\'' + name + "': function return type cannot be string");
+		return false;
+	}
+
 	if (type.qualifiers != 0)
 	{
 		error(function_location, 3047, '\'' + name + "': function return type cannot have any qualifiers");
@@ -1317,6 +1328,11 @@ bool reshadefx::parser::parse_function(type type, std::string name, shader_type 
 		{
 			parse_success = false;
 			error(param.location, 3038, '\'' + param.name + "': function parameters cannot be void");
+		}
+		if (param.type.is_string())
+		{
+			parse_success = false;
+			error(param.location, 3038, '\'' + param.name + "': function parameters cannot be string");
 		}
 
 		if (param.type.has(type::q_extern))
@@ -1519,6 +1535,12 @@ bool reshadefx::parser::parse_variable(type type, std::string name, bool global)
 		error(variable_location, 3038, '\'' + name + "': variables cannot be void");
 		return false;
 	}
+	if (type.is_string())
+	{
+		error(variable_location, 3038, '\'' + name + "': variables cannot be string");
+		return false;
+	}
+
 	if (type.has(type::q_in) || type.has(type::q_out))
 	{
 		error(variable_location, 3055, '\'' + name + "': variables cannot be declared 'in' or 'out'");
