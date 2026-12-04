@@ -281,6 +281,18 @@ void reshadefx::expression::add_cast_operation(const reshadefx::type &cast_type)
 				for (unsigned int i = 1; i < to.components(); ++i)
 					constant.as_uint[i] = constant.as_uint[0];
 
+			// Conversion to boolean has to normalize the value to zero or one
+			if (to.is_boolean())
+			{
+				if (from.is_floating_point())
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_uint[i] = constant.as_float[i] != 0.0f ? 1 : 0;
+				else
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_uint[i] = constant.as_uint[i] != 0 ? 1 : 0;
+				return;
+			}
+
 			// Next check whether the type needs casting as well (and don't convert between signed/unsigned, since that is handled by the union)
 			if (from.base == to.base || from.is_floating_point() == to.is_floating_point())
 				return;
