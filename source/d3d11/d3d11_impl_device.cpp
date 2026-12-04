@@ -1603,6 +1603,9 @@ bool reshade::d3d11::device_impl::wait(api::fence fence, uint64_t value, uint64_
 		DWORD res = WAIT_FAILED;
 
 		const HANDLE temp_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+		if (temp_event == nullptr)
+			return false;
+
 		if (SUCCEEDED(fence_object->SetEventOnCompletion(value, temp_event)))
 			res = WaitForSingleObject(temp_event, timeout_ms);
 

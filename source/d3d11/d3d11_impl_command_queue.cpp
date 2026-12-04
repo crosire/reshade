@@ -94,6 +94,8 @@ bool reshade::d3d11::device_context_impl::signal(api::fence fence, uint64_t valu
 		const auto impl = reinterpret_cast<fence_impl *>(fence.handle ^ 1);
 		if (value < impl->current_value)
 			return false;
+		// Event queries are looked up via the fence value, so this only works if each signal increments the value by one
+		assert(value == impl->current_value + 1);
 		impl->current_value = value;
 
 		_orig->End(impl->event_queries[value % std::size(impl->event_queries)].get());

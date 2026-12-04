@@ -773,6 +773,9 @@ void reshade::vulkan::command_list_impl::draw_or_dispatch_indirect(api::indirect
 			vk.CmdTraceRaysIndirect2KHR(_orig, offset + static_cast<uint64_t>(i) * stride);
 		break;
 #endif
+	default:
+		assert(false);
+		break;
 	}
 }
 
