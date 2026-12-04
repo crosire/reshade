@@ -1548,8 +1548,8 @@ protected:
 			case expression::operation::op_matrix_swizzle:
 				if (op.swizzle[1] < 0)
 				{
-					const char row = (op.swizzle[0] % 4);
-					const char col = (op.swizzle[0] - row) / 4;
+					const char row = op.swizzle[0] / 4;
+					const char col = op.swizzle[0] % 4;
 
 					expr_code += '[';
 					expr_code += to_digit(row);
@@ -1630,13 +1630,13 @@ protected:
 			case expression::operation::op_matrix_swizzle:
 				if (op.swizzle[1] < 0)
 				{
-					const char row = (op.swizzle[0] % 4);
-					const char col = (op.swizzle[0] - row) / 4;
+					const char row = op.swizzle[0] / 4;
+					const char col = op.swizzle[0] % 4;
 
 					code += '[';
-					code += '1' + row - 1;
+					code += to_digit(row);
 					code += "][";
-					code += '1' + col - 1;
+					code += to_digit(col);
 					code += ']';
 				}
 				else

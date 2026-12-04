@@ -868,7 +868,7 @@ protected:
 				code += '[' + std::to_string(member.type.array_length) + ']';
 
 			if (!member.semantic.empty())
-				code += " : " + convert_semantic(member.semantic, std::max(1u, member.type.components() / 4u) * std::max(1u, member.type.array_length));
+				code += " : " + convert_semantic(member.semantic, (member.type.is_matrix() ? member.type.cols : 1u) * std::max(1u, member.type.array_length));
 
 			code += ";\n";
 		}
@@ -1166,7 +1166,7 @@ protected:
 				code += '[' + std::to_string(param.type.array_length) + ']';
 
 			if (!param.semantic.empty())
-				code += " : " + convert_semantic(param.semantic, std::max(1u, param.type.cols / 4u) * std::max(1u, param.type.array_length));
+				code += " : " + convert_semantic(param.semantic, (param.type.is_matrix() ? param.type.cols : 1u) * std::max(1u, param.type.array_length));
 
 			code += ',';
 		}

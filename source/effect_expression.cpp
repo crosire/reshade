@@ -423,7 +423,7 @@ void reshadefx::expression::add_swizzle_access(const signed char swizzle[4], uns
 		uint32_t data[16];
 		std::memcpy(data, &constant.as_uint[0], sizeof(data));
 		for (unsigned int i = 0; i < length; ++i)
-			constant.as_uint[i] = data[swizzle[i]];
+			constant.as_uint[i] = data[prev_type.is_matrix() ? (swizzle[i] / 4) * prev_type.cols + (swizzle[i] % 4) : swizzle[i]];
 		std::memset(&constant.as_uint[length], 0, sizeof(uint32_t) * (16 - length)); // Clear the rest of the constant
 	}
 	else if (length == 1 && prev_type.is_vector()) // Use indexing when possible since the code generation logic is simpler in SPIR-V
