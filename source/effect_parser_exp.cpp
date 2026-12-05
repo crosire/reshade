@@ -1756,7 +1756,7 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 
 		// Parse right hand side of the assignment expression
 		// This may be another assignment expression to support chains like "a = b = c = 0;"
-		if (!parse_expression_assignment(rhs_exp))
+		if (!parse_initializer_list(rhs_exp, lhs_exp.type))
 			return false;
 
 		// Check if this is an assignment with an additional arithmetic instruction
@@ -1943,8 +1943,8 @@ bool reshadefx::parser::parse_initializer_list(expression &exp, type target_type
 			return false;
 		}
 
-		// Each element has to match the type it initializes exactly (without any implicit promotion or truncation)
-		if (!type::rank(element_exp.type, element_type) || element_exp.type.components() != element_type.components())
+		// Each element has to match the type it initializes exactly (without any implicit truncation, but with scalar promotion)
+		if (!type::rank(element_exp.type, element_type) || (element_exp.type.components() != element_type.components() && (!element_exp.type.is_scalar() || target_type.is_unbounded_array())))
 		{
 			error(element_exp.location, 3017, "initializer does not match type");
 			consume_until('}');
