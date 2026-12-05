@@ -1151,6 +1151,13 @@ bool reshadefx::preprocessor::evaluate_expression()
 				error(_token.location, "division by zero");
 				return false;
 			}
+			// Division by -1 is a negation, handle that separately to avoid the integer overflow exception for INT_MIN / -1
+			if (stack_index >= 2 && stack[stack_index - 1] == -1)
+			{
+				stack_index--;
+				IMPLEMENT_PP_UNARY_OPERATION(-);
+				break;
+			}
 			IMPLEMENT_PP_BINARY_OPERATION(/);
 			break;
 		case op_modulo:
@@ -1158,6 +1165,13 @@ bool reshadefx::preprocessor::evaluate_expression()
 			{
 				error(_token.location, "right operand of '%' is zero");
 				return false;
+			}
+			// Remainder of a division by -1 is always zero, handle that separately to avoid the integer overflow exception for INT_MIN % -1
+			if (stack_index >= 2 && stack[stack_index - 1] == -1)
+			{
+				stack_index--;
+				stack[stack_index - 1] = 0;
+				break;
 			}
 			IMPLEMENT_PP_BINARY_OPERATION(%);
 			break;

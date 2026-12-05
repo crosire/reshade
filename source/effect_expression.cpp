@@ -274,8 +274,10 @@ void reshadefx::expression::add_cast_operation(const reshadefx::type &cast_type)
 		const auto cast_constant = [](reshadefx::constant &constant, const reshadefx::type &from, const reshadefx::type &to) {
 			// Handle scalar to vector promotion first
 			if (from.is_scalar() && !to.is_scalar())
+			{
 				for (unsigned int i = 1; i < to.components(); ++i)
 					constant.as_uint[i] = constant.as_uint[0];
+			}
 
 			// Conversion to boolean has to normalize the value to zero or one
 			if (to.is_boolean())
@@ -293,12 +295,24 @@ void reshadefx::expression::add_cast_operation(const reshadefx::type &cast_type)
 			if (from.base == to.base || from.is_floating_point() == to.is_floating_point())
 				return;
 
-			if (!to.is_floating_point())
-				for (unsigned int i = 0; i < to.components(); ++i)
-					constant.as_uint[i] = static_cast<int>(constant.as_float[i]);
+			if (to.is_floating_point())
+			{
+				if (from.is_signed())
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_float[i] = static_cast<float>(constant.as_int[i]);
+				else
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_float[i] = static_cast<float>(constant.as_uint[i]);
+			}
 			else
-				for (unsigned int i = 0; i < to.components(); ++i)
-					constant.as_float[i] = static_cast<float>(constant.as_int[i]);
+			{
+				if (to.is_signed())
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_int[i] = static_cast<int32_t>(constant.as_float[i]);
+				else
+					for (unsigned int i = 0; i < to.components(); ++i)
+						constant.as_uint[i] = static_cast<uint32_t>(constant.as_float[i]);
+			}
 		};
 
 		for (struct constant &element : constant.array_data)
@@ -508,28 +522,40 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op, 
 	switch (op)
 	{
 	case tokenid::percent:
-		if (type.is_floating_point()) {
+		if (type.is_floating_point())
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				// Floating point modulo with zero is defined and results in NaN
 				if (rhs.as_float[i] == 0)
 					constant.as_float[i] = std::numeric_limits<float>::quiet_NaN();
 				else
 					constant.as_float[i] = std::fmod(constant.as_float[i], rhs.as_float[i]);
+			}
 		}
-		else if (type.is_signed()) {
+		else if (type.is_signed())
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				// Integer modulo with zero on the other hand is not defined, so do not fold this expression in that case
 				if (rhs.as_int[i] == 0)
 					return false;
+				// Remainder of a division by -1 is always zero, handle that separately to avoid the integer overflow exception for INT_MIN % -1
+				if (rhs.as_int[i] == -1)
+					constant.as_int[i] = 0;
 				else
 					constant.as_int[i] %= rhs.as_int[i];
+			}
 		}
-		else {
+		else
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				if (rhs.as_uint[i] == 0)
 					return false;
 				else
 					constant.as_uint[i] %= rhs.as_uint[i];
+			}
 		}
 		break;
 	case tokenid::star:
@@ -557,25 +583,37 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op, 
 				constant.as_uint[i] -= rhs.as_uint[i];
 		break;
 	case tokenid::slash:
-		if (type.is_floating_point()) {
+		if (type.is_floating_point())
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				// Floating point division by zero is well defined and results in infinity or NaN
 				constant.as_float[i] /= rhs.as_float[i];
+			}
 		}
-		else if (type.is_signed()) {
+		else if (type.is_signed())
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				// Integer division by zero on the other hand is not defined, so do not fold this expression in that case
 				if (rhs.as_int[i] == 0)
 					return false;
+				// Division by -1 is a negation, handle that separately to avoid the integer overflow exception for INT_MIN / -1
+				if (rhs.as_int[i] == -1)
+					constant.as_int[i] = -constant.as_int[i];
 				else
 					constant.as_int[i] /= rhs.as_int[i];
+			}
 		}
-		else {
+		else
+		{
 			for (unsigned int i = 0; i < type.components(); ++i)
+			{
 				if (rhs.as_uint[i] == 0)
 					return false;
 				else
 					constant.as_uint[i] /= rhs.as_uint[i];
+			}
 		}
 		break;
 	case tokenid::ampersand:
