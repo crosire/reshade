@@ -791,12 +791,12 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 
 		exp.reset_to_rvalue_constant(location, std::move(value));
 	}
-	else if (type type = {}; accept_type_class(type)) // Check if this is a constructor call expression
+	else if (type construct_type = {}; accept_type_class(construct_type)) // Check if this is a constructor call expression
 	{
 		if (!expect('('))
 			return false;
 
-		if (!type.is_numeric())
+		if (!construct_type.is_numeric())
 		{
 			error(location, 3037, "constructors only defined for numeric base types");
 			return false;
@@ -812,6 +812,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 		// Parse entire argument expression list
 		bool is_constant = true;
 		unsigned int num_components = 0;
+		bool has_loaded_argument = false;
 		std::vector<expression> arguments;
 
 		while (!peek(')'))
@@ -836,6 +837,14 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 			}
 
+			// Load the argument right away, so that side effects of the following arguments do not affect it
+			// The last argument is loaded too if any previous one was, so that all arguments are loaded the same way 
+			if (argument_exp.is_lvalue && (has_loaded_argument || !peek(')')))
+			{
+				argument_exp.reset_to_rvalue(argument_exp.location, _codegen->emit_load(argument_exp, true), argument_exp.type);
+				has_loaded_argument = true;
+			}
+
 			is_constant &= argument_exp.is_constant; // Result is only constant if all arguments are constant
 			num_components += argument_exp.type.components();
 		}
@@ -845,13 +854,13 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			return false;
 
 		// The total number of argument elements needs to match the number of elements in the result type
-		if (num_components != type.components())
+		if (num_components != construct_type.components())
 		{
 			error(location, 3014, "incorrect number of arguments to numeric-type constructor");
 			return false;
 		}
 
-		assert(num_components > 0 && num_components <= 16 && !type.is_array());
+		assert(num_components > 0 && num_components <= 16 && !construct_type.is_array());
 
 		if (is_constant) // Constants can be converted at compile time
 		{
@@ -859,15 +868,15 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			unsigned int i = 0;
 			for (expression &argument_exp : arguments)
 			{
-				argument_exp.add_cast_operation({ type.base, argument_exp.type.rows, argument_exp.type.cols });
+				argument_exp.add_cast_operation({ construct_type.base, argument_exp.type.rows, argument_exp.type.cols });
 
-				for (unsigned int k = 0; k < argument_exp.type.components(); ++k)
-					result.as_uint[i++] = argument_exp.constant.as_uint[k];
+				for (unsigned int c = 0; c < argument_exp.type.components(); ++c)
+					result.as_uint[i++] = argument_exp.constant.as_uint[c];
 			}
 
-			exp.reset_to_rvalue_constant(location, std::move(result), type);
+			exp.reset_to_rvalue_constant(location, std::move(result), construct_type);
 		}
-		else if (arguments.size() > 1 || (arguments[0].type.is_matrix() && type.is_vector())) // Constructing a vector from a matrix is not a valid cast, so has to be done component-wise too
+		else if (arguments.size() > 1 || (arguments[0].type.is_matrix() && construct_type.is_vector())) // Constructing a vector from a matrix is not a valid cast, so has to be done component-wise too
 		{
 			// Flatten all arguments to a list of scalars
 			for (auto it = arguments.begin(); it != arguments.end();)
@@ -877,8 +886,8 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				{
 					expression &argument_exp = *it++;
 
-					struct type scalar_type = argument_exp.type;
-					scalar_type.base = type.base;
+					type scalar_type = argument_exp.type;
+					scalar_type.base = construct_type.base;
 					argument_exp.add_cast_operation(scalar_type);
 
 					argument_exp.reset_to_rvalue(argument_exp.location, _codegen->emit_load(argument_exp), scalar_type);
@@ -900,16 +909,16 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				}
 			}
 
-			const codegen::id result = _codegen->emit_construct(location, type, arguments);
+			const codegen::id result = _codegen->emit_construct(location, construct_type, arguments);
 
-			exp.reset_to_rvalue(location, result, type);
+			exp.reset_to_rvalue(location, result, construct_type);
 		}
 		else // A constructor call with a single argument is identical to a cast
 		{
 			assert(!arguments.empty());
 
 			// Reset expression to the only argument and add cast to expression access chain
-			exp = std::move(arguments[0]); exp.add_cast_operation(type);
+			exp = std::move(arguments[0]); exp.add_cast_operation(construct_type);
 		}
 	}
 	// At this point only identifiers are left to check and resolve
@@ -931,7 +940,9 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			}
 
 			// Parse entire argument expression list
+			bool has_loaded_argument = false;
 			std::vector<expression> arguments;
+			std::vector<expression> parameters;
 
 			while (!peek(')'))
 			{
@@ -947,6 +958,15 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				// Parse the argument expression
 				if (!parse_expression_assignment(argument_exp))
 					return false;
+
+				// Load the argument right away, so that side effects of the following arguments do not affect it (the argument itself stays an l-value for output and object parameters)
+				// The last argument is loaded too if any previous one was, so that all arguments are loaded the same way
+				expression &parameter_exp = parameters.emplace_back(argument_exp);
+				if (argument_exp.is_lvalue && !argument_exp.type.is_object() && (has_loaded_argument || !peek(')')))
+				{
+					parameter_exp.reset_to_rvalue(argument_exp.location, _codegen->emit_load(argument_exp, true), argument_exp.type);
+					has_loaded_argument = true;
+				}
 			}
 
 			// The list should be terminated with a parenthesis
@@ -983,12 +1003,12 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 			}
 
-			std::vector<expression> parameters(symbol.function->parameter_list.size());
+			parameters.resize(symbol.function->parameter_list.size());
 
-			// We need to allocate some temporary variables to pass in and load results from pointer parameters
+			// Turn the argument values into parameters, which means allocating some temporary variables to pass in and load results from pointer parameters
 			for (size_t i = 0; i < arguments.size(); ++i)
 			{
-				const auto &param_type = symbol.function->parameter_list[i].type;
+				const type &param_type = symbol.function->parameter_list[i].type;
 
 				if (param_type.has(type::q_out) && (!arguments[i].is_lvalue || (arguments[i].type.has(type::q_const) && !arguments[i].type.is_object())))
 				{
@@ -999,54 +1019,47 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				if (arguments[i].type.components() > param_type.components())
 					warning(arguments[i].location, 3206, "implicit truncation of vector type");
 
-				if (symbol.op == symbol_type::function || param_type.has(type::q_out))
+				expression argument_exp = parameters[i];
+				argument_exp.add_cast_operation(param_type);
+
+				if (symbol.op != symbol_type::function && !param_type.has(type::q_out))
 				{
-					if (param_type.is_object() || param_type.has(type::q_groupshared) /* Special case for atomic intrinsics */)
-					{
-						if (arguments[i].type != param_type)
-						{
-							error(location, 3004, "no matching intrinsic overload for '" + identifier + '\'');
-							return false;
-						}
-
-						assert(arguments[i].is_lvalue);
-
-						// Do not shadow object or pointer parameters to function calls
-						size_t chain_index = 0;
-						const codegen::id access_chain = _codegen->emit_access_chain(arguments[i], chain_index);
-						parameters[i].reset_to_lvalue(arguments[i].location, access_chain, param_type);
-						assert(chain_index == arguments[i].chain.size());
-
-						// This is referencing a l-value, but want to avoid copying below
-						parameters[i].is_lvalue = false;
-					}
-					else
-					{
-						// All user-defined functions actually accept pointers as arguments, same applies to intrinsics with 'out' parameters
-						const codegen::id temp_variable = _codegen->define_variable(arguments[i].location, param_type);
-						parameters[i].reset_to_lvalue(arguments[i].location, temp_variable, param_type);
-					}
-				}
-				else
-				{
-					expression argument_exp = arguments[i];
-					argument_exp.add_cast_operation(param_type);
 					const codegen::id argument_value = _codegen->emit_load(argument_exp);
-					parameters[i].reset_to_rvalue(argument_exp.location, argument_value, param_type);
+					parameters[i].reset_to_rvalue(arguments[i].location, argument_value, param_type);
 
 					// Keep track of whether the parameter is a constant for code generation (this makes the expression invalid for all other uses)
 					parameters[i].is_constant = argument_exp.is_constant;
+					continue;
 				}
-			}
 
-			// Copy in parameters from the argument access chains to parameter variables
-			for (size_t i = 0; i < arguments.size(); ++i)
-			{
-				// Only do this for pointer parameters as discovered above
+				if (param_type.is_object() || param_type.has(type::q_groupshared) /* Special case for atomic intrinsics */)
+				{
+					if (arguments[i].type != param_type)
+					{
+						error(location, 3004, "no matching intrinsic overload for '" + identifier + '\'');
+						return false;
+					}
+
+					assert(arguments[i].is_lvalue);
+
+					// Do not shadow object or pointer parameters to function calls
+					size_t chain_index = 0;
+					const codegen::id access_chain = _codegen->emit_access_chain(arguments[i], chain_index);
+					parameters[i].reset_to_lvalue(arguments[i].location, access_chain, param_type);
+					assert(chain_index == arguments[i].chain.size());
+
+					// This is referencing a l-value, but want to avoid copying below
+					parameters[i].is_lvalue = false;
+					continue;
+				}
+
+				// All user-defined functions actually accept pointers as arguments, same applies to intrinsics with 'out' parameters
+				const codegen::id temp_variable = _codegen->define_variable(arguments[i].location, param_type);
+				parameters[i].reset_to_lvalue(arguments[i].location, temp_variable, param_type);
+
+				// Copy in argument value to the parameter variable
 				if (parameters[i].is_lvalue && parameters[i].type.has(type::q_in) && !parameters[i].type.is_object())
 				{
-					expression argument_exp = arguments[i];
-					argument_exp.add_cast_operation(parameters[i].type);
 					const codegen::id argument_value = _codegen->emit_load(argument_exp);
 					_codegen->emit_store(parameters[i], argument_value);
 				}
@@ -1063,8 +1076,10 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				const codegen::id temp_variable = _codegen->define_variable(param.location, param.type);
 				parameters[i].reset_to_lvalue(param.location, temp_variable, param.type);
 
-				const codegen::id argument_value = _codegen->emit_constant(param.type, param.default_value);
-				_codegen->emit_store(parameters[i], argument_value);
+				{
+					const codegen::id argument_value = _codegen->emit_constant(param.type, param.default_value);
+					_codegen->emit_store(parameters[i], argument_value);
+				}
 			}
 
 			if (precise)
@@ -1085,6 +1100,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				{
 					expression argument_exp = parameters[i];
 					argument_exp.add_cast_operation(arguments[i].type);
+
 					const codegen::id argument_value = _codegen->emit_load(argument_exp);
 					_codegen->emit_store(arguments[i], argument_value);
 				}
@@ -1594,6 +1610,10 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 				return false;
 			}
 
+			// Load the condition right away, so that side effects of the values do not affect it
+			if (lhs_exp.is_lvalue)
+				lhs_exp.reset_to_rvalue(lhs_exp.location, _codegen->emit_load(lhs_exp, true), lhs_exp.type);
+
 #if RESHADEFX_SHORT_CIRCUIT
 			// Switch block to a new one before parsing first part in case it needs to be skipped during short-circuiting
 			const codegen::id merge_block = _codegen->create_block();
@@ -1612,6 +1632,10 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 			// Parse the first part of the right hand side of the ternary operation
 			if (!parse_expression(true_exp))
 				return false;
+
+			// Load the first value right away, so that side effects of the second value do not affect it
+			if (true_exp.is_lvalue)
+				true_exp.reset_to_rvalue(true_exp.location, _codegen->emit_load(true_exp, true), true_exp.type);
 
 			if (!expect(':'))
 				return false;
@@ -1852,6 +1876,7 @@ bool reshadefx::parser::parse_initializer_list(expression &exp, type type)
 	}
 
 	bool is_constant = true;
+	bool has_loaded_element = false;
 	std::vector<expression> elements;
 
 	while (!peek('}'))
@@ -1899,6 +1924,14 @@ bool reshadefx::parser::parse_initializer_list(expression &exp, type type)
 			error(element_exp.location, 3017, "initializer does not match type");
 			consume_until('}');
 			return false;
+		}
+
+		// Load the element right away, so that side effects of the following elements do not affect it
+		// The last element is loaded too if any previous one was, so that all elements are loaded the same way
+		if (element_exp.is_lvalue && (has_loaded_element || !peek('}')))
+		{
+			element_exp.reset_to_rvalue(element_exp.location, _codegen->emit_load(element_exp, true), element_exp.type);
+			has_loaded_element = true;
 		}
 
 		element_exp.add_cast_operation(element_type);
