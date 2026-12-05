@@ -698,11 +698,15 @@ bool reshadefx::preprocessor::parse_pragma()
 			continue;
 
 		// Collapse all whitespace down to a single space
-		if (_token == tokenid::space)
-			pragma += ' ';
-		else
+		if (_token != tokenid::space)
 			pragma += _current_token_raw_data;
+		else if (pragma.back() != ' ')
+			pragma += ' ';
 	}
+
+	// Trim whitespace following the pragma (e.g. before a comment)
+	if (pragma.back() == ' ')
+		pragma.pop_back();
 
 	if (pragma == "once")
 	{
@@ -1209,11 +1213,11 @@ bool reshadefx::preprocessor::evaluate_identifier_as_macro()
 				if (_token == tokenid::parenthesis_close && --parentheses_level < 0)
 					break;
 
-				// Collapse all whitespace down to a single space
-				if (_token == tokenid::space)
-					argument += ' ';
-				else
+				// Collapse all whitespace (including line breaks in arguments spanning multiple lines) down to a single space
+				if (_token != tokenid::space && _token != tokenid::end_of_line)
 					argument += _current_token_raw_data;
+				else if (!argument.empty() && argument.back() != ' ')
+					argument += ' ';
 			}
 
 			// Trim whitespace following the argument
