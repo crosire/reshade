@@ -1396,6 +1396,10 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 			}
 
+			// Indices are always integers
+			if (index_exp.type.is_boolean())
+				index_exp.add_cast_operation(type::t_int);
+
 			// Add index expression to current access chain
 			if (index_exp.is_constant)
 			{
