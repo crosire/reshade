@@ -403,28 +403,23 @@ void reshadefx::preprocessor::parse()
 		switch (_token)
 		{
 		case tokenid::hash_def:
-			parse_def();
-			if (!expect(tokenid::end_of_line))
+			if (!parse_def() || !expect(tokenid::end_of_line))
 				consume_until(tokenid::end_of_line);
 			continue;
 		case tokenid::hash_undef:
-			parse_undef();
-			if (!expect(tokenid::end_of_line))
+			if (!parse_undef() || !expect(tokenid::end_of_line))
 				consume_until(tokenid::end_of_line);
 			continue;
 		case tokenid::hash_error:
-			parse_error();
-			if (!expect(tokenid::end_of_line))
+			if (!parse_error() || !expect(tokenid::end_of_line))
 				consume_until(tokenid::end_of_line);
 			continue;
 		case tokenid::hash_warning:
-			parse_warning();
-			if (!expect(tokenid::end_of_line))
+			if (!parse_warning() || !expect(tokenid::end_of_line))
 				consume_until(tokenid::end_of_line);
 			continue;
 		case tokenid::hash_pragma:
-			parse_pragma();
-			if (!expect(tokenid::end_of_line))
+			if (!parse_pragma() || !expect(tokenid::end_of_line))
 				consume_until(tokenid::end_of_line);
 			continue;
 		case tokenid::hash_include:
@@ -465,12 +460,16 @@ void reshadefx::preprocessor::parse()
 	_output += '\n';
 }
 
-void reshadefx::preprocessor::parse_def()
+bool reshadefx::preprocessor::parse_def()
 {
 	if (!expect(tokenid::identifier))
-		return;
+		return false;
+
 	if (_token.literal_as_string == "defined")
-		return warning(_token.location, "macro name 'defined' is reserved");
+	{
+		warning(_token.location, "macro name 'defined' is reserved");
+		return true;
+	}
 
 	const location location = std::move(_token.location);
 
@@ -494,22 +493,30 @@ void reshadefx::preprocessor::parse_def()
 			definition.is_variadic = true;
 
 		if (!expect(tokenid::parenthesis_close))
-			return;
+			return false;
 	}
 
 	create_macro_replacement_list(definition);
 
 	if (!add_macro_definition(macro_name, definition))
-		return error(location, "redefinition of '" + macro_name + "'");
+		error(location, "redefinition of '" + macro_name + "'");
+
+	return true;
 }
-void reshadefx::preprocessor::parse_undef()
+bool reshadefx::preprocessor::parse_undef()
 {
 	if (!expect(tokenid::identifier))
-		return;
+		return false;
+
 	if (_token.literal_as_string == "defined")
-		return warning(_token.location, "macro name 'defined' is reserved");
+	{
+		warning(_token.location, "macro name 'defined' is reserved");
+		return true;
+	}
 
 	_macros.erase(_token.literal_as_string);
+
+	return true;
 }
 
 void reshadefx::preprocessor::parse_if()
@@ -651,31 +658,35 @@ void reshadefx::preprocessor::parse_endif()
 	_if_stack.pop_back();
 }
 
-void reshadefx::preprocessor::parse_error()
+bool reshadefx::preprocessor::parse_error()
 {
 	const location keyword_location = std::move(_token.location);
 
 	if (!expect(tokenid::string_literal))
-		return;
+		return false;
 
 	error(keyword_location, _token.literal_as_string);
+
+	return true;
 }
-void reshadefx::preprocessor::parse_warning()
+bool reshadefx::preprocessor::parse_warning()
 {
 	const location keyword_location = std::move(_token.location);
 
 	if (!expect(tokenid::string_literal))
-		return;
+		return false;
 
 	warning(keyword_location, _token.literal_as_string);
+
+	return true;
 }
 
-void reshadefx::preprocessor::parse_pragma()
+bool reshadefx::preprocessor::parse_pragma()
 {
 	const location keyword_location = std::move(_token.location);
 
 	if (!expect(tokenid::identifier))
-		return;
+		return false;
 
 	std::string pragma = std::move(_token.literal_as_string);
 
@@ -701,11 +712,13 @@ void reshadefx::preprocessor::parse_pragma()
 		{
 			file_it->second.clear();
 		}
-		return;
+		return true;
 	}
 
 	// Convert preprocessor pragma directive to pragma operator
 	_output += "_Pragma(" + escape_string(pragma) + ")\n";
+
+	return true;
 }
 
 void reshadefx::preprocessor::parse_include()

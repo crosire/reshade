@@ -117,17 +117,17 @@ namespace reshadefx
 		bool expect(tokenid tokid);
 
 		void parse();
-		void parse_def();
-		void parse_undef();
+		bool parse_def();
+		bool parse_undef();
 		void parse_if();
 		void parse_ifdef();
 		void parse_ifndef();
 		void parse_elif();
 		void parse_else();
 		void parse_endif();
-		void parse_error();
-		void parse_warning();
-		void parse_pragma();
+		bool parse_error();
+		bool parse_warning();
+		bool parse_pragma();
 		void parse_include();
 
 		bool evaluate_expression();
