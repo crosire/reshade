@@ -320,6 +320,15 @@ void reshadefx::expression::add_cast_operation(const reshadefx::type &cast_type)
 	type = cast_type;
 	type.qualifiers |= type::q_const; // Casting always makes expression not modifiable
 }
+void reshadefx::expression::add_cast_operation(reshadefx::type::datatype cast_base)
+{
+	if (type.base == cast_base)
+		return;
+
+	reshadefx::type cast_type = type;
+	cast_type.base = cast_base;
+	add_cast_operation(cast_type);
+}
 void reshadefx::expression::add_member_access(unsigned int index, const reshadefx::type &in_type)
 {
 	assert(type.is_struct());

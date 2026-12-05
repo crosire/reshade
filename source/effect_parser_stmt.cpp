@@ -846,7 +846,7 @@ bool reshadefx::parser::parse_statement(bool scoped)
 				// Cannot return to void
 				if (return_type.is_void())
 				{
-					error(statement_location, 3079, "void functions cannot return a value");
+					error(statement_location, 3079, '\'' + _codegen->_current_function->name + "': void functions cannot return a value");
 					// Consume the semicolon that follows the return expression so that parsing may continue
 					accept(';');
 					return false;
@@ -855,7 +855,7 @@ bool reshadefx::parser::parse_statement(bool scoped)
 				// Cannot return arrays from a function
 				if (return_exp.type.is_array() || !type::rank(return_exp.type, return_type))
 				{
-					error(statement_location, 3017, "expression (" + return_exp.type.description() + ") does not match function return type (" + return_type.description() + ')');
+					error(statement_location, 3017, "cannot implicitly convert from '" + return_exp.type.description() + "' to '" + return_type.description() + '\'');
 					accept(';');
 					return false;
 				}
@@ -873,7 +873,7 @@ bool reshadefx::parser::parse_statement(bool scoped)
 			else if (!return_type.is_void())
 			{
 				// No return value was found, but the function expects one
-				error(statement_location, 3080, "function must return a value");
+				error(statement_location, 3080, '\'' + _codegen->_current_function->name + "': function must return a value");
 
 				// Consume the semicolon that follows the return expression so that parsing may continue
 				accept(';');
@@ -1070,15 +1070,15 @@ bool reshadefx::parser::parse_annotations(std::vector<annotation> &annotations)
 			return false;
 		}
 
-		if (annotation_exp.is_constant)
-		{
-			annotations.push_back({ annotation_exp.type, std::move(name), std::move(annotation_exp.constant) });
-		}
-		else // Continue parsing annotations despite this not being a constant, since the syntax is still correct
+		if (!annotation_exp.is_constant)
 		{
 			parse_success = false;
 			error(annotation_exp.location, 3011, "value must be a literal expression");
+			// Continue parsing annotations despite this not being a constant, since the syntax is still correct
+			continue;
 		}
+
+		annotations.push_back({ annotation_exp.type, std::move(name), std::move(annotation_exp.constant) });
 	}
 
 	return expect('>') && parse_success;
@@ -1679,15 +1679,9 @@ bool reshadefx::parser::parse_variable(type type, std::string name, bool global)
 				return false;
 			}
 
-			// Check type compatibility
-			if ((!type.is_unbounded_array() && initializer.type.array_length != type.array_length) || !type::rank(initializer.type, type))
+			if (!type::rank(initializer.type, type))
 			{
-				error(initializer.location, 3017, '\'' + name + "': initial value (" + initializer.type.description() + ") does not match variable type (" + type.description() + ')');
-				return false;
-			}
-			if ((initializer.type.rows < type.rows || initializer.type.cols < type.cols) && !initializer.type.is_scalar())
-			{
-				error(initializer.location, 3017, '\'' + name + "': cannot implicitly convert these vector types (from " + initializer.type.description() + " to " + type.description() + ')');
+				error(initializer.location, 3017, "cannot implicitly convert from '" + initializer.type.description() + "' to '" + type.description() + '\'');
 				return false;
 			}
 
@@ -2628,17 +2622,19 @@ bool reshadefx::parser::parse_technique_pass(pass &info)
 				}
 			}
 
-			for (codegen::id id : vs_info.referenced_samplers)
+			for (const function *const entry_point : { &vs_info, &ps_info })
 			{
-				const sampler &sampler = _codegen->get_sampler(id);
-				if (std::find(std::begin(info.render_target_names), std::end(info.render_target_names), sampler.texture_name) != std::end(info.render_target_names))
-					error(pass_location, 3020, '\'' + sampler.texture_name + "': cannot sample from texture that is also used as render target in the same pass");
-			}
-			for (codegen::id id : ps_info.referenced_samplers)
-			{
-				const sampler &sampler = _codegen->get_sampler(id);
-				if (std::find(std::begin(info.render_target_names), std::end(info.render_target_names), sampler.texture_name) != std::end(info.render_target_names))
-					error(pass_location, 3020, '\'' + sampler.texture_name + "': cannot sample from texture that is also used as render target in the same pass");
+				for (codegen::id id : entry_point->referenced_samplers)
+				{
+					const sampler &sampler = _codegen->get_sampler(id);
+					if (std::find(std::begin(info.render_target_names), std::end(info.render_target_names), sampler.texture_name) != std::end(info.render_target_names))
+					{
+						// Render target and sampler texture names are unique names, so look up the texture to report the name it was declared with
+						const texture &target_info = *std::find_if(_codegen->module().textures.begin(), _codegen->module().textures.end(),
+							[&sampler](const texture &info) { return info.unique_name == sampler.texture_name; });
+						error(pass_location, 3020, '\'' + target_info.name + "': cannot sample from texture that is also used as render target in the same pass");
+					}
+				}
 			}
 
 			if (!vs_info.referenced_storages.empty() || !ps_info.referenced_storages.empty())

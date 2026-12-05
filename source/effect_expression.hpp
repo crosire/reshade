@@ -216,6 +216,11 @@ namespace reshadefx
 		/// <param name="type">Type to cast the expression to.</param>
 		void add_cast_operation(const reshadefx::type &type);
 		/// <summary>
+		/// Adds a cast operation to the current access chain.
+		/// </summary>
+		/// <param name="cast_base">Base type to cast the expression to (keeping its dimensions).</param>
+		void add_cast_operation(reshadefx::type::datatype cast_base);
+		/// <summary>
 		/// Adds a structure member lookup to the current access chain.
 		/// </summary>
 		/// <param name="index">Index of the member to dereference.</param>
