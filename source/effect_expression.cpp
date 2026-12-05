@@ -35,13 +35,9 @@ reshadefx::type reshadefx::type::merge(const type &lhs, const type &rhs)
 	// Some qualifiers propagate to the result
 	result.qualifiers = (lhs.qualifiers & type::q_precise) | (rhs.qualifiers & type::q_precise);
 
-	// Cannot merge array types, assume no arrays
-	result.array_length = 0;
-	assert(lhs.array_length == 0 && rhs.array_length == 0);
-
-	// In case this is a structure, assume they are the same
-	result.struct_definition = rhs.struct_definition;
-	assert(lhs.struct_definition == rhs.struct_definition || lhs.struct_definition == 0);
+	// Cannot merge array types, so just go with the left hand side
+	result.array_length = lhs.array_length;
+	result.struct_definition = lhs.struct_definition;
 
 	return result;
 }

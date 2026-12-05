@@ -2316,6 +2316,44 @@ private:
 
 		add_location(loc, *_current_block_data);
 
+		// Select only works on scalars and vectors in SPIR-V before version 1.4, so need to apply it to matrices row-wise
+		if (res_type.is_matrix() && res_type.rows != 1)
+		{
+			std::vector<spv::Id> ids;
+			ids.reserve(res_type.rows);
+
+			type vector_type = res_type;
+			vector_type.rows = res_type.cols;
+			vector_type.cols = 1;
+
+			spirv_instruction &condition_inst = add_instruction(spv::OpCompositeConstruct, convert_type({ type::t_bool, res_type.cols, 1 }));
+			for (unsigned int col = 0; col < res_type.cols; ++col)
+				condition_inst.add(condition);
+			const spv::Id condition_vector = condition_inst;
+
+			for (unsigned int row = 0; row < res_type.rows; ++row)
+			{
+				const spv::Id true_elem = add_instruction(spv::OpCompositeExtract, convert_type(vector_type))
+					.add(true_value)
+					.add(row);
+				const spv::Id false_elem = add_instruction(spv::OpCompositeExtract, convert_type(vector_type))
+					.add(false_value)
+					.add(row);
+
+				spirv_instruction &inst = add_instruction(spv::OpSelect, convert_type(vector_type));
+				inst.add(condition_vector);
+				inst.add(true_elem);
+				inst.add(false_elem);
+
+				ids.push_back(inst);
+			}
+
+			spirv_instruction &inst = add_instruction(spv::OpCompositeConstruct, convert_type(res_type));
+			inst.add(ids.begin(), ids.end());
+
+			return inst;
+		}
+
 		spirv_instruction &inst = add_instruction(spv::OpSelect, convert_type(res_type));
 		inst.add(condition); // Condition
 		inst.add(true_value); // Object 1

@@ -1656,22 +1656,39 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 			if (!parse_expression_assignment(false_exp))
 				return false;
 
-			// Check that the condition dimension matches that of at least one side
-			if (lhs_exp.type.rows != true_exp.type.rows && lhs_exp.type.cols != true_exp.type.cols)
-			{
-				error(lhs_exp.location, 3020, "dimension of conditional does not match value");
-				return false;
-			}
-
 			// Check that the two value expressions can be converted between each other
-			if (true_exp.type.array_length != false_exp.type.array_length || true_exp.type.struct_definition != false_exp.type.struct_definition)
+			if (!true_exp.type.is_numeric() || true_exp.type.is_array() || !false_exp.type.is_numeric() || false_exp.type.is_array() || (true_exp.type.is_vector() && false_exp.type.is_matrix()) || (true_exp.type.is_matrix() && false_exp.type.is_vector()))
 			{
-				error(false_exp.location, 3020, "type mismatch between conditional values");
+				error(lhs_exp.location, 3020, "type mismatch between conditional values");
 				return false;
 			}
 
 			// Deduce the result base type based on implicit conversion rules
-			const type type = type::merge(true_exp.type, false_exp.type);
+			type type = type::merge(true_exp.type, false_exp.type);
+
+			// A vector condition selects per component, so the result has the dimension of the condition
+			if (lhs_exp.type.is_vector())
+			{
+				if (type.is_matrix() || type.rows > lhs_exp.type.rows)
+				{
+					error(lhs_exp.location, 3020, "dimension of conditional does not match value");
+					return false;
+				}
+
+				type.rows = lhs_exp.type.rows;
+				type.cols = 1;
+
+				if (!true_exp.type.is_scalar() && true_exp.type.components() < type.components())
+				{
+					error(true_exp.location, 3017, "cannot implicitly convert from '" + true_exp.type.description() + "' to '" + type.description() + '\'');
+					return false;
+				}
+				if (!false_exp.type.is_scalar() && false_exp.type.components() < type.components())
+				{
+					error(false_exp.location, 3017, "cannot implicitly convert from '" + false_exp.type.description() + "' to '" + type.description() + '\'');
+					return false;
+				}
+			}
 
 			if (true_exp.type.components() > type.components())
 				warning(true_exp.location, 3206, "implicit truncation of vector type");
@@ -1682,8 +1699,8 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 			// Reset block to left-hand side since the load of the condition value has to happen in there
 			_codegen->set_block(condition_block);
 #else
-			// The conditional operator instruction expects the condition to be a boolean type
-			lhs_exp.add_cast_operation({ type::t_bool, type.rows, 1 });
+			// The conditional operator instruction expects the condition to be a boolean type (with the dimension of the result if that is a vector)
+			lhs_exp.add_cast_operation({ type::t_bool, type.is_matrix() ? 1 : type.rows, 1 });
 #endif
 			true_exp.add_cast_operation(type);
 			false_exp.add_cast_operation(type);
