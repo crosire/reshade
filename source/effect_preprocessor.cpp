@@ -779,6 +779,9 @@ void reshadefx::preprocessor::parse_include()
 			if (std::filesystem::exists(file_path = include_path / file_name, ec))
 				break;
 
+	// Normalize path, so that the same file is identified by the same name regardless of how it was found (e.g. for "#pragma once" and the recursion check below)
+	file_path = file_path.lexically_normal();
+
 	const std::string file_path_string = file_path.u8string();
 
 	// Detect recursive include and abort to avoid infinite loop
