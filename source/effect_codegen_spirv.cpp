@@ -1599,7 +1599,6 @@ private:
 
 				storage.first = spv::StorageClassUniform;
 				is_uniform_bool = base_type.is_boolean();
-
 				if (is_uniform_bool)
 					base_type.base = type::t_uint;
 
@@ -1638,6 +1637,9 @@ private:
 				}
 
 				base_type = exp.chain[i - 1].to;
+				if (is_uniform_bool)
+					base_type.base = type::t_uint;
+
 				access_chain->type = convert_type(base_type, true, storage.first, storage.second); // Last type is the result
 				result = access_chain->result;
 			}
@@ -1655,12 +1657,14 @@ private:
 		// Need to convert boolean uniforms which are actually integers in SPIR-V
 		if (is_uniform_bool)
 		{
+			const spv::Id zero_constant = emit_constant(base_type, 0);
+
 			base_type.base = type::t_bool;
 
 			result =
 				add_instruction(spv::OpINotEqual, convert_type(base_type))
 					.add(result)
-					.add(emit_constant(0));
+					.add(zero_constant);
 		}
 
 		// Work through all remaining operations in the access chain and apply them to the value
@@ -1672,17 +1676,89 @@ private:
 			switch (op.op)
 			{
 			case expression::operation::op_cast:
+				if (op.from.base != op.to.base)
+				{
+					type cast_type = op.from;
+					cast_type.base = op.to.base;
+
+					if (op.from.is_boolean())
+					{
+						const spv::Id true_constant = emit_constant(cast_type, 1);
+						const spv::Id false_constant = emit_constant(cast_type, 0);
+
+						result =
+							add_instruction(spv::OpSelect, convert_type(cast_type))
+								.add(result) // Condition
+								.add(true_constant)
+								.add(false_constant);
+					}
+					else if (op.to.is_boolean())
+					{
+						// Add instruction to compare value against zero instead of casting
+						const spv::Id zero_constant = emit_constant(op.from, 0);
+
+						result =
+							add_instruction(op.from.is_floating_point() ? spv::OpFOrdNotEqual : spv::OpINotEqual, convert_type(cast_type))
+								.add(result)
+								.add(zero_constant);
+					}
+					else
+					{
+						spv::Op spv_op = spv::OpNop;
+						switch (op.to.base)
+						{
+						case type::t_min16int:
+						case type::t_int:
+							if (op.from.is_floating_point())
+								spv_op = spv::OpConvertFToS;
+							else if (op.from.precision() == op.to.precision())
+								spv_op = spv::OpBitcast;
+							else if (_enable_16bit_types)
+								spv_op = spv::OpSConvert;
+							// Do not have to add conversion instruction between min16int/int if 16-bit types are not enabled
+							break;
+						case type::t_min16uint:
+						case type::t_uint:
+							if (op.from.is_floating_point())
+								spv_op = spv::OpConvertFToU;
+							else if (op.from.precision() == op.to.precision())
+								spv_op = spv::OpBitcast;
+							else if (_enable_16bit_types)
+								spv_op = spv::OpUConvert;
+							break;
+						case type::t_min16float:
+						case type::t_float:
+							if (!op.from.is_floating_point())
+								spv_op = op.from.is_signed() ? spv::OpConvertSToF : spv::OpConvertUToF;
+							else if (_enable_16bit_types)
+								spv_op = spv::OpFConvert;
+							// Do not have to add conversion instruction between min16float/float if 16-bit types are not enabled
+							break;
+						default:
+							assert(false);
+						}
+
+						if (spv_op != spv::OpNop)
+						{
+							result =
+								add_instruction(spv_op, convert_type(cast_type))
+									.add(result);
+						}
+					}
+				}
+
 				if (op.from.is_scalar() && !op.to.is_scalar())
 				{
-					type cast_type = op.to;
-					cast_type.base = op.from.base;
+					type scalar_type = op.to;
+					scalar_type.rows = 1;
+					scalar_type.cols = 1;
 
 					std::vector<expression> args;
 					args.reserve(op.to.components());
 					for (unsigned int c = 0; c < op.to.components(); ++c)
-						args.emplace_back().reset_to_rvalue(exp.location, result, op.from);
+						args.emplace_back().reset_to_rvalue(exp.location, result, scalar_type);
 
-					result = emit_construct(exp.location, cast_type, args);
+					result = emit_construct(exp.location, op.to, args);
 				}
 				else if (op.from.is_vector() && op.to.is_matrix())
 				{
@@ -1704,75 +1780,6 @@ private:
 					}
 
 					result = emit_construct(exp.location, op.to, args);
-				}
-
-				if (op.from.is_boolean())
-				{
-					const spv::Id true_constant = emit_constant(op.to, 1);
-					const spv::Id false_constant = emit_constant(op.to, 0);
-
-					result =
-						add_instruction(spv::OpSelect, convert_type(op.to))
-							.add(result) // Condition
-							.add(true_constant)
-							.add(false_constant);
-				}
-				else
-				{
-					spv::Op spv_op = spv::OpNop;
-					switch (op.to.base)
-					{
-					case type::t_bool:
-						if (op.from.is_floating_point())
-							spv_op = spv::OpFOrdNotEqual;
-						else
-							spv_op = spv::OpINotEqual;
-						// Add instruction to compare value against zero instead of casting
-						result =
-							add_instruction(spv_op, convert_type(op.to))
-								.add(result)
-								.add(emit_constant(op.from, 0));
-						continue;
-					case type::t_min16int:
-					case type::t_int:
-						if (op.from.is_floating_point())
-							spv_op = spv::OpConvertFToS;
-						else if (op.from.precision() == op.to.precision())
-							spv_op = spv::OpBitcast;
-						else if (_enable_16bit_types)
-							spv_op = spv::OpSConvert;
-						else
-							continue; // Do not have to add conversion instruction between min16int/int if 16-bit types are not enabled
-						break;
-					case type::t_min16uint:
-					case type::t_uint:
-						if (op.from.is_floating_point())
-							spv_op = spv::OpConvertFToU;
-						else if (op.from.precision() == op.to.precision())
-							spv_op = spv::OpBitcast;
-						else if (_enable_16bit_types)
-							spv_op = spv::OpUConvert;
-						else
-							continue;
-						break;
-					case type::t_min16float:
-					case type::t_float:
-						if (op.from.is_floating_point() && !_enable_16bit_types)
-							continue; // Do not have to add conversion instruction between min16float/float if 16-bit types are not enabled
-						else if (op.from.is_floating_point())
-							spv_op = spv::OpFConvert;
-						else if (op.from.is_signed())
-							spv_op = spv::OpConvertSToF;
-						else
-							spv_op = spv::OpConvertUToF;
-						break;
-					default:
-						assert(false);
-					}
-
-					result =
-						add_instruction(spv_op, convert_type(op.to))
-							.add(result);
 				}
 				break;
 			case expression::operation::op_dynamic_index:
