@@ -571,9 +571,9 @@ protected:
 
 			s += "{ ";
 
-			for (unsigned int a = 0; a < data_type.array_length; ++a)
+			for (size_t a = 0; a < static_cast<size_t>(data_type.array_length); ++a)
 			{
-				write_constant(s, elem_type, a < static_cast<unsigned int>(data.array_data.size()) ? data.array_data[a] : constant {});
+				write_constant(s, elem_type, a < data.array_data.size() ? data.array_data[a] : constant {});
 				s += ", ";
 			}
 
@@ -586,10 +586,26 @@ protected:
 
 		if (data_type.is_struct())
 		{
-			// The can only be zero initializer struct constants
-			assert(data.as_uint[0] == 0);
+			if (data.array_data.empty())
+			{
+				s += '(' + id_to_name(data_type.struct_definition) + ")0";
+				return;
+			}
 
-			s += '(' + id_to_name(data_type.struct_definition) + ")0";
+			const std::vector<member_type> &member_list = get_struct(data_type.struct_definition).member_list;
+
+			s += "{ ";
+
+			for (size_t i = 0; i < member_list.size(); ++i)
+			{
+				write_constant(s, member_list[i].type, i < data.array_data.size() ? data.array_data[i] : constant {});
+				s += ", ";
+			}
+
+			// Remove trailing ", "
+			s.erase(s.size() - 2);
+
+			s += " }";
 			return;
 		}
 
@@ -1401,7 +1417,12 @@ protected:
 
 			code += '\t';
 			write_type(code, exp.type);
-			code += ' ' + id_to_name(res) + " = " + expr_code + ";\n";
+			code += ' ' + id_to_name(res);
+
+			if (exp.type.is_array())
+				code += '[' + std::to_string(exp.type.array_length) + ']';
+
+			code += " = " + expr_code + ";\n";
 		}
 		else
 		{
@@ -1459,7 +1480,7 @@ protected:
 	{
 		const id res = make_id();
 
-		if (data_type.is_array())
+		if (data_type.is_array() || (data_type.is_struct() && !data.array_data.empty()))
 		{
 			assert(data_type.has(type::q_const));
 
@@ -1474,17 +1495,18 @@ protected:
 					});
 				it != _constant_lookup.end())
 				return std::get<2>(*it); // Reuse existing constant instead of duplicating the definition
-			else
+			else if (!data_type.is_struct()) // Struct constants may contain nested arrays, which the lookup does not compare, so do not reuse them
 				_constant_lookup.push_back({ data_type, data, res });
 
 			// Put constant variable into global scope, so that it can be reused in different blocks
 			std::string &code = _blocks.at(0);
 
-			// Array constants need to be stored in a constant variable as they cannot be used in-place
+			// Array and struct constants need to be stored in a constant variable as they cannot be used in-place
 			code += "static const ";
 			write_type<false, false>(code, data_type);
 			code += ' ' + id_to_name(res);
-			code += '[' + std::to_string(data_type.array_length) + ']';
+			if (data_type.is_array())
+				code += '[' + std::to_string(data_type.array_length) + ']';
 			code += " = ";
 			write_constant(code, data_type, data);
 			code += ";\n";
@@ -1735,7 +1757,7 @@ protected:
 	{
 #ifndef NDEBUG
 		for (const expression &arg : args)
-			assert((arg.type.is_scalar() || res_type.is_array()) && arg.chain.empty() && arg.base != 0);
+			assert((arg.type.is_scalar() || res_type.is_array() || res_type.is_struct()) && arg.chain.empty() && arg.base != 0);
 #endif
 
 		const id res = make_id();
@@ -1753,7 +1775,8 @@ protected:
 
 		code += " = ";
 
-		if (res_type.is_array())
+		// Arrays and structs can only be constructed with an initializer list
+		if (res_type.is_array() || res_type.is_struct())
 			code += "{ ";
 		else
 			write_type<false, false>(code, res_type), code += '(';
@@ -1768,7 +1791,7 @@ protected:
 		if (!args.empty())
 			code.erase(code.size() - 2);
 
-		if (res_type.is_array())
+		if (res_type.is_array() || res_type.is_struct())
 			code += " }";
 		else
 			code += ')';

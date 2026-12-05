@@ -501,9 +501,29 @@ protected:
 			write_type<false, false>(s, elem_type);
 			s += '[' + std::to_string(data_type.array_length) + "](";
 
-			for (unsigned int a = 0; a < data_type.array_length; ++a)
+			for (size_t a = 0; a < static_cast<size_t>(data_type.array_length); ++a)
 			{
-				write_constant(s, elem_type, a < static_cast<unsigned int>(data.array_data.size()) ? data.array_data[a] : constant {});
+				write_constant(s, elem_type, a < data.array_data.size() ? data.array_data[a] : constant {});
+				s += ", ";
+			}
+
+			// Remove trailing ", "
+			s.erase(s.size() - 2);
+
+			s += ')';
+			return;
+		}
+
+		if (data_type.is_struct())
+		{
+			const std::vector<member_type> &member_list = get_struct(data_type.struct_definition).member_list;
+
+			write_type<false, false>(s, data_type);
+			s += '(';
+
+			for (size_t i = 0; i < member_list.size(); ++i)
+			{
+				write_constant(s, member_list[i].type, i < data.array_data.size() ? data.array_data[i] : constant {});
 				s += ", ";
 			}
 
@@ -1626,7 +1646,12 @@ protected:
 
 			code += '\t';
 			write_type(code, exp.type);
-			code += ' ' + id_to_name(res) + " = " + expr_code + ";\n";
+			code += ' ' + id_to_name(res);
+
+			if (exp.type.is_array())
+				code += '[' + std::to_string(exp.type.array_length) + ']';
+
+			code += " = " + expr_code + ";\n";
 		}
 		else
 		{
@@ -1775,15 +1800,13 @@ protected:
 					});
 				it != _constant_lookup.end())
 				return std::get<2>(*it); // Reuse existing constant instead of duplicating the definition
-			else if (data_type.is_array())
+			else if (data_type.is_array() && !data_type.is_struct()) // Struct constants may contain nested arrays, which the lookup does not compare, so do not reuse them
 				_constant_lookup.push_back({ data_type, data, res });
 
 			// Put constant variable into global scope, so that it can be reused in different blocks
 			std::string &code = _blocks.at(0);
 
-			// GLSL requires constants to be initialized, but struct initialization is not supported right now
-			if (!data_type.is_struct())
-				code += "const ";
+			code += "const ";
 
 			write_type<false, false>(code, data_type);
 			code += ' ' + id_to_name(res);
@@ -1792,11 +1815,8 @@ protected:
 			if (data_type.is_array())
 				code += '[' + std::to_string(data_type.array_length) + ']';
 
-			// Struct initialization is not supported right now
-			if (!data_type.is_struct()) {
-				code += " = ";
-				write_constant(code, data_type, data);
-			}
+			code += " = ";
+			write_constant(code, data_type, data);
 
 			code += ";\n";
 			return res;
@@ -2084,7 +2104,7 @@ protected:
 	{
 #ifndef NDEBUG
 		for (const expression &arg : args)
-			assert((arg.type.is_scalar() || res_type.is_array()) && arg.chain.empty() && arg.base != 0);
+			assert((arg.type.is_scalar() || res_type.is_array() || res_type.is_struct()) && arg.chain.empty() && arg.base != 0);
 #endif
 
 		const id res = make_id();

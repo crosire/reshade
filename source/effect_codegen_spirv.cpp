@@ -1789,7 +1789,7 @@ private:
 			case expression::operation::op_constant_index:
 				if (op.from.is_matrix() && !op.from.is_array() && op.from.rows == 1)
 					break;
-				assert(op.from.is_vector() || op.from.is_matrix() || op.from.is_struct());
+				assert(op.from.is_vector() || op.from.is_matrix() || op.from.is_array() || op.from.is_struct());
 				result =
 					add_instruction(spv::OpCompositeExtract, convert_type(op.to))
 						.add(result)
@@ -2041,7 +2041,25 @@ private:
 		{
 			assert(!spec_constant); // Structures cannot be specialization constants
 
-			result = add_instruction(spv::OpConstantNull, convert_type(data_type), _types_and_constants);
+			// Zero initialized struct constants have no member data
+			if (data.array_data.empty())
+			{
+				result = add_instruction(spv::OpConstantNull, convert_type(data_type), _types_and_constants);
+			}
+			else
+			{
+				const std::vector<member_type> &member_list = get_struct(data_type.struct_definition).member_list;
+
+				std::vector<spv::Id> members;
+				members.reserve(member_list.size());
+
+				for (size_t i = 0; i < member_list.size(); ++i)
+					members.push_back(emit_constant(member_list[i].type, i < data.array_data.size() ? data.array_data[i] : constant {}, false));
+
+				result =
+					add_instruction(spv::OpConstantComposite, convert_type(data_type), _types_and_constants)
+						.add(members.begin(), members.end());
+			}
 		}
 		else if (data_type.is_vector() || data_type.is_matrix())
 		{
@@ -2091,7 +2109,7 @@ private:
 
 		if (spec_constant) // Keep track of all specialization constants
 			_spec_constants.insert(result);
-		else
+		else if (!data_type.is_struct() || (!data_type.is_array() && data.array_data.empty())) // Struct constants may contain nested arrays, which the lookup does not compare, so only reuse zero initialized ones
 			_constant_lookup.push_back({ data_type, data, result });
 
 		return result;
@@ -2348,7 +2366,7 @@ private:
 	{
 #ifndef NDEBUG
 		for (const expression &arg : args)
-			assert((arg.type.is_scalar() || res_type.is_array()) && arg.chain.empty() && arg.base != 0);
+			assert((arg.type.is_scalar() || res_type.is_array() || res_type.is_struct()) && arg.chain.empty() && arg.base != 0);
 #endif
 		add_location(loc, *_current_block_data);
 
@@ -2374,7 +2392,7 @@ private:
 		}
 		else
 		{
-			assert(res_type.is_vector() || res_type.is_array());
+			assert(res_type.is_vector() || res_type.is_array() || res_type.is_struct());
 
 			// The exception is that for constructing a vector, a contiguous subset of the scalars consumed can be represented by a vector operand instead
 			for (const expression &arg : args)

@@ -1051,7 +1051,8 @@ bool reshadefx::parser::parse_annotations(std::vector<annotation> &annotations)
 
 	while (!peek('>'))
 	{
-		if (type type /* = {} */; accept_type_class(type))
+		type type = {};
+		if (accept_type_class(type))
 			warning(_token.location, 4717, "type prefixes for annotations are deprecated and ignored");
 
 		if (!expect(tokenid::identifier))
@@ -1063,7 +1064,7 @@ bool reshadefx::parser::parse_annotations(std::vector<annotation> &annotations)
 		std::string name = std::move(_token.literal_as_string);
 
 		expression annotation_exp;
-		if (!expect('=') || !parse_expression_multary(annotation_exp) || !expect(';'))
+		if (!expect('=') || !parse_initializer_list(annotation_exp, type) || !expect(';'))
 		{
 			consume_until('>');
 			return false;
@@ -1662,7 +1663,7 @@ bool reshadefx::parser::parse_variable(type type, std::string name, bool global)
 			if (type.has(type::q_precise))
 				initializer.type.qualifiers |= type::q_precise;
 
-			if (!parse_expression_assignment(initializer))
+			if (!parse_initializer_list(initializer, type))
 				return false;
 
 			if (type.has(type::q_groupshared))

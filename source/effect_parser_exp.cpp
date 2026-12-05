@@ -761,86 +761,6 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 		if (!parse_expression(exp) || !expect(')'))
 			return false;
 	}
-	else if (accept('{'))
-	{
-		bool is_constant = true;
-		std::vector<expression> elements;
-		type composite_type = { type::t_void, 1, 1 };
-
-		while (!peek('}'))
-		{
-			// There should be a comma between arguments
-			if (!elements.empty() && !expect(','))
-			{
-				consume_until('}');
-				return false;
-			}
-
-			// Initializer lists might contain a comma at the end, so break out of the loop if nothing follows afterwards
-			if (peek('}'))
-				break;
-
-			expression &element_exp = elements.emplace_back();
-			// Propagate precise qualifier to elements
-			if (precise)
-				element_exp.type.qualifiers |= type::q_precise;
-
-			// Parse the argument expression
-			if (!parse_expression_assignment(element_exp))
-			{
-				consume_until('}');
-				return false;
-			}
-
-			if (element_exp.type.is_array())
-			{
-				error(element_exp.location, 3119, "arrays cannot be multi-dimensional");
-				consume_until('}');
-				return false;
-			}
-			if (composite_type.base != type::t_void && element_exp.type.struct_definition != composite_type.struct_definition)
-			{
-				error(element_exp.location, 3017, "cannot convert these types (from " + element_exp.type.description() + " to " + composite_type.description() + ')');
-				consume_until('}');
-				return false;
-			}
-
-			is_constant &= element_exp.is_constant; // Result is only constant if all arguments are constant
-			composite_type = type::merge(composite_type, element_exp.type);
-		}
-
-		// Constant arrays can be constructed at compile time
-		if (is_constant)
-		{
-			constant result = {};
-			for (expression &element_exp : elements)
-			{
-				element_exp.add_cast_operation(composite_type);
-				result.array_data.push_back(element_exp.constant);
-			}
-
-			composite_type.array_length = static_cast<unsigned int>(elements.size());
-
-			exp.reset_to_rvalue_constant(location, std::move(result), composite_type);
-		}
-		else
-		{
-			// Resolve all access chains
-			for (expression &element_exp : elements)
-			{
-				element_exp.add_cast_operation(composite_type);
-				const codegen::id element_value = _codegen->emit_load(element_exp);
-				element_exp.reset_to_rvalue(element_exp.location, element_value, composite_type);
-			}
-
-			composite_type.array_length = static_cast<unsigned int>(elements.size());
-
-			const codegen::id result = _codegen->emit_construct(location, composite_type, elements);
-			exp.reset_to_rvalue(location, result, composite_type);
-		}
-
-		return expect('}');
-	}
 	else if (accept(tokenid::true_literal))
 	{
 		exp.reset_to_rvalue_constant(location, true);
@@ -1891,6 +1811,144 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 		_codegen->emit_store(lhs_exp, result_value);
 
 		// The result of an assignment is the left hand side itself, which remains an l-value, so that it can be assigned to again (e.g. "(a += b) += c") or passed to an output parameter
+	}
+
+	return true;
+}
+
+bool reshadefx::parser::parse_initializer_list(expression &exp, type type)
+{
+	if (!accept('{'))
+		return parse_expression_assignment(exp);
+
+	unsigned int num_elements = 0;
+	if (type.is_array())
+		num_elements = type.array_length;
+	else if (type.is_struct())
+		num_elements = static_cast<unsigned int>(_codegen->get_struct(type.struct_definition).member_list.size());
+	else if (type.is_numeric())
+		num_elements = type.components();
+
+	const location location = _token.location;
+
+	if (accept('}'))
+	{
+		// The array size cannot be deduced from an empty list
+		if (type.is_unbounded_array())
+		{
+			error(location, 3074, "implicit array missing initial value");
+			return false;
+		}
+
+		// Only numeric and struct types can be zero initialized
+		if (num_elements == 0)
+		{
+			error(location, 3017, "initializer does not match type");
+			return false;
+		}
+
+		exp.reset_to_rvalue_constant(location, {}, type);
+		return true;
+	}
+
+	bool is_constant = true;
+	std::vector<expression> elements;
+
+	while (!peek('}'))
+	{
+		// There should be a comma between elements
+		if (!elements.empty() && !expect(','))
+		{
+			consume_until('}');
+			return false;
+		}
+
+		// Initializer lists might contain a comma at the end, so break out of the loop if nothing follows afterwards
+		if (peek('}'))
+			break;
+
+		if (elements.size() >= num_elements)
+		{
+			error(location, 3017, "initializer does not match type");
+			consume_until('}');
+			return false;
+		}
+
+		struct type element_type = type;
+		if (type.is_array())
+			element_type.array_length = 0;
+		else if (type.is_struct())
+			element_type = _codegen->get_struct(type.struct_definition).member_list[elements.size()].type;
+		else
+			element_type.rows = element_type.cols = 1;
+
+		expression &element_exp = elements.emplace_back();
+		// Propagate precise qualifier to elements
+		if (exp.type.has(type::q_precise))
+			element_exp.type.qualifiers |= type::q_precise;
+
+		if (!parse_initializer_list(element_exp, element_type))
+		{
+			consume_until('}');
+			return false;
+		}
+
+		// Each element has to match the type it initializes exactly (without any implicit promotion or truncation)
+		if (!type::rank(element_exp.type, element_type) || element_exp.type.components() != element_type.components())
+		{
+			error(element_exp.location, 3017, "initializer does not match type");
+			consume_until('}');
+			return false;
+		}
+
+		element_exp.add_cast_operation(element_type);
+
+		is_constant &= element_exp.is_constant; // Result is only constant if all arguments are constant
+	}
+
+	if (!expect('}'))
+		return false;
+
+	type.qualifiers = 0;
+
+	// Deduce array size from the number of elements
+	if (type.is_unbounded_array())
+	{
+		type.array_length = static_cast<unsigned int>(elements.size());
+	}
+	else if (elements.size() != num_elements)
+	{
+		error(location, 3017, "initializer does not match type");
+		return false;
+	}
+
+	if (type.is_scalar())
+	{
+		exp = std::move(elements[0]);
+	}
+	else if (is_constant)
+	{
+		constant result = {};
+		if (type.is_array() || type.is_struct())
+			for (expression &element_exp : elements)
+				result.array_data.push_back(std::move(element_exp.constant));
+		else
+			for (size_t i = 0; i < elements.size(); ++i)
+				result.as_uint[i] = elements[i].constant.as_uint[0];
+
+		exp.reset_to_rvalue_constant(location, std::move(result), type);
+	}
+	else
+	{
+		// Resolve all access chains
+		for (expression &element_exp : elements)
+		{
+			const codegen::id element_value = _codegen->emit_load(element_exp);
+			element_exp.reset_to_rvalue(element_exp.location, element_value, element_exp.type);
+		}
+
+		const codegen::id result = _codegen->emit_construct(location, type, elements);
+		exp.reset_to_rvalue(location, result, type);
 	}
 
 	return true;
