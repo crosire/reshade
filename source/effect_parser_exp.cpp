@@ -1814,7 +1814,9 @@ bool reshadefx::parser::parse_expression_assignment(expression &lhs_exp)
 			error(lhs_exp.location, 3025, "l-value specifies const object");
 			return false;
 		}
-		if (!type::rank(rhs_exp.type, lhs_exp.type))
+
+		// Allow vector promotion in assignments (filling in the last component)
+		if (!type::rank(rhs_exp.type, lhs_exp.type) && !type::rank(lhs_exp.type, rhs_exp.type))
 		{
 			error(rhs_exp.location, 3017, "cannot convert from '" + rhs_exp.type.description() + "' to '" + lhs_exp.type.description() + '\'');
 			return false;
