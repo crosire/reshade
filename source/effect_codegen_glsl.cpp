@@ -61,7 +61,6 @@ protected:
 	bool _flip_vert_y = false;
 
 	// Only write compatibility intrinsics to result if they are actually in use
-	bool _uses_fmod = false;
 	bool _uses_componentwise_or = false;
 	bool _uses_componentwise_and = false;
 	bool _uses_componentwise_cond = false;
@@ -91,14 +90,6 @@ protected:
 			// Core only starting in GLSL version 4.5
 			preamble += "#extension GL_ARB_derivative_control : enable\n";
 
-		if (_uses_fmod)
-			preamble += "float fmodHLSL(float x, float y) { return x - y * trunc(x / y); }\n"
-				"vec2 fmodHLSL(vec2 x, vec2 y) { return x - y * trunc(x / y); }\n"
-				"vec3 fmodHLSL(vec3 x, vec3 y) { return x - y * trunc(x / y); }\n"
-				"vec4 fmodHLSL(vec4 x, vec4 y) { return x - y * trunc(x / y); }\n"
-				"mat2 fmodHLSL(mat2 x, mat2 y) { return x - matrixCompMult(y, mat2(trunc(x[0] / y[0]), trunc(x[1] / y[1]))); }\n"
-				"mat3 fmodHLSL(mat3 x, mat3 y) { return x - matrixCompMult(y, mat3(trunc(x[0] / y[0]), trunc(x[1] / y[1]), trunc(x[2] / y[2]))); }\n"
-				"mat4 fmodHLSL(mat4 x, mat4 y) { return x - matrixCompMult(y, mat4(trunc(x[0] / y[0]), trunc(x[1] / y[1]), trunc(x[2] / y[2]), trunc(x[3] / y[3]))); }\n";
 		if (_uses_componentwise_or)
 			preamble +=
 				"bvec2 compOr(bvec2 a, bvec2 b) { return bvec2(a.x || b.x, a.y || b.y); }\n"
@@ -1902,11 +1893,27 @@ protected:
 			break;
 		case tokenid::percent:
 		case tokenid::percent_equal:
-			if (exp_type.is_floating_point())
-				intrinsic = "fmodHLSL",
-				_uses_fmod = true;
-			else
-				operator_code = '%';
+			// GLSL does not define modulo like HLSL does, as a truncated remainder, so emulate it with "x - y * trunc(x / y)"
+			if (exp_type.is_matrix() && exp_type.rows > 1)
+			{
+				code += id_to_name(lhs) + " - matrixCompMult(" + id_to_name(rhs) + ", ";
+				write_type<false, false>(code, exp_type);
+				code += '(';
+				for (unsigned int i = 0; i < exp_type.rows; ++i)
+					code += "trunc(" + id_to_name(lhs) + '[' + to_digit(i) + "] / " + id_to_name(rhs) + '[' + to_digit(i) + "]), ";
+
+				// Remove trailing ", "
+				code.erase(code.size() - 2);
+
+				code += "));\n";
+				return res;
+			}
+			if (exp_type.is_signed())
+			{
+				code += id_to_name(lhs) + " - " + id_to_name(rhs) + " * " + (exp_type.is_floating_point() ? "trunc(" : "(") + id_to_name(lhs) + " / " + id_to_name(rhs) + ");\n";
+				return res;
+			}
+			operator_code = '%';
 			break;
 		case tokenid::caret:
 		case tokenid::caret_equal:
