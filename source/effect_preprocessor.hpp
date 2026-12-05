@@ -119,12 +119,12 @@ namespace reshadefx
 		void parse();
 		bool parse_def();
 		bool parse_undef();
-		void parse_if();
-		void parse_ifdef();
-		void parse_ifndef();
-		void parse_elif();
-		void parse_else();
-		void parse_endif();
+		bool parse_if();
+		bool parse_ifdef();
+		bool parse_ifndef();
+		bool parse_elif();
+		bool parse_else();
+		bool parse_endif();
 		bool parse_error();
 		bool parse_warning();
 		bool parse_pragma();
@@ -135,7 +135,7 @@ namespace reshadefx
 
 		bool is_defined(const std::string &name) const;
 		void expand_macro(const std::string &name, const macro &definition, const std::vector<std::string> &arguments);
-		void create_macro_replacement_list(macro &definition);
+		bool create_macro_replacement_list(macro &definition);
 
 		std::string _output, _errors;
 
