@@ -1613,9 +1613,6 @@ IMPLEMENT_INTRINSIC_SPIRV(faceforward, 0, {
 	})
 
 // ret mul(x, y)
-DEFINE_INTRINSIC(mul, 0, int2, int, int2)
-DEFINE_INTRINSIC(mul, 0, int3, int, int3)
-DEFINE_INTRINSIC(mul, 0, int4, int, int4)
 DEFINE_INTRINSIC(mul, 0, float2, float, float2)
 DEFINE_INTRINSIC(mul, 0, float3, float, float3)
 DEFINE_INTRINSIC(mul, 0, float4, float, float4)
@@ -1626,14 +1623,12 @@ IMPLEMENT_INTRINSIC_HLSL(mul, 0, {
 	code += '(' + id_to_name(args[0].base) + " * " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_SPIRV(mul, 0, {
+	// "OpVectorTimesScalar" only works on floating-point types
 	return
 	add_instruction(spv::OpVectorTimesScalar, convert_type(res_type))
 		.add(args[1].base)
 		.add(args[0].base);
 	})
-DEFINE_INTRINSIC(mul, 1, int2, int2, int)
-DEFINE_INTRINSIC(mul, 1, int3, int3, int)
-DEFINE_INTRINSIC(mul, 1, int4, int4, int)
 DEFINE_INTRINSIC(mul, 1, float2, float2, float)
 DEFINE_INTRINSIC(mul, 1, float3, float3, float)
 DEFINE_INTRINSIC(mul, 1, float4, float4, float)
@@ -1644,21 +1639,13 @@ IMPLEMENT_INTRINSIC_HLSL(mul, 1, {
 	code += '(' + id_to_name(args[0].base) + " * " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_SPIRV(mul, 1, {
+	// "OpVectorTimesScalar" only works on floating-point types
 	return
 	add_instruction(spv::OpVectorTimesScalar, convert_type(res_type))
 		.add(args[0].base)
 		.add(args[1].base);
 	})
 
-DEFINE_INTRINSIC(mul, 2, int2x2, int, int2x2)
-DEFINE_INTRINSIC(mul, 2, int2x3, int, int2x3)
-DEFINE_INTRINSIC(mul, 2, int2x4, int, int2x4)
-DEFINE_INTRINSIC(mul, 2, int3x2, int, int3x2)
-DEFINE_INTRINSIC(mul, 2, int3x3, int, int3x3)
-DEFINE_INTRINSIC(mul, 2, int3x4, int, int3x4)
-DEFINE_INTRINSIC(mul, 2, int4x2, int, int4x2)
-DEFINE_INTRINSIC(mul, 2, int4x3, int, int4x3)
-DEFINE_INTRINSIC(mul, 2, int4x4, int, int4x4)
 DEFINE_INTRINSIC(mul, 2, float2x2, float, float2x2)
 DEFINE_INTRINSIC(mul, 2, float2x3, float, float2x3)
 DEFINE_INTRINSIC(mul, 2, float2x4, float, float2x4)
@@ -1680,15 +1667,6 @@ IMPLEMENT_INTRINSIC_SPIRV(mul, 2, {
 		.add(args[1].base)
 		.add(args[0].base);
 	})
-DEFINE_INTRINSIC(mul, 3, int2x2, int2x2, int)
-DEFINE_INTRINSIC(mul, 3, int2x3, int2x3, int)
-DEFINE_INTRINSIC(mul, 3, int2x4, int2x4, int)
-DEFINE_INTRINSIC(mul, 3, int3x2, int3x2, int)
-DEFINE_INTRINSIC(mul, 3, int3x3, int3x3, int)
-DEFINE_INTRINSIC(mul, 3, int3x4, int3x4, int)
-DEFINE_INTRINSIC(mul, 3, int4x2, int4x2, int)
-DEFINE_INTRINSIC(mul, 3, int4x3, int4x3, int)
-DEFINE_INTRINSIC(mul, 3, int4x4, int4x4, int)
 DEFINE_INTRINSIC(mul, 3, float2x2, float2x2, float)
 DEFINE_INTRINSIC(mul, 3, float2x3, float2x3, float)
 DEFINE_INTRINSIC(mul, 3, float2x4, float2x4, float)
@@ -1711,15 +1689,6 @@ IMPLEMENT_INTRINSIC_SPIRV(mul, 3, {
 		.add(args[1].base);
 	})
 
-DEFINE_INTRINSIC(mul, 4, int2, int2, int2x2)
-DEFINE_INTRINSIC(mul, 4, int3, int2, int2x3)
-DEFINE_INTRINSIC(mul, 4, int4, int2, int2x4)
-DEFINE_INTRINSIC(mul, 4, int2, int3, int3x2)
-DEFINE_INTRINSIC(mul, 4, int3, int3, int3x3)
-DEFINE_INTRINSIC(mul, 4, int4, int3, int3x4)
-DEFINE_INTRINSIC(mul, 4, int2, int4, int4x2)
-DEFINE_INTRINSIC(mul, 4, int3, int4, int4x3)
-DEFINE_INTRINSIC(mul, 4, int4, int4, int4x4)
 DEFINE_INTRINSIC(mul, 4, float2, float2, float2x2)
 DEFINE_INTRINSIC(mul, 4, float3, float2, float2x3)
 DEFINE_INTRINSIC(mul, 4, float4, float2, float2x4)
@@ -1742,15 +1711,6 @@ IMPLEMENT_INTRINSIC_SPIRV(mul, 4, {
 		.add(args[1].base) // Flip inputs because matrices are column-wise
 		.add(args[0].base);
 	})
-DEFINE_INTRINSIC(mul, 5, int2, int2x2, int2)
-DEFINE_INTRINSIC(mul, 5, int2, int2x3, int3)
-DEFINE_INTRINSIC(mul, 5, int2, int2x4, int4)
-DEFINE_INTRINSIC(mul, 5, int3, int3x2, int2)
-DEFINE_INTRINSIC(mul, 5, int3, int3x3, int3)
-DEFINE_INTRINSIC(mul, 5, int3, int3x4, int4)
-DEFINE_INTRINSIC(mul, 5, int4, int4x2, int2)
-DEFINE_INTRINSIC(mul, 5, int4, int4x3, int3)
-DEFINE_INTRINSIC(mul, 5, int4, int4x4, int4)
 DEFINE_INTRINSIC(mul, 5, float2, float2x2, float2)
 DEFINE_INTRINSIC(mul, 5, float2, float2x3, float3)
 DEFINE_INTRINSIC(mul, 5, float2, float2x4, float4)
@@ -1774,33 +1734,6 @@ IMPLEMENT_INTRINSIC_SPIRV(mul, 5, {
 		.add(args[0].base);
 	})
 
-DEFINE_INTRINSIC(mul, 6, int2x2, int2x2, int2x2)
-DEFINE_INTRINSIC(mul, 6, int2x3, int2x2, int2x3)
-DEFINE_INTRINSIC(mul, 6, int2x4, int2x2, int2x4)
-DEFINE_INTRINSIC(mul, 6, int2x2, int2x3, int3x2)
-DEFINE_INTRINSIC(mul, 6, int2x3, int2x3, int3x3)
-DEFINE_INTRINSIC(mul, 6, int2x4, int2x3, int3x4)
-DEFINE_INTRINSIC(mul, 6, int2x2, int2x4, int4x2)
-DEFINE_INTRINSIC(mul, 6, int2x3, int2x4, int4x3)
-DEFINE_INTRINSIC(mul, 6, int2x4, int2x4, int4x4)
-DEFINE_INTRINSIC(mul, 6, int3x2, int3x2, int2x2)
-DEFINE_INTRINSIC(mul, 6, int3x3, int3x2, int2x3)
-DEFINE_INTRINSIC(mul, 6, int3x4, int3x2, int2x4)
-DEFINE_INTRINSIC(mul, 6, int3x2, int3x3, int3x2)
-DEFINE_INTRINSIC(mul, 6, int3x3, int3x3, int3x3)
-DEFINE_INTRINSIC(mul, 6, int3x4, int3x3, int3x4)
-DEFINE_INTRINSIC(mul, 6, int3x2, int3x4, int4x2)
-DEFINE_INTRINSIC(mul, 6, int3x3, int3x4, int4x3)
-DEFINE_INTRINSIC(mul, 6, int3x4, int3x4, int4x4)
-DEFINE_INTRINSIC(mul, 6, int4x2, int4x2, int2x2)
-DEFINE_INTRINSIC(mul, 6, int4x3, int4x2, int2x3)
-DEFINE_INTRINSIC(mul, 6, int4x4, int4x2, int2x4)
-DEFINE_INTRINSIC(mul, 6, int4x2, int4x3, int3x2)
-DEFINE_INTRINSIC(mul, 6, int4x3, int4x3, int3x3)
-DEFINE_INTRINSIC(mul, 6, int4x4, int4x3, int3x4)
-DEFINE_INTRINSIC(mul, 6, int4x2, int4x4, int4x2)
-DEFINE_INTRINSIC(mul, 6, int4x3, int4x4, int4x3)
-DEFINE_INTRINSIC(mul, 6, int4x4, int4x4, int4x4)
 DEFINE_INTRINSIC(mul, 6, float2x2, float2x2, float2x2)
 DEFINE_INTRINSIC(mul, 6, float2x3, float2x2, float2x3)
 DEFINE_INTRINSIC(mul, 6, float2x4, float2x2, float2x4)

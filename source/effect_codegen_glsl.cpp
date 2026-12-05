@@ -316,18 +316,15 @@ protected:
 				s += "out ";
 		}
 
-		// GLSL matrices are always floating point, and since there are no matrix types with a single row, those are represented as a vector instead (like in SPIR-V)
+		// Since there are no matrix types with a single row, those are represented as a vector instead (like in SPIR-V)
 		switch (type.base)
 		{
 		case type::t_void:
 			s += "void";
 			break;
 		case type::t_bool:
-			if (type.rows > 1 && type.cols > 1)
-				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
-			else if (type.cols > 1)
-				s += "vec", s += to_digit(type.cols);
-			else if (type.rows > 1)
+			assert(type.cols == 1);
+			if (type.rows > 1)
 				s += "bvec", s += to_digit(type.rows);
 			else
 				s += "bool";
@@ -346,11 +343,8 @@ protected:
 				s += "mediump ";
 			[[fallthrough]];
 		case type::t_int:
-			if (type.rows > 1 && type.cols > 1)
-				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
-			else if (type.cols > 1)
-				s += "vec", s += to_digit(type.cols);
-			else if (type.rows > 1)
+			assert(type.cols == 1);
+			if (type.rows > 1)
 				s += "ivec", s += to_digit(type.rows);
 			else
 				s += "int";
@@ -369,11 +363,8 @@ protected:
 				s += "mediump ";
 			[[fallthrough]];
 		case type::t_uint:
-			if (type.rows > 1 && type.cols > 1)
-				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
-			else if (type.cols > 1)
-				s += "vec", s += to_digit(type.cols);
-			else if (type.rows > 1)
+			assert(type.cols == 1);
+			if (type.rows > 1)
 				s += "uvec", s += to_digit(type.rows);
 			else
 				s += "uint";
@@ -1621,15 +1612,6 @@ protected:
 			}
 		}
 
-		// GLSL matrices are always floating point, so need to cast result to the target type
-		if (std::any_of(exp.chain.begin(), exp.chain.end(),
-				[](const expression::operation &op) { return op.from.is_matrix() && !op.from.is_floating_point(); }))
-		{
-			type.clear();
-			write_type<false, false>(type, exp.type);
-			expr_code = type + '(' + expr_code + ')';
-		}
-
 		if (force_new_id)
 		{
 			// Need to store value in a new variable to comply with request for a new ID
@@ -1755,21 +1737,7 @@ protected:
 			}
 		}
 
-		code += " = ";
-
-		// GLSL matrices are always floating point, so need to cast type
-		if (std::any_of(exp.chain.begin(), exp.chain.end(),
-				[](const expression::operation &op) { return op.from.is_matrix() && !op.from.is_floating_point(); }))
-		{
-			type float_type = exp.type;
-			float_type.base = type::t_float;
-			write_type<false, false>(code, float_type);
-			code += '(' + id_to_name(value) + ");\n";
-		}
-		else
-		{
-			code += id_to_name(value) + ";\n";
-		}
+		code += " = " + id_to_name(value) + ";\n";
 	}
 
 	id   emit_constant(const type &data_type, const constant &data) override

@@ -202,6 +202,11 @@ bool reshadefx::parser::accept_type_class(type &type)
 				error(_token.location, 3123, "matrix element type must be a scalar type");
 				return false;
 			}
+			else if (!type.is_floating_point()) // GLSL and SPIR-V only support floating-point matrices
+			{
+				warning(_token.location, 3123, "integer and boolean matrix types are not supported, using floating-point matrix type instead");
+				type.base = type::t_float;
+			}
 
 			if (!expect(',') || !expect(tokenid::int_literal))
 			{
@@ -487,6 +492,13 @@ bool reshadefx::parser::accept_type_class(type &type)
 
 	consume();
 
+	// GLSL and SPIR-V only support floating-point matrices
+	if (type.is_matrix() && !type.is_floating_point())
+	{
+		warning(_token.location, 3123, "integer and boolean matrix types are not supported, using floating-point matrix type instead");
+		type.base = type::t_float;
+	}
+
 	return true;
 }
 bool reshadefx::parser::accept_type_qualifiers(type &type)
@@ -703,9 +715,18 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 			}
 
-			// The logical not operator expects a boolean type as input, so perform cast if necessary
-			if (op == tokenid::exclaim && !exp.type.is_boolean())
-				exp.add_cast_operation({ type::t_bool, exp.type.rows, exp.type.cols }); // The result will be boolean as well
+			if (op == tokenid::exclaim)
+			{
+				// Matrices are always floating-point, so the logical not operator cannot be applied to them, since that would produce a boolean matrix
+				if (exp.type.is_matrix())
+				{
+					error(exp.location, 3020, "operator cannot be used with a matrix");
+					return false;
+				}
+
+				// The logical not operator expects a boolean type as input, so perform cast if necessary
+				exp.add_cast_operation({ type::t_bool, exp.type.rows, exp.type.cols });
+			}
 
 			// Constant expressions can be evaluated at compile time
 			if (!exp.evaluate_constant_expression(op))
@@ -1544,6 +1565,13 @@ bool reshadefx::parser::parse_expression_multary(expression &lhs_exp, unsigned i
 					error(rhs_exp.location, 3022, "scalar, vector, or matrix expected");
 					return false;
 				}
+			}
+
+			// Matrices are always floating-point, so comparison and logical operators cannot be applied to them, since that would produce a boolean matrix
+			if (type.is_matrix() && (!type.is_floating_point() || is_bool_result))
+			{
+				error(lhs_exp.location, 3020, "operator cannot be used with a matrix");
+				return false;
 			}
 
 			// Perform implicit type conversion
