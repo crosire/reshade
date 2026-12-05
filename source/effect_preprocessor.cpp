@@ -1389,7 +1389,7 @@ void reshadefx::preprocessor::expand_macro(const std::string &name, const macro 
 bool reshadefx::preprocessor::create_macro_replacement_list(macro &definition)
 {
 	// Since the number of parameters is encoded in the string, it may not exceed the available size of a char
-	if (definition.parameters.size() >= std::numeric_limits<unsigned char>::max())
+	if (definition.parameters.size() >= static_cast<size_t>(std::numeric_limits<char>::max()))
 	{
 		error(_token.location, "too many macro parameters");
 		return false;
