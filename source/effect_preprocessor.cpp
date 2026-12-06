@@ -304,11 +304,23 @@ void reshadefx::preprocessor::consume_until(tokenid tokid)
 
 bool reshadefx::preprocessor::accept(tokenid tokid, bool ignore_whitespace)
 {
-	if (ignore_whitespace)
+	if (ignore_whitespace && peek(tokenid::space))
 	{
+		token prev_token = _token;
+		std::string prev_token_raw_data = _current_token_raw_data;
+
 		while (peek(tokenid::space))
 		{
 			consume();
+			prev_token_raw_data += _current_token_raw_data;
+		}
+
+		// Restore the previous token if the expected token does not follow the whitespace (but keep the consumed whitespace with it, so that it is still part of the output)
+		if (tokid != tokenid::space && !peek(tokid))
+		{
+			_token = std::move(prev_token);
+			_current_token_raw_data = std::move(prev_token_raw_data);
+			return false;
 		}
 	}
 
