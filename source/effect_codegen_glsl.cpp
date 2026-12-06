@@ -481,7 +481,10 @@ protected:
 			}
 
 			// Remove trailing ", "
-			s.erase(s.size() - 2);
+			if (!member_list.empty())
+				s.erase(s.size() - 2);
+			else
+				s += "0.0"; // Initialize the "_dummy" member of empty structs (see 'define_struct')
 
 			s += ')';
 			return;
@@ -511,11 +514,11 @@ protected:
 			case type::t_min16float:
 			case type::t_float:
 				if (std::isnan(data.as_float[i])) {
-					s += "0.0/0.0/*nan*/";
+					s += "(0.0/0.0)/*nan*/";
 					break;
 				}
 				if (std::isinf(data.as_float[i])) {
-					s += std::signbit(data.as_float[i]) ? "-1.0/0.0/*-inf*/" : "1.0/0.0/*inf*/";
+					s += std::signbit(data.as_float[i]) ? "(-1.0/0.0)/*-inf*/" : "(1.0/0.0)/*inf*/";
 					break;
 				}
 				{
