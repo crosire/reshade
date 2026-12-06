@@ -456,12 +456,10 @@ protected:
 
 			for (size_t a = 0; a < static_cast<size_t>(data_type.array_length); ++a)
 			{
+				if (a != 0)
+					s += ", ";
 				write_constant(s, elem_type, a < data.array_data.size() ? data.array_data[a] : constant {});
-				s += ", ";
 			}
-
-			// Remove trailing ", "
-			s.erase(s.size() - 2);
 
 			s += ')';
 			return;
@@ -476,14 +474,12 @@ protected:
 
 			for (size_t i = 0; i < member_list.size(); ++i)
 			{
+				if (i != 0)
+					s += ", ";
 				write_constant(s, member_list[i].type, i < data.array_data.size() ? data.array_data[i] : constant {});
-				s += ", ";
 			}
 
-			// Remove trailing ", "
-			if (!member_list.empty())
-				s.erase(s.size() - 2);
-			else
+			if (member_list.empty())
 				s += "0.0"; // Initialize the "_dummy" member of empty structs (see 'define_struct')
 
 			s += ')';
@@ -498,6 +494,9 @@ protected:
 
 		for (unsigned int i = 0; i < data_type.components(); ++i)
 		{
+			if (i != 0)
+				s += ", ";
+
 			switch (data_type.base)
 			{
 			case type::t_bool:
@@ -537,12 +536,7 @@ protected:
 			default:
 				assert(false);
 			}
-
-			s += ", ";
 		}
-
-		// Remove trailing ", "
-		s.erase(s.size() - 2);
 
 		if (!data_type.is_scalar())
 			s += ')';
@@ -950,7 +944,6 @@ protected:
 
 		write_type(code, type);
 		code += ' ' + id_to_name(res);
-
 		if (type.is_array())
 			code += '[' + std::to_string(type.array_length) + ']';
 
@@ -985,26 +978,25 @@ protected:
 
 		assert(info.parameter_list.empty() || !is_entry_point);
 
-		for (member_type &param : info.parameter_list)
+		for (size_t i = 0; i < info.parameter_list.size(); ++i)
 		{
+			member_type &param = info.parameter_list[i];
 			param.id = make_id();
 			define_name<naming::unique>(param.id, param.name);
 
+			if (i != 0)
+				code += ',';
 			code += '\n';
-			write_location(code, param.location);
-			code += '\t';
-			write_type<true>(code, param.type); // GLSL does not allow interpolation attributes on function parameters
-			code += ' ' + id_to_name(param.id);
 
+			write_location(code, param.location);
+
+			code += '\t';
+			// GLSL does not allow interpolation attributes on function parameters
+			write_type<true>(code, param.type);
+			code += ' ' + id_to_name(param.id);
 			if (param.type.is_array())
 				code += '[' + std::to_string(param.type.array_length) + ']';
-
-			code += ',';
 		}
-
-		// Remove trailing comma
-		if (!info.parameter_list.empty())
-			code.pop_back();
 
 		code += ")\n";
 
@@ -1167,8 +1159,13 @@ protected:
 
 						const struct_type &struct_definition = get_struct(param.type.struct_definition);
 
-						for (const member_type &member : struct_definition.member_list)
+						for (size_t i = 0; i < struct_definition.member_list.size(); ++i)
 						{
+							const member_type &member = struct_definition.member_list[i];
+
+							if (i != 0)
+								code += ", ";
+
 							std::string in_param_name;
 							{
 								if (const auto it = semantic_to_varying_variable.find(member.semantic);
@@ -1185,6 +1182,9 @@ protected:
 
 								for (unsigned int b = 0; b < member.type.array_length; b++)
 								{
+									if (b != 0)
+										code += ", ";
+
 									// OpenGL does not allow varying of type boolean, so need to cast here
 									if (member.type.is_boolean())
 									{
@@ -1196,12 +1196,7 @@ protected:
 
 									if (member.type.is_boolean())
 										code += ')';
-
-									code += ", ";
 								}
-
-								// Remove trailing ", "
-								code.erase(code.size() - 2);
 
 								code += ')';
 							}
@@ -1218,12 +1213,7 @@ protected:
 								if (member.type.is_boolean())
 									code += ')';
 							}
-
-							code += ", ";
 						}
-
-						// There can be no empty structs, so can assume that the last two characters are always ", "
-						code.erase(code.size() - 2);
 
 						code += ");\n";
 					}
@@ -1277,6 +1267,9 @@ protected:
 
 					for (unsigned int a = 0; a < param.type.array_length; ++a)
 					{
+						if (a != 0)
+							code += ", ";
+
 						// OpenGL does not allow varying of type boolean, so need to cast here
 						if (param.type.is_boolean())
 						{
@@ -1288,12 +1281,7 @@ protected:
 
 						if (param.type.is_boolean())
 							code += ')';
-
-						code += ", ";
 					}
-
-					// Remove trailing ", "
-					code.erase(code.size() - 2);
 
 					code += ')';
 				}
@@ -1340,17 +1328,12 @@ protected:
 
 		// Call the function this entry point refers to
 		code += id_to_name(func.id) + '(';
-
-		for (const member_type &param : func.parameter_list)
+		for (size_t i = 0; i < func.parameter_list.size(); ++i)
 		{
-			code += id_to_name(param.id);
-			code += ", ";
+			if (i != 0)
+				code += ", ";
+			code += id_to_name(func.parameter_list[i].id);
 		}
-
-		// Remove trailing ", "
-		if (!func.parameter_list.empty())
-			code.erase(code.size() - 2);
-
 		code += ')';
 
 		if (!func.return_type.is_struct() && func.return_type.is_boolean())
@@ -1551,11 +1534,11 @@ protected:
 
 					expr_code = type + '(';
 					for (unsigned int i = 0; i < op.to.components(); ++i)
-						expr_code += component_code + ", ";
-
-					// Remove trailing ", "
-					expr_code.erase(expr_code.size() - 2);
-
+					{
+						if (i != 0)
+							expr_code += ", ";
+						expr_code += component_code;
+					}
 					expr_code += ')';
 				}
 				else
@@ -1608,12 +1591,11 @@ protected:
 				}
 				else
 				{
+					const std::string component_code = std::move(expr_code);
+
 					// GLSL has no matrix swizzles, so construct a vector from the individual components instead
 					type.clear();
 					write_type<false, false>(type, op.to);
-
-					const std::string component_code = std::move(expr_code);
-
 					expr_code = type + '(';
 					for (int i = 0; i < 4 && op.swizzle[i] >= 0; ++i)
 					{
@@ -1622,6 +1604,7 @@ protected:
 
 						if (i != 0)
 							expr_code += ", ";
+
 						expr_code += component_code;
 						if (op.from.rows > 1) // Matrices with a single row are vectors in GLSL, so only need the column index
 						{
@@ -1647,7 +1630,6 @@ protected:
 			code += '\t';
 			write_type(code, exp.type);
 			code += ' ' + id_to_name(res);
-
 			if (exp.type.is_array())
 				code += '[' + std::to_string(exp.type.array_length) + ']';
 
@@ -1675,7 +1657,8 @@ protected:
 
 		write_location(code, exp.location);
 
-		code += '\t' + id_to_name(exp.base);
+		code += '\t';
+		code += id_to_name(exp.base);
 
 		for (const expression::operation &op : exp.chain)
 		{
@@ -1744,6 +1727,7 @@ protected:
 						const char col = op.swizzle[k] % 4;
 
 						code += component_code;
+
 						if (op.from.rows > 1) // Matrices with a single row are vectors in GLSL, so only need the column index
 						{
 							code += '[';
@@ -1752,11 +1736,9 @@ protected:
 						}
 						code += '[';
 						code += to_digit(col);
-						code += "] = ";
-						code += id_to_name(temp);
-						code += '.';
-						code += "xyzw"[k];
-						code += ";\n";
+						code += ']';
+
+						code += " = " + id_to_name(temp) + '.' + "xyzw"[k] + ";\n";
 					}
 					return;
 				}
@@ -1793,18 +1775,18 @@ protected:
 			std::string &code = _blocks.at(0);
 
 			code += "const ";
-
 			write_type<false, false>(code, data_type);
 			code += ' ' + id_to_name(res);
-
 			// Array constants need to be stored in a constant variable as they cannot be used in-place
 			if (data_type.is_array())
 				code += '[' + std::to_string(data_type.array_length) + ']';
 
 			code += " = ";
+
 			write_constant(code, data_type, data);
 
 			code += ";\n";
+
 			return res;
 		}
 
@@ -1825,7 +1807,9 @@ protected:
 
 		code += '\t';
 		write_type(code, res_type);
-		code += ' ' + id_to_name(res) + " = ";
+		code += ' ' + id_to_name(res);
+
+		code += " = ";
 
 		switch (op)
 		{
@@ -1859,7 +1843,9 @@ protected:
 
 		code += '\t';
 		write_type(code, res_type);
-		code += ' ' + id_to_name(res) + " = ";
+		code += ' ' + id_to_name(res);
+
+		code += " = ";
 
 		std::string intrinsic, operator_code;
 
@@ -1895,11 +1881,11 @@ protected:
 				write_type<false, false>(code, exp_type);
 				code += '(';
 				for (unsigned int i = 0; i < exp_type.rows; ++i)
-					code += "trunc(" + id_to_name(lhs) + '[' + to_digit(i) + "] / " + id_to_name(rhs) + '[' + to_digit(i) + "]), ";
-
-				// Remove trailing ", "
-				code.erase(code.size() - 2);
-
+				{
+					if (i != 0)
+						code += ", ";
+					code += "trunc(" + id_to_name(lhs) + '[' + to_digit(i) + "] / " + id_to_name(rhs) + '[' + to_digit(i) + "])";
+				}
 				code += "));\n";
 				return res;
 			}
@@ -1939,11 +1925,11 @@ protected:
 				write_type<false, false>(code, res_type);
 				code += '(';
 				for (unsigned int i = 0; i < exp_type.rows; ++i)
-					code += id_to_name(lhs) + '.' + "xyzw"[i] + ' ' + operator_code + ' ' + id_to_name(rhs) + '.' + "xyzw"[i] + ", ";
-
-				// Remove trailing ", "
-				code.erase(code.size() - 2);
-
+				{
+					if (i != 0)
+						code += ", ";
+					code += id_to_name(lhs) + '.' + "xyzw"[i] + ' ' + operator_code + ' ' + id_to_name(rhs) + '.' + "xyzw"[i];
+				}
 				code += ");\n";
 				return res;
 			}
@@ -2011,7 +1997,6 @@ protected:
 		code += '\t';
 		write_type(code, res_type);
 		code += ' ' + id_to_name(res);
-
 		if (res_type.is_array())
 			code += '[' + std::to_string(res_type.array_length) + ']';
 
@@ -2023,11 +2008,11 @@ protected:
 			write_type<false, false>(code, res_type);
 			code += '(';
 			for (unsigned int i = 0; i < res_type.rows; ++i)
-				code += id_to_name(condition) + '.' + "xyzw"[i] + " ? " + id_to_name(true_value) + '.' + "xyzw"[i] + " : " + id_to_name(false_value) + '.' + "xyzw"[i] + ", ";
-
-			// Remove trailing ", "
-			code.erase(code.size() - 2);
-
+			{
+				if (i != 0)
+					code += ", ";
+				code += id_to_name(condition) + '.' + "xyzw"[i] + " ? " + id_to_name(true_value) + '.' + "xyzw"[i] + " : " + id_to_name(false_value) + '.' + "xyzw"[i];
+			}
 			code += ");\n";
 		}
 		else
@@ -2051,12 +2036,10 @@ protected:
 		write_location(code, loc);
 
 		code += '\t';
-
 		if (!res_type.is_void())
 		{
 			write_type(code, res_type);
 			code += ' ' + id_to_name(res);
-
 			if (res_type.is_array())
 				code += '[' + std::to_string(res_type.array_length) + ']';
 
@@ -2064,17 +2047,12 @@ protected:
 		}
 
 		code += id_to_name(function) + '(';
-
-		for (const expression &arg : args)
+		for (size_t i = 0; i < args.size(); ++i)
 		{
-			code += id_to_name(arg.base);
-			code += ", ";
+			if (i != 0)
+				code += ", ";
+			code += id_to_name(args[i].base);
 		}
-
-		// Remove trailing ", "
-		if (!args.empty())
-			code.erase(code.size() - 2);
-
 		code += ");\n";
 
 		return res;
@@ -2093,7 +2071,6 @@ protected:
 		write_location(code, loc);
 
 		code += '\t';
-
 		if (!res_type.is_void())
 		{
 			write_type(code, res_type);
@@ -2134,29 +2111,21 @@ protected:
 		code += '\t';
 		write_type(code, res_type);
 		code += ' ' + id_to_name(res);
-
 		if (res_type.is_array())
 			code += '[' + std::to_string(res_type.array_length) + ']';
 
 		code += " = ";
 
 		write_type<false, false>(code, res_type);
-
 		if (res_type.is_array())
 			code += '[' + std::to_string(res_type.array_length) + ']';
-
 		code += '(';
-
-		for (const expression &arg : args)
+		for (size_t i = 0; i < args.size(); ++i)
 		{
-			code += id_to_name(arg.base);
-			code += ", ";
+			if (i != 0)
+				code += ", ";
+			code += id_to_name(args[i].base);
 		}
-
-		// Remove trailing ", "
-		if (!args.empty())
-			code.erase(code.size() - 2);
-
 		code += ");\n";
 
 		return res;
@@ -2232,10 +2201,12 @@ protected:
 		write_location(code, loc);
 
 		code += "\tif (" + id_to_name(condition_value) + ")\n\t{\n";
-		code += (true_statement_block != condition_block ? true_statement_data : std::string());
+		if (true_statement_block != condition_block)
+			code += true_statement_data ;
 		code += "\t\t" + id_to_name(res) + " = " + id_to_name(true_value) + ";\n";
 		code += "\t}\n\telse\n\t{\n";
-		code += (false_statement_block != condition_block ? false_statement_data : std::string());
+		if (false_statement_block != condition_block)
+			code += false_statement_data;
 		code += "\t\t" + id_to_name(res) + " = " + id_to_name(false_value) + ";\n";
 		code += "\t}\n";
 

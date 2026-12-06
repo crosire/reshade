@@ -570,16 +570,12 @@ protected:
 			elem_type.array_length = 0;
 
 			s += "{ ";
-
 			for (size_t a = 0; a < static_cast<size_t>(data_type.array_length); ++a)
 			{
+				if (a != 0)
+					s += ", ";
 				write_constant(s, elem_type, a < data.array_data.size() ? data.array_data[a] : constant {});
-				s += ", ";
 			}
-
-			// Remove trailing ", "
-			s.erase(s.size() - 2);
-
 			s += " }";
 			return;
 		}
@@ -595,16 +591,12 @@ protected:
 			const std::vector<member_type> &member_list = get_struct(data_type.struct_definition).member_list;
 
 			s += "{ ";
-
 			for (size_t i = 0; i < member_list.size(); ++i)
 			{
+				if (i != 0)
+					s += ", ";
 				write_constant(s, member_list[i].type, i < data.array_data.size() ? data.array_data[i] : constant {});
-				s += ", ";
 			}
-
-			// Remove trailing ", "
-			s.erase(s.size() - 2);
-
 			s += " }";
 			return;
 		}
@@ -617,6 +609,9 @@ protected:
 
 		for (unsigned int i = 0; i < data_type.components(); ++i)
 		{
+			if (i != 0)
+				s += ", ";
+
 			switch (data_type.base)
 			{
 			case type::t_bool:
@@ -658,12 +653,7 @@ protected:
 			default:
 				assert(false);
 			}
-
-			s += ", ";
 		}
-
-		// Remove trailing ", "
-		s.erase(s.size() - 2);
 
 		if (!data_type.is_scalar())
 			s += ')';
@@ -879,7 +869,6 @@ protected:
 			code += '\t';
 			write_type<true>(code, member.type); // HLSL allows interpolation attributes on struct members, so handle this like a parameter
 			code += ' ' + member.name;
-
 			if (member.type.is_array())
 				code += '[' + std::to_string(member.type.array_length) + ']';
 
@@ -1167,29 +1156,27 @@ protected:
 		write_type(code, info.return_type);
 		code += ' ' + id_to_name(res) + '(';
 
-		for (member_type &param : info.parameter_list)
+		for (size_t i = 0; i < info.parameter_list.size(); ++i)
 		{
+			member_type &param = info.parameter_list[i];
 			param.id = make_id();
 			define_name<naming::unique>(param.id, param.name);
 
+			if (i != 0)
+				code += ',';
 			code += '\n';
+
 			write_location(code, param.location);
+
 			code += '\t';
 			write_type<true>(code, param.type);
 			code += ' ' + id_to_name(param.id);
-
 			if (param.type.is_array())
 				code += '[' + std::to_string(param.type.array_length) + ']';
 
 			if (!param.semantic.empty())
 				code += " : " + convert_semantic(param.semantic, (param.type.is_matrix() ? param.type.cols : 1u) * std::max(1u, param.type.array_length));
-
-			code += ',';
 		}
-
-		// Remove trailing comma
-		if (!info.parameter_list.empty())
-			code.pop_back();
 
 		code += ')';
 
@@ -1315,9 +1302,10 @@ protected:
 
 		// Call the function this entry point refers to
 		code += id_to_name(func.id) + '(';
-
 		for (size_t i = 0; i < func.parameter_list.size(); ++i)
 		{
+			if (i != 0)
+				code += ", ";
 			code += id_to_name(entry_point.parameter_list[i].id);
 
 			const member_type &param = func.parameter_list[i];
@@ -1328,14 +1316,7 @@ protected:
 				for (unsigned int c = 0; c < param.type.rows; c++)
 					code += "xyzw"[c];
 			}
-
-			code += ", ";
 		}
-
-		// Remove trailing ", "
-		if (!entry_point.parameter_list.empty())
-			code.erase(code.size() - 2);
-
 		code += ')';
 
 		// Cast the output value to a four-component vector
@@ -1507,9 +1488,13 @@ protected:
 			code += ' ' + id_to_name(res);
 			if (data_type.is_array())
 				code += '[' + std::to_string(data_type.array_length) + ']';
+
 			code += " = ";
+
 			write_constant(code, data_type, data);
+
 			code += ";\n";
+
 			return res;
 		}
 
@@ -1530,7 +1515,9 @@ protected:
 
 		code += '\t';
 		write_type(code, res_type);
-		code += ' ' + id_to_name(res) + " = ";
+		code += ' ' + id_to_name(res);
+
+		code += " = ";
 
 		if (_shader_model < 40 && op == tokenid::tilde)
 			code += "0xFFFFFFFF - "; // Emulate bitwise not operator on shader model 3
@@ -1551,7 +1538,9 @@ protected:
 
 		code += '\t';
 		write_type(code, res_type);
-		code += ' ' + id_to_name(res) + " = ";
+		code += ' ' + id_to_name(res);
+
+		code += " = ";
 
 		if (_shader_model < 40)
 		{
@@ -1668,7 +1657,9 @@ protected:
 		if (res_type.is_array())
 			code += '[' + std::to_string(res_type.array_length) + ']';
 
-		code += " = " + id_to_name(condition) + " ? " + id_to_name(true_value) + " : " + id_to_name(false_value) + ";\n";
+		code += " = ";
+
+		code += id_to_name(condition) + " ? " + id_to_name(true_value) + " : " + id_to_name(false_value) + ";\n";
 
 		return res;
 	}
@@ -1686,12 +1677,10 @@ protected:
 		write_location(code, loc);
 
 		code += '\t';
-
 		if (!res_type.is_void())
 		{
 			write_type(code, res_type);
 			code += ' ' + id_to_name(res);
-
 			if (res_type.is_array())
 				code += '[' + std::to_string(res_type.array_length) + ']';
 
@@ -1699,17 +1688,12 @@ protected:
 		}
 
 		code += id_to_name(function) + '(';
-
-		for (const expression &arg : args)
+		for (size_t i = 0; i < args.size(); ++i)
 		{
-			code += id_to_name(arg.base);
-			code += ", ";
+			if (i != 0)
+				code += ", ";
+			code += id_to_name(args[i].base);
 		}
-
-		// Remove trailing ", "
-		if (!args.empty())
-			code.erase(code.size() - 2);
-
 		code += ");\n";
 
 		return res;
@@ -1769,7 +1753,6 @@ protected:
 		code += '\t';
 		write_type(code, res_type);
 		code += ' ' + id_to_name(res);
-
 		if (res_type.is_array())
 			code += '[' + std::to_string(res_type.array_length) + ']';
 
@@ -1781,15 +1764,12 @@ protected:
 		else
 			write_type<false, false>(code, res_type), code += '(';
 
-		for (const expression &arg : args)
+		for (size_t i = 0; i < args.size(); ++i)
 		{
-			code += id_to_name(arg.base);
-			code += ", ";
+			if (i != 0)
+				code += ", ";
+			code += id_to_name(args[i].base);
 		}
-
-		// Remove trailing ", "
-		if (!args.empty())
-			code.erase(code.size() - 2);
 
 		if (res_type.is_array() || res_type.is_struct())
 			code += " }";
@@ -1861,10 +1841,12 @@ protected:
 		write_location(code, loc);
 
 		code += "\tif (" + id_to_name(condition_value) + ")\n\t{\n";
-		code += (true_statement_block != condition_block ? true_statement_data : std::string());
+		if (true_statement_block != condition_block)
+			code += true_statement_data;
 		code += "\t\t" + id_to_name(res) + " = " + id_to_name(true_value) + ";\n";
 		code += "\t}\n\telse\n\t{\n";
-		code += (false_statement_block != condition_block ? false_statement_data : std::string());
+		if (false_statement_block != condition_block)
+			code += false_statement_data;
 		code += "\t\t" + id_to_name(res) + " = " + id_to_name(false_value) + ";\n";
 		code += "\t}\n";
 

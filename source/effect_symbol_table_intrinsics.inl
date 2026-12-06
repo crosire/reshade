@@ -412,12 +412,10 @@ DEFINE_INTRINSIC(f16tof32, 0, float4, uint4)
 IMPLEMENT_INTRINSIC_GLSL(f16tof32, 0, {
 	if (args[0].type.rows > 1)
 		code += "vec" + std::to_string(args[0].type.rows) + '(';
-	for (unsigned int i = 0; i < args[0].type.rows; ++i)
-	{
-		assert(i < 4);
-		code += "unpackHalf2x16(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ").x";
-		if (i < args[0].type.rows - 1)
+	for (unsigned int i = 0; i < args[0].type.rows; ++i) {
+		if (i != 0)
 			code += ", ";
+		code += "unpackHalf2x16(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ").x";
 	}
 	if (args[0].type.rows > 1)
 		code += ')';
@@ -470,12 +468,10 @@ DEFINE_INTRINSIC(f32tof16, 0, uint4, float4)
 IMPLEMENT_INTRINSIC_GLSL(f32tof16, 0, {
 	if (args[0].type.rows > 1)
 		code += "uvec" + std::to_string(args[0].type.rows) + '(';
-	for (unsigned int i = 0; i < args[0].type.rows; ++i)
-	{
-		assert(i < 4);
-		code += "packHalf2x16(vec2(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ", 0.0))";
-		if (i < args[0].type.rows - 1)
+	for (unsigned int i = 0; i < args[0].type.rows; ++i) {
+		if (i != 0)
 			code += ", ";
+		code += "packHalf2x16(vec2(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ", 0.0))";
 	}
 	if (args[0].type.rows > 1)
 		code += ')';
@@ -1783,12 +1779,10 @@ DEFINE_INTRINSIC(isfinite, 0, bool4, float4)
 IMPLEMENT_INTRINSIC_GLSL(isfinite, 0, {
 	if (args[0].type.rows > 1)
 		code += "bvec" + std::to_string(args[0].type.rows) + '(';
-	for (unsigned int i = 0; i < args[0].type.rows; ++i)
-	{
-		assert(i < 4);
-		code += "!(isinf(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ") || isnan(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + "))";
-		if (i < args[0].type.rows - 1)
+	for (unsigned int i = 0; i < args[0].type.rows; ++i) {
+		if (i != 0)
 			code += ", ";
+		code += "!(isinf(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ") || isnan(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + "))";
 	}
 	if (args[0].type.rows > 1)
 		code += ')';
