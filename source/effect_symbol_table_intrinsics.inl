@@ -1781,12 +1781,17 @@ DEFINE_INTRINSIC(isfinite, 0, bool2, float2)
 DEFINE_INTRINSIC(isfinite, 0, bool3, float3)
 DEFINE_INTRINSIC(isfinite, 0, bool4, float4)
 IMPLEMENT_INTRINSIC_GLSL(isfinite, 0, {
-	if (args[0].type.rows > 1) {
-		_uses_componentwise_or = true;
-		code += "not(compOr(isinf(" + id_to_name(args[0].base) + "), isnan(" + id_to_name(args[0].base) + ")))";
+	if (args[0].type.rows > 1)
+		code += "bvec" + std::to_string(args[0].type.rows) + '(';
+	for (unsigned int i = 0; i < args[0].type.rows; ++i)
+	{
+		assert(i < 4);
+		code += "!(isinf(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + ") || isnan(" + id_to_name(args[0].base) + '.' + "xyzw"[i] + "))";
+		if (i < args[0].type.rows - 1)
+			code += ", ";
 	}
-	else
-		code += "!(isinf(" + id_to_name(args[0].base) + ") || isnan(" + id_to_name(args[0].base) + "))";
+	if (args[0].type.rows > 1)
+		code += ')';
 	})
 IMPLEMENT_INTRINSIC_HLSL(isfinite, 0, {
 	code += "isfinite(" + id_to_name(args[0].base) + ')';

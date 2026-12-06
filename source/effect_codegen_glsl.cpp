@@ -60,10 +60,6 @@ protected:
 	bool _enable_16bit_types = false;
 	bool _flip_vert_y = false;
 
-	// Only write compatibility intrinsics to result if they are actually in use
-	bool _uses_componentwise_or = false;
-	bool _uses_componentwise_and = false;
-	bool _uses_componentwise_cond = false;
 	bool _uses_control_flow_attributes = false;
 	bool _uses_derivative_control = false;
 
@@ -89,31 +85,6 @@ protected:
 		if (_uses_derivative_control)
 			// Core only starting in GLSL version 4.5
 			preamble += "#extension GL_ARB_derivative_control : enable\n";
-
-		if (_uses_componentwise_or)
-			preamble +=
-				"bvec2 compOr(bvec2 a, bvec2 b) { return bvec2(a.x || b.x, a.y || b.y); }\n"
-				"bvec3 compOr(bvec3 a, bvec3 b) { return bvec3(a.x || b.x, a.y || b.y, a.z || b.z); }\n"
-				"bvec4 compOr(bvec4 a, bvec4 b) { return bvec4(a.x || b.x, a.y || b.y, a.z || b.z, a.w || b.w); }\n";
-		if (_uses_componentwise_and)
-			preamble +=
-				"bvec2 compAnd(bvec2 a, bvec2 b) { return bvec2(a.x && b.x, a.y && b.y); }\n"
-				"bvec3 compAnd(bvec3 a, bvec3 b) { return bvec3(a.x && b.x, a.y && b.y, a.z && b.z); }\n"
-				"bvec4 compAnd(bvec4 a, bvec4 b) { return bvec4(a.x && b.x, a.y && b.y, a.z && b.z, a.w && b.w); }\n";
-		if (_uses_componentwise_cond)
-			preamble +=
-				"vec2 compCond(bvec2 cond, vec2 a, vec2 b) { return vec2(cond.x ? a.x : b.x, cond.y ? a.y : b.y); }\n"
-				"vec3 compCond(bvec3 cond, vec3 a, vec3 b) { return vec3(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z); }\n"
-				"vec4 compCond(bvec4 cond, vec4 a, vec4 b) { return vec4(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z, cond.w ? a.w : b.w); }\n"
-				"bvec2 compCond(bvec2 cond, bvec2 a, bvec2 b) { return bvec2(cond.x ? a.x : b.x, cond.y ? a.y : b.y); }\n"
-				"bvec3 compCond(bvec3 cond, bvec3 a, bvec3 b) { return bvec3(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z); }\n"
-				"bvec4 compCond(bvec4 cond, bvec4 a, bvec4 b) { return bvec4(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z, cond.w ? a.w : b.w); }\n"
-				"ivec2 compCond(bvec2 cond, ivec2 a, ivec2 b) { return ivec2(cond.x ? a.x : b.x, cond.y ? a.y : b.y); }\n"
-				"ivec3 compCond(bvec3 cond, ivec3 a, ivec3 b) { return ivec3(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z); }\n"
-				"ivec4 compCond(bvec4 cond, ivec4 a, ivec4 b) { return ivec4(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z, cond.w ? a.w : b.w); }\n"
-				"uvec2 compCond(bvec2 cond, uvec2 a, uvec2 b) { return uvec2(cond.x ? a.x : b.x, cond.y ? a.y : b.y); }\n"
-				"uvec3 compCond(bvec3 cond, uvec3 a, uvec3 b) { return uvec3(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z); }\n"
-				"uvec4 compCond(bvec4 cond, uvec4 a, uvec4 b) { return uvec4(cond.x ? a.x : b.x, cond.y ? a.y : b.y, cond.z ? a.z : b.z, cond.w ? a.w : b.w); }\n";
 
 		if (_uniforms_to_spec_constants)
 		{
@@ -316,7 +287,6 @@ protected:
 				s += "out ";
 		}
 
-		// Since there are no matrix types with a single row, those are represented as a vector instead (like in SPIR-V)
 		switch (type.base)
 		{
 		case type::t_void:
@@ -386,6 +356,7 @@ protected:
 			if (type.rows > 1 && type.cols > 1)
 				s += "mat", s += to_digit(type.rows), s += 'x', s += to_digit(type.cols);
 			else if (type.cols > 1)
+				// Since there are no matrix types with a single row, those are represented as a vector instead (like in SPIR-V)
 				s += "vec", s += to_digit(type.cols);
 			else if (type.rows > 1)
 				s += "vec", s += to_digit(type.rows);
@@ -1904,18 +1875,22 @@ protected:
 			operator_code = ">>";
 			break;
 		case tokenid::pipe_pipe:
-			if (exp_type.is_vector())
-				intrinsic = "compOr",
-				_uses_componentwise_or = true;
-			else
-				operator_code = "||";
-			break;
 		case tokenid::ampersand_ampersand:
+			operator_code = op == tokenid::pipe_pipe ? "||" : "&&";
+			// GLSL does not support logical operators on vectors, so apply them per component
 			if (exp_type.is_vector())
-				intrinsic = "compAnd",
-				_uses_componentwise_and = true;
-			else
-				operator_code = "&&";
+			{
+				write_type<false, false>(code, res_type);
+				code += '(';
+				for (unsigned int i = 0; i < exp_type.rows; ++i)
+					code += id_to_name(lhs) + '.' + "xyzw"[i] + ' ' + operator_code + ' ' + id_to_name(rhs) + '.' + "xyzw"[i] + ", ";
+
+				// Remove trailing ", "
+				code.erase(code.size() - 2);
+
+				code += ");\n";
+				return res;
+			}
 			break;
 		case tokenid::less:
 			if (exp_type.is_vector())
@@ -1986,11 +1961,23 @@ protected:
 
 		code += " = ";
 
+		// GLSL requires the conditional expression to be a scalar boolean
 		if (res_type.is_vector())
-			code += "compCond(" + id_to_name(condition) + ", " + id_to_name(true_value) + ", " + id_to_name(false_value) + ");\n",
-			_uses_componentwise_cond = true;
-		else // GLSL requires the conditional expression to be a scalar boolean
+		{
+			write_type<false, false>(code, res_type);
+			code += '(';
+			for (unsigned int i = 0; i < res_type.rows; ++i)
+				code += id_to_name(condition) + '.' + "xyzw"[i] + " ? " + id_to_name(true_value) + '.' + "xyzw"[i] + " : " + id_to_name(false_value) + '.' + "xyzw"[i] + ", ";
+
+			// Remove trailing ", "
+			code.erase(code.size() - 2);
+
+			code += ");\n";
+		}
+		else
+		{
 			code += id_to_name(condition) + " ? " + id_to_name(true_value) + " : " + id_to_name(false_value) + ";\n";
+		}
 
 		return res;
 	}
