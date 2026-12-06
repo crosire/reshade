@@ -1304,12 +1304,16 @@ private:
 				add_decoration(variable, spv::DecorationLocation, { location + a });
 			}
 
-			if (param_type.has(type::q_noperspective))
-				add_decoration(variable, spv::DecorationNoPerspective);
-			if (param_type.has(type::q_centroid))
-				add_decoration(variable, spv::DecorationCentroid);
-			if (param_type.has(type::q_nointerpolation))
-				add_decoration(variable, spv::DecorationFlat);
+			// Interpolation decorations are only allowed on vertex shader outputs and pixel shader inputs
+			if ((stype == shader_type::vertex && storage == spv::StorageClassOutput) || (stype == shader_type::pixel && storage == spv::StorageClassInput))
+			{
+				if (param_type.has(type::q_noperspective))
+					add_decoration(variable, spv::DecorationNoPerspective);
+				if (param_type.has(type::q_centroid))
+					add_decoration(variable, spv::DecorationCentroid);
+				if (param_type.has(type::q_nointerpolation))
+					add_decoration(variable, spv::DecorationFlat);
+			}
 
 			inputs_and_outputs.push_back(variable);
 			return variable;

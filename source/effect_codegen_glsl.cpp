@@ -1061,6 +1061,10 @@ protected:
 			if (type.is_boolean())
 				type.base = type::t_float;
 
+			// Interpolation qualifiers are only allowed on vertex shader outputs and pixel shader inputs
+			if ((stype == shader_type::vertex && type.has(type::q_in)) || (stype == shader_type::pixel && type.has(type::q_out)))
+				type.qualifiers &= ~(type::q_linear | type::q_noperspective | type::q_centroid | type::q_nointerpolation);
+
 			const uint32_t location = semantic_to_location(semantic, std::max(1u, type.array_length));
 
 			for (unsigned int a = 0; a < std::max(1u, type.array_length); ++a)
