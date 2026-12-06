@@ -1505,7 +1505,24 @@ protected:
 			case expression::operation::op_cast:
 				type.clear();
 				write_type<false, false>(type, op.to);
-				expr_code = type + '(' + expr_code + ')';
+				// A matrix constructor with a single scalar only initializes the diagonal, so repeat the scalar for every component instead
+				if (op.from.is_scalar() && op.to.is_matrix() && op.to.rows > 1)
+				{
+					const std::string component_code = std::move(expr_code);
+
+					expr_code = type + '(';
+					for (unsigned int i = 0; i < op.to.components(); ++i)
+						expr_code += component_code + ", ";
+
+					// Remove trailing ", "
+					expr_code.erase(expr_code.size() - 2);
+
+					expr_code += ')';
+				}
+				else
+				{
+					expr_code = type + '(' + expr_code + ')';
+				}
 				break;
 			case expression::operation::op_member:
 				expr_code += '.';
