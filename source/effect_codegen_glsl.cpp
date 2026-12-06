@@ -1327,6 +1327,15 @@ protected:
 		{
 			code += semantic_to_builtin("_return", func.return_semantic, func.type);
 			code += " = ";
+
+			// OpenGL does not allow varying of type boolean, so need to cast here
+			if (func.return_type.is_boolean())
+			{
+				type varying_type = func.return_type;
+				varying_type.base = type::t_float;
+				write_type<false, false>(code, varying_type);
+				code += '(';
+			}
 		}
 
 		// Call the function this entry point refers to
@@ -1342,7 +1351,12 @@ protected:
 		if (!func.parameter_list.empty())
 			code.erase(code.size() - 2);
 
-		code += ");\n";
+		code += ')';
+
+		if (!func.return_type.is_struct() && func.return_type.is_boolean())
+			code += ')';
+
+		code += ";\n";
 
 		// Handle output parameters
 		for (const member_type &param : func.parameter_list)
@@ -1381,7 +1395,7 @@ protected:
 									if (param.type.is_array())
 										code += '[' + std::to_string(a) + ']';
 									code += '.';
-									code += member.name;
+									code += escape_name(member.name);
 									code += '[' + std::to_string(b) + ']';
 
 									if (member.type.is_boolean())
@@ -1408,7 +1422,7 @@ protected:
 								if (param.type.is_array())
 									code += '[' + std::to_string(a) + ']';
 								code += '.';
-								code += member.name;
+								code += escape_name(member.name);
 
 								if (member.type.is_boolean())
 									code += ')';
@@ -1476,9 +1490,31 @@ protected:
 
 			for (const member_type &member : struct_definition.member_list)
 			{
-				code += '\t';
-				code += semantic_to_builtin("_return_" + member.name, member.semantic, func.type);
-				code += " = _return." + escape_name(member.name) + ";\n";
+				// Split up array members into individual array elements again
+				for (unsigned int b = 0, array_length = std::max(1u, member.type.array_length); b < array_length; b++)
+				{
+					code += '\t';
+					code += semantic_to_builtin(member.type.is_array() ? "_return_" + member.name + '_' + std::to_string(b) : "_return_" + member.name, member.semantic, func.type);
+					code += " = ";
+
+					// OpenGL does not allow varying of type boolean, so need to cast here
+					if (member.type.is_boolean())
+					{
+						type varying_type = member.type;
+						varying_type.base = type::t_float;
+						write_type<false, false>(code, varying_type);
+						code += '(';
+					}
+
+					code += "_return." + escape_name(member.name);
+					if (member.type.is_array())
+						code += '[' + std::to_string(b) + ']';
+
+					if (member.type.is_boolean())
+						code += ')';
+
+					code += ";\n";
+				}
 			}
 		}
 
