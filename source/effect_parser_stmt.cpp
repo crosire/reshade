@@ -1288,8 +1288,6 @@ bool reshadefx::parser::parse_function(type type, std::string name, shader_type 
 	info.num_threads[1] = num_threads[1];
 	info.num_threads[2] = num_threads[2];
 
-	_codegen->_current_function = &info;
-
 	bool parse_success = true;
 	bool expect_parenthesis = true;
 
@@ -1300,7 +1298,6 @@ bool reshadefx::parser::parse_function(type type, std::string name, shader_type 
 		},
 		[this]() {
 			leave_scope();
-			_codegen->_current_function = nullptr;
 		});
 
 	while (!peek(')'))
