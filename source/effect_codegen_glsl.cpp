@@ -637,42 +637,32 @@ protected:
 		_names[id] = std::move(name);
 	}
 
-	uint32_t semantic_to_location(const std::string &semantic, uint32_t max_attributes = 1)
+	uint32_t semantic_to_location(const std::string &semantic, uint32_t index_offset, bool pixel_shader_output, const type &varying_type)
 	{
-		if (const auto location_it = _semantic_to_location.find(semantic);
-			location_it != _semantic_to_location.end())
-			return location_it->second;
-
 		// Extract the semantic index from the semantic name (e.g. 2 for "TEXCOORD2")
-		size_t digit_index = semantic.size() - 1;
-		while (digit_index != 0 && semantic[digit_index] >= '0' && semantic[digit_index] <= '9')
-			digit_index--;
-		digit_index++;
-
+		const size_t digit_index = semantic.find_last_not_of("0123456789") + 1;
 		const std::string semantic_base = semantic.substr(0, digit_index);
-
 		uint32_t semantic_digit = 0;
 		std::from_chars(semantic.c_str() + digit_index, semantic.c_str() + semantic.size(), semantic_digit);
+		semantic_digit += index_offset;
 
-		if (semantic_base == "COLOR" || semantic_base == "SV_TARGET")
+		if (pixel_shader_output && (semantic_base == "COLOR" || semantic_base == "SV_TARGET"))
 			return semantic_digit;
 
-		uint32_t location = static_cast<uint32_t>(_semantic_to_location.size());
+		const std::string key = semantic_base + std::to_string(semantic_digit);
+		if (const auto it = _semantic_to_location.find(key);
+			it != _semantic_to_location.end())
+			return it->second;
 
-		// Now create adjoining location indices for all possible semantic indices belonging to this semantic name
-		for (uint32_t a = 0; a < semantic_digit + max_attributes; ++a)
-		{
-			const auto insert = _semantic_to_location.emplace(semantic_base + std::to_string(a), location + a);
-			if (!insert.second)
-			{
-				assert(a == 0 || (insert.first->second - a) == location);
+		// Every location in use has exactly one entry, so the number of entries is the next free location
+		const uint32_t location = static_cast<uint32_t>(_semantic_to_location.size());
+		_semantic_to_location.emplace(key, location);
 
-				// Semantic was already created with a different location index, so need to remap to that
-				location = insert.first->second - a;
-			}
-		}
+		// Matrices occupy one location per column (the number of rows here, since matrix types are declared with rows and columns swapped), so reserve the additional ones with placeholder entries (a '.' cannot appear in semantic names)
+		for (uint32_t column = 1; column < (varying_type.rows > 1 && varying_type.cols > 1 ? varying_type.rows : 1u); ++column)
+			_semantic_to_location.emplace(key + '.' + std::to_string(column), location + column);
 
-		return location + semantic_digit;
+		return location;
 	}
 
 	std::string escape_name(std::string name) const
@@ -1065,11 +1055,12 @@ protected:
 			if ((stype == shader_type::vertex && type.has(type::q_in)) || (stype == shader_type::pixel && type.has(type::q_out)))
 				type.qualifiers &= ~(type::q_linear | type::q_noperspective | type::q_centroid | type::q_nointerpolation);
 
-			const uint32_t location = semantic_to_location(semantic, std::max(1u, type.array_length));
-
 			for (unsigned int a = 0; a < std::max(1u, type.array_length); ++a)
 			{
-				_current_function_declaration += "layout(location = " + std::to_string(location + a) + ") ";
+				// Array elements are declared as separate variables, so look up the location for the semantic index of each element individually
+				const uint32_t location = semantic_to_location(semantic, a, stype == shader_type::pixel && type.has(type::q_out), type);
+
+				_current_function_declaration += "layout(location = " + std::to_string(location) + ") ";
 				write_type<false, false, true>(_current_function_declaration, type);
 				_current_function_declaration += ' ';
 				_current_function_declaration += escape_name(type.is_array() ? name + '_' + std::to_string(a) : name);

@@ -782,31 +782,27 @@ protected:
 			uint32_t semantic_digit = 0;
 			std::from_chars(semantic.c_str() + digit_index, semantic.c_str() + semantic.size(), semantic_digit);
 
-			if (semantic_base == "TEXCOORD")
-			{
-				if (semantic_digit < 15)
-				{
-					assert(_remapped_semantics[semantic_digit].empty() || _remapped_semantics[semantic_digit] == semantic); // Mixing custom semantic names and multiple TEXCOORD indices is not supported
-					_remapped_semantics[semantic_digit] = semantic;
-				}
-			}
-			// Shader model 3 only supports a selected list of semantic names, so need to remap custom ones to that
-			else if (
-				semantic_base != "COLOR" &&
+			// Shader model 3 only supports a selected list of semantic names, so need to remap custom ones
+			// This includes explicit TEXCOORD semantics, so that those cannot collide with the indices assigned to custom ones
+			if (semantic_base != "COLOR" &&
 				semantic_base != "NORMAL" &&
 				semantic_base != "TANGENT" &&
 				semantic_base != "BINORMAL")
 			{
-				// Legal semantic indices are between 0 and 15, but skip first entry in case both custom semantic names and the common TEXCOORD0 exist
-				for (int i = 1; i < 15; ++i)
-				{
-					if (_remapped_semantics[i].empty() || _remapped_semantics[i] == semantic)
-					{
-						for (uint32_t a = 0; a < max_attributes && i + a < 15; ++a)
-							_remapped_semantics[i + a] = semantic_base + std::to_string(semantic_digit + a);
+				// All indices of a semantic name have to map to consecutive TEXCOORD indices (so that e.g. an array with the semantic name matches individual uses of the indices), so reserve them as one block starting at index zero
+				const uint32_t num_indices = semantic_digit + max_attributes;
 
-						return "TEXCOORD" + std::to_string(i) + " /* " + semantic + " */";
-					}
+				for (uint32_t i = 0, a; i + semantic_digit < 15; ++i)
+				{
+					// Find first index where the block is either unused or already assigned to this semantic name
+					for (a = 0; a < num_indices && i + a < 15 && (_remapped_semantics[i + a].empty() || _remapped_semantics[i + a] == semantic_base + std::to_string(a)); ++a)
+						continue;
+					if (a < num_indices)
+						continue;
+					for (a = 0; a < num_indices && i + a < 15; ++a)
+						_remapped_semantics[i + a] = semantic_base + std::to_string(a);
+
+					return "TEXCOORD" + std::to_string(i + semantic_digit) + (semantic_base != "TEXCOORD" || i != 0 ? " /* " + semantic + " */" : std::string());
 				}
 			}
 		}
