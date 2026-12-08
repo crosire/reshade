@@ -147,39 +147,40 @@ unsigned int reshadefx::type::rank(const type &src, const type &dst)
 	if (src.is_array() != dst.is_array() || (src.array_length != dst.array_length && src.is_bounded_array() && dst.is_bounded_array()))
 		return 0; // Arrays of different sizes are not compatible
 	if (src.is_struct() || dst.is_struct())
-		return src.base_definition.struct_type == dst.base_definition.struct_type ? 32 : 0; // Structs are only compatible if they are the same type
+		return src.base_definition.struct_type == dst.base_definition.struct_type ? 7u << 4 : 0; // Structs are only compatible if they are the same type
 	if (!src.is_numeric() || !dst.is_numeric())
-		return src.base == dst.base && src.rows == dst.rows && src.cols == dst.cols ? 32 : 0; // Numeric values are not compatible with other types
+		return src.base == dst.base && src.rows == dst.rows && src.cols == dst.cols ? 7u << 4 : 0; // Numeric values are not compatible with other types
 	if (src.is_matrix() && (!dst.is_matrix() || src.rows != dst.rows || src.cols != dst.cols))
 		return 0; // Matrix truncation or dimensions do not match
 
 	// This table is based on the following rules:
-	//  - Floating point has a higher rank than integer types
-	//  - Integer to floating point promotion has a higher rank than floating point to integer conversion
-	//  - Signed to unsigned integer conversion has a higher rank than unsigned to signed integer conversion
+	//  - Floating-point types are converted to each other before anything else
+	//  - Integer types (including boolean) are converted to each other before floating-point types
+	//  - Signed and unsigned integer conversions have a higher rank than conversions to boolean
+	//  - Floating-point to integer conversions have the lowest rank, so that calls with mixed arguments prefer floating-point overloads
 	static const unsigned int ranks[7][7] = {
-		{ 5, 4, 4, 4, 4, 4, 4 }, // bool
-		{ 3, 5, 5, 2, 2, 4, 4 }, // min16int
-		{ 3, 5, 5, 2, 2, 4, 4 }, // int
-		{ 3, 1, 1, 5, 5, 4, 4 }, // min16uint
-		{ 3, 1, 1, 5, 5, 4, 4 }, // uint
-		{ 3, 3, 3, 3, 3, 6, 6 }, // min16float
-		{ 3, 3, 3, 3, 3, 6, 6 }  // float
+		{ 7, 4, 4, 4, 4, 4, 4 }, // bool
+		{ 5, 7, 6, 3, 3, 4, 4 }, // min16int
+		{ 4, 5, 7, 3, 6, 2, 2 }, // int
+		{ 4, 3, 5, 7, 6, 2, 2 }, // min16uint
+		{ 4, 3, 6, 5, 7, 2, 2 }, // uint
+		{ 1, 1, 1, 1, 1, 7, 6 }, // min16float
+		{ 1, 1, 1, 1, 1, 6, 7 }  // float
 	};
 
 	assert(src.base > 0 && src.base <= 7); // bool - float
 	assert(dst.base > 0 && dst.base <= 7);
 
-	const unsigned int rank = ranks[src.base - 1][dst.base - 1] << 2;
+	const unsigned int rank = ranks[src.base - 1][dst.base - 1] << 4;
 
 	if ((src.is_scalar() && dst.is_vector()))
-		return rank >> 1; // Scalar to vector promotion has a lower rank
+		return rank - 8;  // Scalar to vector promotion has a slightly lower rank (but still higher than any worse type conversion)
 	if ((src.is_vector() && dst.is_scalar()) || (src.is_vector() == dst.is_vector() && src.rows > dst.rows && src.cols >= dst.cols))
-		return rank >> 2; // Vector to scalar conversion has an even lower rank
+		return rank >> 4; // Vector truncation has an even lower rank
 	if ((src.is_vector() != dst.is_vector()) ||  src.is_matrix() != dst.is_matrix() || src.components() != dst.components())
 		return 0; // If components weren't converted at this point, the types are not compatible
 
-	return rank * src.components(); // More components causes a higher rank
+	return rank;
 }
 
 reshadefx::symbol_table::symbol_table()
@@ -335,16 +336,36 @@ reshadefx::scoped_symbol reshadefx::symbol_table::find_symbol(const std::string 
 	return result;
 }
 
-static int compare_functions(const std::vector<reshadefx::expression> &arguments, const reshadefx::function *function1, const reshadefx::function *function2)
+static int compare_functions(const std::vector<reshadefx::expression> &arguments, const reshadefx::function *function1, const reshadefx::function *function2, bool intrinsic = false)
 {
 	const size_t num_arguments = arguments.size();
+
+	// The HLSL compiler converts all arguments of an intrinsic whose parameters share the same type to a common type first, like for operators (e.g. 'min(1, 0.5)' calls the floating-point overload)
+	reshadefx::type::datatype common_base = reshadefx::type::t_void;
+	if (intrinsic)
+	{
+		for (size_t i = 0; i < num_arguments; ++i)
+		{
+			if (!arguments[i].type.is_numeric() || !function1->parameter_list[i].type.is_numeric() || function1->parameter_list[i].type.base != function1->parameter_list[0].type.base)
+			{
+				intrinsic = false;
+				break;
+			}
+
+			common_base = std::max(common_base, arguments[i].type.base);
+		}
+	}
 
 	// Check if the first function matches the argument types
 	bool function1_viable = true;
 	const auto function1_ranks = static_cast<unsigned int *>(alloca(num_arguments * sizeof(unsigned int)));
 	for (size_t i = 0; i < num_arguments; ++i)
 	{
-		if ((function1_ranks[i] = reshadefx::type::rank(arguments[i].type, function1->parameter_list[i].type)) == 0)
+		reshadefx::type arg_type = arguments[i].type;
+		if (intrinsic)
+			arg_type.base = common_base;
+
+		if ((function1_ranks[i] = reshadefx::type::rank(arg_type, function1->parameter_list[i].type)) == 0)
 		{
 			function1_viable = false;
 			break;
@@ -360,7 +381,11 @@ static int compare_functions(const std::vector<reshadefx::expression> &arguments
 	const auto function2_ranks = static_cast<unsigned int *>(alloca(num_arguments * sizeof(unsigned int)));
 	for (size_t i = 0; i < num_arguments; ++i)
 	{
-		if ((function2_ranks[i] = reshadefx::type::rank(arguments[i].type, function2->parameter_list[i].type)) == 0)
+		reshadefx::type arg_type = arguments[i].type;
+		if (intrinsic)
+			arg_type.base = common_base;
+
+		if ((function2_ranks[i] = reshadefx::type::rank(arg_type, function2->parameter_list[i].type)) == 0)
 		{
 			function2_viable = false;
 			break;
@@ -371,9 +396,9 @@ static int compare_functions(const std::vector<reshadefx::expression> &arguments
 	if (!function1_viable || !function2_viable)
 		return function2_viable - function1_viable;
 
-	// Both functions are possible, so find the one with the higher ranking
-	std::sort(function1_ranks, function1_ranks + num_arguments, std::greater<unsigned int>());
-	std::sort(function2_ranks, function2_ranks + num_arguments, std::greater<unsigned int>());
+	// Compare the argument conversions of both functions starting with the worst one, the function with the better conversion wins
+	std::sort(function1_ranks, function1_ranks + num_arguments);
+	std::sort(function2_ranks, function2_ranks + num_arguments);
 
 	for (size_t i = 0; i < num_arguments; ++i)
 		if (function1_ranks[i] > function2_ranks[i])
@@ -390,7 +415,7 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 
 	const function *result = nullptr;
 	unsigned int num_overloads = 0;
-	unsigned int overload_namespace = scope.namespace_level;
+	unsigned int overload_namespace = 0;
 
 	// Look up function name in the symbol stack and loop through the associated symbols
 	if (const auto stack_it = _symbol_stack.find(name); stack_it != _symbol_stack.end())
@@ -404,32 +429,23 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				continue;
 
 			const function *const function = it->type.base_definition.function;
-
 			if (function == nullptr)
 				continue;
 
-			if (function->parameter_list.empty())
-			{
-				if (arguments.empty())
-				{
-					out_data.id = it->id;
-					out_data.type = it->type;
-					result = function;
-					num_overloads = 1;
-					break;
-				}
-				else
-				{
-					continue;
-				}
-			}
-			else if (arguments.size() > function->parameter_list.size() || (arguments.size() < function->parameter_list.size() && !function->parameter_list[arguments.size()].has_default_value))
-			{
+			if (arguments.size() > function->parameter_list.size() || (arguments.size() < function->parameter_list.size() && !function->parameter_list[arguments.size()].has_default_value))
 				continue;
-			}
+
+			// Functions in an enclosing namespace closer to the call hide those in namespaces further out (as long as they can be called with these arguments)
+			const unsigned int function_namespace = scope.name.compare(0, it->scope.name.size(), it->scope.name) == 0 ? it->scope.namespace_level : 0;
+			if (result != nullptr && function_namespace < overload_namespace)
+				continue;
 
 			// A new possibly-matching function was found, compare it against the current result
-			const int comparison = compare_functions(arguments, function, result);
+			int comparison = compare_functions(arguments, function, function_namespace == overload_namespace ? result : nullptr);
+
+			// A function without parameters is a better match for a call without arguments than one with only default parameters
+			if (arguments.empty() && comparison == 0)
+				comparison = result->parameter_list.empty() - function->parameter_list.empty();
 
 			if (comparison < 0) // The new function is a better match
 			{
@@ -437,9 +453,9 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				out_data.type = it->type;
 				result = function;
 				num_overloads = 1;
-				overload_namespace = it->scope.namespace_level;
+				overload_namespace = function_namespace;
 			}
-			else if (comparison == 0 && overload_namespace == it->scope.namespace_level) // Both functions are equally viable, so the call is ambiguous
+			else if (comparison == 0) // Both functions are equally viable, so the call is ambiguous
 			{
 				++num_overloads;
 			}
@@ -455,7 +471,7 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				continue;
 
 			// A new possibly-matching intrinsic function was found, compare it against the current result
-			const int comparison = compare_functions(arguments, &intrinsic, result);
+			const int comparison = compare_functions(arguments, &intrinsic, result, true);
 
 			if (comparison < 0) // The new function is a better match
 			{

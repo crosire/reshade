@@ -1172,20 +1172,30 @@ DEFINE_INTRINSIC(min, 0, int, int, int)
 DEFINE_INTRINSIC(min, 0, int2, int2, int2)
 DEFINE_INTRINSIC(min, 0, int3, int3, int3)
 DEFINE_INTRINSIC(min, 0, int4, int4, int4)
-DEFINE_INTRINSIC(min, 1, float, float, float)
-DEFINE_INTRINSIC(min, 1, float2, float2, float2)
-DEFINE_INTRINSIC(min, 1, float3, float3, float3)
-DEFINE_INTRINSIC(min, 1, float4, float4, float4)
+DEFINE_INTRINSIC(min, 1, uint, uint, uint)
+DEFINE_INTRINSIC(min, 1, uint2, uint2, uint2)
+DEFINE_INTRINSIC(min, 1, uint3, uint3, uint3)
+DEFINE_INTRINSIC(min, 1, uint4, uint4, uint4)
+DEFINE_INTRINSIC(min, 2, float, float, float)
+DEFINE_INTRINSIC(min, 2, float2, float2, float2)
+DEFINE_INTRINSIC(min, 2, float3, float3, float3)
+DEFINE_INTRINSIC(min, 2, float4, float4, float4)
 IMPLEMENT_INTRINSIC_GLSL(min, 0, {
 	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_GLSL(min, 1, {
 	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
+IMPLEMENT_INTRINSIC_GLSL(min, 2, {
+	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
+	})
 IMPLEMENT_INTRINSIC_HLSL(min, 0, {
 	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_HLSL(min, 1, {
+	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
+	})
+IMPLEMENT_INTRINSIC_HLSL(min, 2, {
 	code += "min(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_SPIRV(min, 0, {
@@ -1200,6 +1210,14 @@ IMPLEMENT_INTRINSIC_SPIRV(min, 1, {
 	return
 	add_instruction(spv::OpExtInst, convert_type(res_type))
 		.add(_glsl_ext)
+		.add(spv::GLSLstd450UMin)
+		.add(args[0].base)
+		.add(args[1].base);
+	})
+IMPLEMENT_INTRINSIC_SPIRV(min, 2, {
+	return
+	add_instruction(spv::OpExtInst, convert_type(res_type))
+		.add(_glsl_ext)
 		.add(spv::GLSLstd450NMin)
 		.add(args[0].base)
 		.add(args[1].base);
@@ -1210,20 +1228,30 @@ DEFINE_INTRINSIC(max, 0, int, int, int)
 DEFINE_INTRINSIC(max, 0, int2, int2, int2)
 DEFINE_INTRINSIC(max, 0, int3, int3, int3)
 DEFINE_INTRINSIC(max, 0, int4, int4, int4)
-DEFINE_INTRINSIC(max, 1, float, float, float)
-DEFINE_INTRINSIC(max, 1, float2, float2, float2)
-DEFINE_INTRINSIC(max, 1, float3, float3, float3)
-DEFINE_INTRINSIC(max, 1, float4, float4, float4)
+DEFINE_INTRINSIC(max, 1, uint, uint, uint)
+DEFINE_INTRINSIC(max, 1, uint2, uint2, uint2)
+DEFINE_INTRINSIC(max, 1, uint3, uint3, uint3)
+DEFINE_INTRINSIC(max, 1, uint4, uint4, uint4)
+DEFINE_INTRINSIC(max, 2, float, float, float)
+DEFINE_INTRINSIC(max, 2, float2, float2, float2)
+DEFINE_INTRINSIC(max, 2, float3, float3, float3)
+DEFINE_INTRINSIC(max, 2, float4, float4, float4)
 IMPLEMENT_INTRINSIC_GLSL(max, 0, {
 	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_GLSL(max, 1, {
 	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
+IMPLEMENT_INTRINSIC_GLSL(max, 2, {
+	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
+	})
 IMPLEMENT_INTRINSIC_HLSL(max, 0, {
 	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_HLSL(max, 1, {
+	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
+	})
+IMPLEMENT_INTRINSIC_HLSL(max, 2, {
 	code += "max(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_SPIRV(max, 0, {
@@ -1235,6 +1263,14 @@ IMPLEMENT_INTRINSIC_SPIRV(max, 0, {
 		.add(args[1].base);
 	})
 IMPLEMENT_INTRINSIC_SPIRV(max, 1, {
+	return
+	add_instruction(spv::OpExtInst, convert_type(res_type))
+		.add(_glsl_ext)
+		.add(spv::GLSLstd450UMax)
+		.add(args[0].base)
+		.add(args[1].base);
+	})
+IMPLEMENT_INTRINSIC_SPIRV(max, 2, {
 	return
 	add_instruction(spv::OpExtInst, convert_type(res_type))
 		.add(_glsl_ext)
