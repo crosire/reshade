@@ -507,6 +507,18 @@ private:
 		return true;
 	}
 
+	type normalize_type(type info) const
+	{
+		if (info.is_sampler() || info.is_storage())
+			info.rows = info.cols = 1;
+
+		// Fall back to 32-bit types and use relaxed precision decoration instead if 16-bit types are not enabled
+		if (!_enable_16bit_types && info.is_numeric() && info.precision() < 32)
+			info.base = static_cast<type::datatype>(info.base + 1); // min16int -> int, min16uint -> uint, min16float -> float
+
+		return info;
+	}
+
 	spv::Id convert_type(type info, bool is_ptr = false, spv::StorageClass storage = spv::StorageClassFunction, spv::ImageFormat format = spv::ImageFormatUnknown, uint32_t array_stride = 0)
 	{
 		assert(array_stride == 0 || info.is_array());
@@ -520,12 +532,7 @@ private:
 		else
 			assert(format == spv::ImageFormatUnknown);
 
-		if (info.is_sampler() || info.is_storage())
-			info.rows = info.cols = 1;
-
-		// Fall back to 32-bit types and use relaxed precision decoration instead if 16-bit types are not enabled
-		if (!_enable_16bit_types && info.is_numeric() && info.precision() < 32)
-			info.base = static_cast<type::datatype>(info.base + 1); // min16int -> int, min16uint -> uint, min16float -> float
+		info = normalize_type(info);
 
 		const type_lookup lookup { info, is_ptr, array_stride, { storage, format } };
 
@@ -704,8 +711,14 @@ private:
 	}
 	spv::Id convert_type(const function_blocks &info)
 	{
+		// Look up function types by the normalized types, since different types can convert to the same type (e.g. "min16uint" and "uint" when 16-bit types are not enabled), but SPIR-V does not allow duplicate function types
+		function_blocks lookup;
+		lookup.return_type = normalize_type(info.return_type);
+		for (const type &param_type : info.param_types)
+			lookup.param_types.push_back(normalize_type(param_type));
+
 		if (const auto lookup_it = std::find_if(_function_type_lookup.begin(), _function_type_lookup.end(),
-				[&lookup = info](const std::pair<function_blocks, spv::Id> &lookup_entry) { return lookup_entry.first == lookup; });
+				[&lookup](const std::pair<function_blocks, spv::Id> &lookup_entry) { return lookup_entry.first == lookup; });
 			lookup_it != _function_type_lookup.end())
 			return lookup_it->second;
 
@@ -721,7 +734,7 @@ private:
 			.add(return_type_id)
 			.add(param_type_ids.begin(), param_type_ids.end());
 
-		_function_type_lookup.push_back({ info, inst });
+		_function_type_lookup.push_back({ std::move(lookup), inst });
 
 		return inst;
 	}
