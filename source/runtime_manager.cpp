@@ -8,6 +8,9 @@
 #include "ini_file.hpp"
 #include <cassert>
 #include <unordered_set>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 constexpr uint8_t GUID_EffectRuntime[] = { 0x77, 0xFF, 0x82, 0x02, 0x5B, 0xEC, 0x42, 0xAD, 0x8C, 0xE0, 0x39, 0x7F, 0x3E, 0x84, 0xEA, 0xA6 }; // {77FF8202-5BEC-42AD-8CE0-397F3E84EAA6}
 
@@ -20,6 +23,11 @@ void reshade::create_effect_runtime(api::swapchain *swapchain, api::command_queu
 		return;
 
 	assert((graphics_queue->get_type() & api::command_queue_type::graphics) != 0);
+
+#ifdef _WIN32
+	if (GetEnvironmentVariableW(L"RESHADE_DISABLE_EFFECT_RUNTIME", nullptr, 0))
+		return;
+#endif
 
 	// Try to find a unique configuration name for this effect runtime instance
 	std::string config_name = "ReShade";
