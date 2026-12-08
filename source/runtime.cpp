@@ -1756,7 +1756,6 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 	}
 
 	std::unique_ptr<reshadefx::codegen> codegen;
-	size_t spec_constants_hash = 0;
 	if (!compiled && !source.empty())
 	{
 		unsigned shader_model;
@@ -1774,7 +1773,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		reshadefx::parser parser;
 
 		if ((_renderer_id & 0xF0000) == 0)
-			parser.set_codegen_dxbc(shader_model, !_no_debug_info, _performance_mode, _performance_mode ? 3 : 1);
+			parser.set_codegen_dxbc(shader_model, !_no_debug_info, _performance_mode ? 3 : 1);
 		else if (_renderer_id < 0x20000)
 			parser.set_codegen_glsl(false, !_no_debug_info, _performance_mode, false, true);
 		else // Vulkan uses SPIR-V input
@@ -1942,8 +1941,6 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 			// Fill all specialization constants with values from the current preset
 			if (_performance_mode)
 			{
-				std::string spec_constant_attributes;
-
 				for (reshadefx::effect::uniform &spec_constant : permutation.module.spec_constants)
 				{
 					switch (spec_constant.type.base)
@@ -1959,16 +1956,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 						preset.get(effect_name, spec_constant.name, spec_constant.initializer_value.as_float);
 						break;
 					}
-
-					spec_constant_attributes += spec_constant.name;
-					for (uint32_t i = 0; i < spec_constant.size / 4; ++i)
-						spec_constant_attributes += std::to_string(spec_constant.initializer_value.as_uint[i]);
 				}
-
-				spec_constants_hash = std::hash<std::string>()(spec_constant_attributes);
-
-				// Update specialization constant values for when code is generated below in 'finalize_code' and 'assemble_code_for_entry_point'
-				codegen->module().spec_constants = permutation.module.spec_constants;
 			}
 		}
 		else if (!preprocessed)
@@ -1998,7 +1986,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 				std::string &cso = permutation.cso[entry_point.first];
 				std::string &assembly = permutation.assembly[entry_point.first];
 
-				const std::string cache_id = source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash) + '-' + std::to_string(spec_constants_hash) + '-' + entry_point.first;
+				const std::string cache_id = source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash) + '-' + entry_point.first;
 
 				if (load_effect_cache(cache_id, "cso", cso) &&
 					load_effect_cache(cache_id, "asm", assembly))
@@ -2249,9 +2237,12 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 	std::vector<uint32_t> spec_constants;
 	for (const reshadefx::effect::uniform &spec_constant : permutation.module.spec_constants)
 	{
-		uint32_t id = static_cast<uint32_t>(spec_constants.size());
-		spec_data.push_back(spec_constant.initializer_value.as_uint[0]);
-		spec_constants.push_back(id);
+		// Each scalar component has its own specialization constant ID, assigned consecutively
+		for (uint32_t i = 0; i < spec_constant.type.components(); ++i)
+		{
+			spec_constants.push_back(static_cast<uint32_t>(spec_constants.size()));
+			spec_data.push_back(spec_constant.initializer_value.as_uint[i]);
+		}
 	}
 
 	// Initialize bindings
@@ -2458,12 +2449,10 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				cs_desc.code = cs.data();
 				cs_desc.code_size = cs.size();
 				if (_renderer_id & 0x20000)
-				{
 					cs_desc.entry_point = pass.cs_entry_point.c_str();
-					cs_desc.spec_constants = static_cast<uint32_t>(permutation.module.spec_constants.size());
-					cs_desc.spec_constant_ids = spec_constants.data();
-					cs_desc.spec_constant_values = spec_data.data();
-				}
+				cs_desc.spec_constants = static_cast<uint32_t>(spec_constants.size());
+				cs_desc.spec_constant_ids = spec_constants.data();
+				cs_desc.spec_constant_values = spec_data.data();
 
 				subobjects.push_back({ api::pipeline_subobject_type::compute_shader, 1, &cs_desc });
 
@@ -2484,12 +2473,10 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 					vs_desc.code = vs.data();
 					vs_desc.code_size = vs.size();
 					if (_renderer_id & 0x20000)
-					{
 						vs_desc.entry_point = pass.vs_entry_point.c_str();
-						vs_desc.spec_constants = static_cast<uint32_t>(permutation.module.spec_constants.size());
-						vs_desc.spec_constant_ids = spec_constants.data();
-						vs_desc.spec_constant_values = spec_data.data();
-					}
+					vs_desc.spec_constants = static_cast<uint32_t>(spec_constants.size());
+					vs_desc.spec_constant_ids = spec_constants.data();
+					vs_desc.spec_constant_values = spec_data.data();
 
 					subobjects.push_back({ api::pipeline_subobject_type::vertex_shader, 1, &vs_desc });
 				}
@@ -2501,12 +2488,10 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 					ps_desc.code = ps.data();
 					ps_desc.code_size = ps.size();
 					if (_renderer_id & 0x20000)
-					{
 						ps_desc.entry_point = pass.ps_entry_point.c_str();
-						ps_desc.spec_constants = static_cast<uint32_t>(permutation.module.spec_constants.size());
-						ps_desc.spec_constant_ids = spec_constants.data();
-						ps_desc.spec_constant_values = spec_data.data();
-					}
+					ps_desc.spec_constants = static_cast<uint32_t>(spec_constants.size());
+					ps_desc.spec_constant_ids = spec_constants.data();
+					ps_desc.spec_constant_values = spec_data.data();
 
 					subobjects.push_back({ api::pipeline_subobject_type::pixel_shader, 1, &ps_desc });
 				}

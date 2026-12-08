@@ -2065,11 +2065,37 @@ bool reshade::opengl::device_impl::create_shader(GLenum type, const reshade::api
 	else
 	{
 		assert(desc.entry_point == nullptr || std::strcmp(desc.entry_point, "main") == 0);
-		assert(desc.spec_constants == 0);
 
-		const auto source = static_cast<const GLchar *>(desc.code);
-		const auto source_len = static_cast<GLint>(desc.code_size);
-		gl.ShaderSource(out_shader, 1, &source, &source_len);
+		if (desc.spec_constants != 0)
+		{
+			const std::string_view source_view(static_cast<const char *>(desc.code), desc.code_size);
+
+			// Specialization constants in GLSL are 'SPEC_CONSTANT_<ID>' macros holding a 32-bit pattern, so define them right after the version directive (which has to come first)
+			std::string spec_constants;
+			for (uint32_t i = 0; i < desc.spec_constants; ++i)
+				spec_constants += "#define SPEC_CONSTANT_" + std::to_string(desc.spec_constant_ids[i]) + ' ' + std::to_string(desc.spec_constant_values[i]) + "u\n";
+
+			size_t version_len = 0;
+			if (const size_t version_beg = source_view.find("#version");
+				version_beg != std::string_view::npos && source_view.find_first_not_of(" \t\r\n") == version_beg)
+			{
+				const size_t version_end = source_view.find('\n', version_beg);
+				version_len = (version_end != std::string_view::npos) ? version_end + 1 : source_view.size();
+			}
+
+			const char *const sources[3] = { source_view.data(), spec_constants.c_str(), source_view.data() + version_len };
+			const GLint source_lengths[3] = { static_cast<GLint>(version_len), static_cast<GLint>(spec_constants.size()), static_cast<GLint>(source_view.size() - version_len) };
+
+			gl.ShaderSource(out_shader, 3, sources, source_lengths);
+		}
+		else
+		{
+			const auto source = static_cast<const char *>(desc.code);
+			const auto source_len = static_cast<GLint>(desc.code_size);
+
+			gl.ShaderSource(out_shader, 1, &source, &source_len);
+		}
+
 		gl.CompileShader(out_shader);
 	}
 

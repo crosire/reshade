@@ -471,7 +471,7 @@ namespace reshade::api
 
 		/// <summary>
 		/// Number of entries in the <see cref="spec_constant_ids"/> and <see cref="spec_constant_values"/> arrays.
-		/// This is meaningful only when the shader binary is a SPIR-V module and is ignored otherwise.
+		/// This is meaningful only when the shader binary is a SPIR-V module or the shader source is GLSL code, and is ignored otherwise.
 		/// </summary>
 		uint32_t spec_constants = 0;
 		/// <summary>

@@ -39,7 +39,7 @@ namespace reshadefx
 		/// <summary>
 		/// Gets the module describing the generated code.
 		/// </summary>
-		effect::effect_module &module() { return _module; }
+		const effect::effect_module &module() const { return _module; }
 
 	protected:
 		/// <summary>

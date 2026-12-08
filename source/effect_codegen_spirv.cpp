@@ -228,6 +228,7 @@ private:
 	std::unordered_map<std::string, uint32_t> _semantic_to_location;
 
 	std::unordered_set<spv::Id> _spec_constants;
+	uint32_t _num_spec_constant_ids = 0;
 	std::unordered_set<spv::Capability> _capabilities;
 
 	void add_location(const location &loc, spirv_basic_block &block)
@@ -1005,28 +1006,16 @@ private:
 	}
 	id   define_uniform(const location &, effect::uniform &&info) override
 	{
-		if (_uniforms_to_spec_constants && info.has_initializer_value)
+		if (_uniforms_to_spec_constants && info.has_initializer_value && !info.type.is_array())
 		{
+			info.size = info.type.components() * 4;
+
 			const id res = emit_constant(info.type, info.initializer_value, true);
 
 			add_name(res, info.unique_name.c_str());
 
-			const auto add_spec_constant = [this](const spirv_instruction &inst, const effect::uniform &info, const constant &initializer_value, size_t initializer_offset) {
-				assert(inst.op == spv::OpSpecConstant || inst.op == spv::OpSpecConstantTrue || inst.op == spv::OpSpecConstantFalse);
-
-				const uint32_t spec_id = static_cast<uint32_t>(_module.spec_constants.size());
-				add_decoration(inst, spv::DecorationSpecId, { spec_id });
-
-				effect::uniform scalar_info = info;
-				scalar_info.type.rows = 1;
-				scalar_info.type.cols = 1;
-				scalar_info.size = 4;
-				scalar_info.offset = static_cast<uint32_t>(initializer_offset);
-				scalar_info.initializer_value = {};
-				scalar_info.initializer_value.as_uint[0] = initializer_value.as_uint[initializer_offset];
-
-				_module.spec_constants.push_back(std::move(scalar_info));
-			};
+			const uint32_t base_spec_id = _num_spec_constant_ids;
+			_num_spec_constant_ids += info.type.components();
 
 			const spirv_instruction &base_inst = _types_and_constants.instructions.back();
 			assert(base_inst == res);
@@ -1034,45 +1023,34 @@ private:
 			// External specialization constants need to be scalars
 			if (info.type.is_scalar())
 			{
-				add_spec_constant(base_inst, info, info.initializer_value, 0);
+				assert(base_inst.op == spv::OpSpecConstant || base_inst.op == spv::OpSpecConstantTrue || base_inst.op == spv::OpSpecConstantFalse);
+
+				add_decoration(base_inst, spv::DecorationSpecId, { base_spec_id });
 			}
 			else
 			{
 				assert(base_inst.op == spv::OpSpecConstantComposite);
 
-				// Add each individual scalar component of the constant as a separate external specialization constant
-				for (size_t i = 0; i < (info.type.is_array() ? base_inst.operands.size() : 1); ++i)
+				for (uint32_t row = 0; row < static_cast<uint32_t>(base_inst.operands.size()); ++row)
 				{
-					constant initializer_value = info.initializer_value;
-					spirv_instruction elem_inst = base_inst;
+					const spirv_instruction &row_inst = _types_and_constants.at(base_inst.operands[row]);
 
-					if (info.type.is_array())
+					if (row_inst.op != spv::OpSpecConstantComposite)
 					{
-						elem_inst = _types_and_constants.at(base_inst.operands[i]);
-
-						assert(initializer_value.array_data.size() == base_inst.operands.size());
-						initializer_value = initializer_value.array_data[i];
+						add_decoration(row_inst, spv::DecorationSpecId, { base_spec_id + row });
+						continue;
 					}
 
-					for (size_t row = 0; row < elem_inst.operands.size(); ++row)
+					for (uint32_t col = 0; col < static_cast<uint32_t>(row_inst.operands.size()); ++col)
 					{
-						const spirv_instruction &row_inst = _types_and_constants.at(elem_inst.operands[row]);
+						const spirv_instruction &col_inst = _types_and_constants.at(row_inst.operands[col]);
 
-						if (row_inst.op != spv::OpSpecConstantComposite)
-						{
-							add_spec_constant(row_inst, info, initializer_value, row);
-							continue;
-						}
-
-						for (size_t col = 0; col < row_inst.operands.size(); ++col)
-						{
-							const spirv_instruction &col_inst = _types_and_constants.at(row_inst.operands[col]);
-
-							add_spec_constant(col_inst, info, initializer_value, row * info.type.cols + col);
-						}
+						add_decoration(col_inst, spv::DecorationSpecId, { base_spec_id + row * info.type.cols + col });
 					}
 				}
 			}
+
+			_module.spec_constants.push_back(std::move(info));
 
 			return res;
 		}
@@ -1595,7 +1573,7 @@ private:
 			}
 			else if (access_chain != nullptr)
 			{
-				access_chain->type = convert_type(base_type, true, storage.first, storage.second, base_type.is_array() ? 16u : 0u);
+				access_chain->type = convert_type(base_type, true, storage.first, storage.second, base_type.is_array() ? (base_type.is_matrix() ? base_type.rows * 16u : 16u) : 0u);
 				result = access_chain->result;
 			}
 

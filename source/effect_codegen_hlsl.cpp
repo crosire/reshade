@@ -74,11 +74,11 @@ protected:
 	std::string _cbuffer_block;
 	std::string _current_location;
 
+	uint32_t _spec_constant_id = 0;
+	uint32_t _texture_semantic_index = 0;
 	std::string _remapped_semantics[15];
 	std::vector<std::tuple<type, constant, id>> _constant_lookup;
 	std::vector<effect::sampler_binding> _sampler_lookup;
-
-	unsigned int _texture_semantic_index = 0;
 
 	void optimize_bindings() override
 	{
@@ -276,53 +276,6 @@ protected:
 					IMPLEMENT_INTRINSIC_FALLBACK_FIRSTBITHIGH(4) "\n";
 		}
 
-		if (_uniforms_to_spec_constants)
-		{
-			// Apply any specialization constant values set between code generation and assembling
-			for (const effect::uniform &spec_constant : _module.spec_constants)
-			{
-				// Check if this is a split specialization constant and move data accordingly
-				constant initializer_value = spec_constant.initializer_value;
-				if (spec_constant.type.is_scalar() && spec_constant.offset != 0)
-					initializer_value.as_uint[0] = initializer_value.as_uint[spec_constant.offset];
-
-				preamble += "#define SPEC_CONSTANT_" + spec_constant.unique_name + ' ';
-
-				for (unsigned int c = 0; c < spec_constant.type.components(); ++c)
-				{
-					switch (spec_constant.type.base)
-					{
-					case type::t_bool:
-						preamble += initializer_value.as_uint[c] ? "true" : "false";
-						break;
-					case type::t_int:
-						preamble += std::to_string(initializer_value.as_int[c]);
-						break;
-					case type::t_uint:
-						preamble += std::to_string(initializer_value.as_uint[c]);
-						break;
-					case type::t_float:
-						char temp[64];
-						const std::to_chars_result res = std::to_chars(temp, temp + sizeof(temp), initializer_value.as_float[c]
-#if !defined(_HAS_COMPLETE_CHARCONV) || _HAS_COMPLETE_CHARCONV
-							, std::chars_format::scientific, 8
-#endif
-						);
-						if (res.ec == std::errc())
-							preamble.append(temp, res.ptr);
-						else
-							assert(false);
-						break;
-					}
-
-					if (c + 1 < spec_constant.type.components())
-						preamble += ", ";
-				}
-
-				preamble += '\n';
-			}
-		}
-
 		if (!_cbuffer_block.empty())
 		{
 			if (_shader_model >= 40)
@@ -379,6 +332,8 @@ protected:
 
 		const auto replace_binding =
 			[](std::string &code, uint32_t binding) {
+				if (code.empty())
+					return;
 				const size_t beg = code.find(": register(") + 12;
 				const size_t end = code.find(')', beg);
 				code.replace(beg, end - beg, std::to_string(binding));
@@ -1020,26 +975,53 @@ protected:
 		const id res = create_id();
 		define_name<naming::unique>(res, info.unique_name);
 
-		if (_uniforms_to_spec_constants && info.has_initializer_value)
+		if (_uniforms_to_spec_constants && info.has_initializer_value && !info.type.is_array())
 		{
 			info.size = info.type.components() * 4;
-			if (info.type.is_array())
-				info.size *= info.type.array_length;
-
-			std::string &code = _blocks.at(_current_block);
-
-			write_location(code, loc);
 
 			assert(!info.type.has(type::q_static) && !info.type.has(type::q_const));
 
+			std::string &code = _blocks.at(_current_block);
+
+			// Give each scalar component its own specialization constant ID, assigned consecutively in order of declaration and components
+			// The value of each is a literal of the scalar type in a 'SPEC_CONSTANT_<ID>' macro, which can be overridden by defining it before this point
+			const uint32_t base_spec_id = _spec_constant_id;
+			_spec_constant_id += info.type.components();
+
+			type scalar_type = info.type;
+			scalar_type.rows = 1;
+			scalar_type.cols = 1;
+
+			for (unsigned int c = 0; c < info.type.components(); ++c)
+			{
+				const std::string spec_name = "SPEC_CONSTANT_" + std::to_string(base_spec_id + c);
+
+				constant scalar_value = {};
+				scalar_value.as_uint[0] = info.initializer_value.as_uint[c];
+
+				code += "#ifndef " + spec_name + '\n';
+				code += "#define " + spec_name + ' ';
+				write_constant(code, scalar_type, scalar_value);
+				code += '\n';
+				code += "#endif\n";
+			}
+
+			write_location(code, loc);
+
 			code += "static const ";
 			write_declaration(code, info.type, id_to_name(res));
-
 			code += " = ";
 
 			if (!info.type.is_scalar())
 				write_type<false, false>(code, info.type);
-			code += "(SPEC_CONSTANT_" + info.unique_name + ");\n";
+			code += '(';
+			for (unsigned int c = 0; c < info.type.components(); ++c)
+			{
+				if (c != 0)
+					code += ", ";
+				code += "SPEC_CONSTANT_" + std::to_string(base_spec_id + c);
+			}
+			code += ");\n";
 
 			_module.spec_constants.push_back(std::move(info));
 		}
@@ -1076,7 +1058,7 @@ protected:
 			if (_shader_model < 40)
 			{
 				// The HLSL compiler tries to evaluate boolean values with temporary registers, which breaks branches, so force it to use constant float registers
-				if (type.is_boolean())
+				if (type.is_boolean() && !type.is_array())
 					type.base = type::t_float;
 
 				// Simply put each uniform into a separate constant register in shader model 3 for now
@@ -1468,11 +1450,9 @@ protected:
 			code += ' ' + id_to_name(res);
 			if (data_type.is_array())
 				code += '[' + std::to_string(data_type.array_length) + ']';
-
 			code += " = ";
 
 			write_constant(code, data_type, data);
-
 			code += ";\n";
 
 			return res;

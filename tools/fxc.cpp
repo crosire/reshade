@@ -215,7 +215,7 @@ int main(int argc, char *argv[])
 	reshadefx::parser parser;
   
 	if (generate_dxbc)
-		parser.set_codegen_dxbc(shader_model, debug_info, spec_constants, optimization_level);
+		parser.set_codegen_dxbc(shader_model, debug_info, optimization_level);
 	else if (generate_hlsl)
 		parser.set_codegen_hlsl(shader_model, debug_info, spec_constants);
 	else if (generate_glsl)

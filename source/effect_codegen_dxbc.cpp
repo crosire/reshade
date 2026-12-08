@@ -14,8 +14,8 @@ using namespace reshadefx;
 class codegen_dxbc final : public codegen_hlsl
 {
 public:
-	codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level) :
-		codegen_hlsl(shader_model, debug_info, uniforms_to_spec_constants),
+	codegen_dxbc(unsigned int shader_model, bool debug_info, int optimization_level) :
+		codegen_hlsl(shader_model, debug_info, false), // Specialization constants are not supported in D3D, so keep uniform variables as is
 		_optimization_level(optimization_level)
 	{
 	}
@@ -124,9 +124,9 @@ private:
 };
 
 #ifndef RESHADEFX_CODEGEN_DXBC_INLINE
-void reshadefx::parser::set_codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level)
+void reshadefx::parser::set_codegen_dxbc(unsigned int shader_model, bool debug_info, int optimization_level)
 {
 	delete _codegen;
-	_codegen = new codegen_dxbc(shader_model, debug_info, uniforms_to_spec_constants, optimization_level);
+	_codegen = new codegen_dxbc(shader_model, debug_info, optimization_level);
 }
 #endif
