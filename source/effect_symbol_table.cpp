@@ -146,6 +146,8 @@ unsigned int reshadefx::type::rank(const type &src, const type &dst)
 {
 	if (src.is_array() != dst.is_array() || (src.array_length != dst.array_length && src.is_bounded_array() && dst.is_bounded_array()))
 		return 0; // Arrays of different sizes are not compatible
+	if (src.is_array() && (src.base != dst.base || src.rows != dst.rows || src.cols != dst.cols))
+		return 0; // Arrays are only compatible if they have the same element type, since whole arrays cannot be converted element-wise
 	if (src.is_struct() || dst.is_struct())
 		return src.base_definition.struct_type == dst.base_definition.struct_type ? 7u << 4 : 0; // Structs are only compatible if they are the same type
 	if (!src.is_numeric() || !dst.is_numeric())

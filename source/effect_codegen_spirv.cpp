@@ -1639,21 +1639,47 @@ private:
 						case type::t_min16int:
 						case type::t_int:
 							if (op.from.is_floating_point())
+							{
 								spv_op = spv::OpConvertFToS;
-							else if (op.from.precision() == op.to.precision())
-								spv_op = spv::OpBitcast;
-							else if (_enable_16bit_types)
-								spv_op = spv::OpSConvert;
-							// Do not have to add conversion instruction between min16int/int if 16-bit types are not enabled
-							break;
+								break;
+							}
+							[[fallthrough]];
 						case type::t_min16uint:
 						case type::t_uint:
 							if (op.from.is_floating_point())
+							{
 								spv_op = spv::OpConvertFToU;
-							else if (op.from.precision() == op.to.precision())
+								break;
+							}
+
+							// Do not have to add a conversion instruction between min16int/int or min16uint/uint if 16-bit types are not enabled, only change the signedness
+							if (op.from.precision() == op.to.precision() || !_enable_16bit_types)
+							{
+								if (op.from.is_signed() != op.to.is_signed())
+									spv_op = spv::OpBitcast;
+								break;
+							}
+
+							// Extending has to sign or zero extend based on the signedness of the source, while truncating is the same either way
+							if (op.from.is_signed() || op.from.precision() > op.to.precision())
+							{
+								spv_op = spv::OpSConvert;
+							}
+							else if (op.to.is_signed())
+							{
+								type unsigned_cast_type = cast_type;
+								unsigned_cast_type.base = type::t_uint;
+
+								result =
+									add_instruction(spv::OpUConvert, convert_type(unsigned_cast_type))
+										.add(result);
+
 								spv_op = spv::OpBitcast;
-							else if (_enable_16bit_types)
+							}
+							else
+							{
 								spv_op = spv::OpUConvert;
+							}
 							break;
 						case type::t_min16float:
 						case type::t_float:
