@@ -99,9 +99,9 @@ static bool read_file(const std::filesystem::path &path, std::string &file_data)
 	return true;
 }
 
-static std::string escape_string(std::string s, const char *escape_chars = "\\\"")
+static std::string escape_string(std::string s)
 {
-	for (size_t offset = 0; (offset = s.find_first_of(escape_chars, offset)) != std::string::npos; offset += 2)
+	for (size_t offset = 0; (offset = s.find_first_of("\\\"", offset)) != std::string::npos; offset += 2)
 		s.insert(offset, 1, '\\');
 	return '\"' + s + '\"';
 }
@@ -1398,21 +1398,20 @@ void reshadefx::preprocessor::expand_macro(const std::string &name, const macro 
 				// Consume all tokens of the argument (until the end marker is reached)
 				consume();
 
-				if (_token == tokenid::unknown) // 'macro_replacement_argument' is 'tokenid::unknown'
+				if (_token == tokenid::unknown && _current_token_raw_data[0] == macro_replacement_argument)
 					break;
 				if (_token == tokenid::identifier && evaluate_identifier_as_macro())
 					continue;
 
 				input += _current_token_raw_data;
 			}
-			assert(_current_token_raw_data[0] == macro_replacement_argument);
 			break;
 		case macro_replacement_concat:
 			input += arguments[index];
 			break;
 		case macro_replacement_stringize:
-			// Adds backslashes to escape quotes
-			input += escape_string(arguments[index], "\"");
+			// Adds backslashes to escape quotes and backslashes
+			input += escape_string(arguments[index]);
 			break;
 		}
 	}

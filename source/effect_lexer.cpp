@@ -967,8 +967,17 @@ void reshadefx::lexer::parse_string_literal(token &tok, bool escape)
 		}
 
 		// Handle escape sequences
-		if (c == '\\' && escape)
+		if (c == '\\')
 		{
+			if (!escape)
+			{
+				// Keep escape sequences as is, but still skip the character following the '\' (this makes sure '\"' does not abort the outer loop)
+				tok.literal_as_string += c;
+				if (end + 1 < _end)
+					tok.literal_as_string += *++end;
+				continue;
+			}
+
 			unsigned int n = 0;
 
 			// Any character following the '\' is not parsed as usual, so increment pointer here (this makes sure '\"' does not abort the outer loop as well)
