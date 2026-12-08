@@ -387,8 +387,7 @@ private:
 		finalize_header_section(spirv);
 
 		// Build list of IDs to remove
-		std::vector<spv::Id> variables_to_remove;
-		std::vector<spv::Id> functions_to_remove;
+		std::unordered_set<spv::Id> ids_to_remove;
 
 		// The entry point and execution mode declaration
 		for (const spirv_instruction &inst : _entries.instructions)
@@ -402,12 +401,24 @@ private:
 			}
 			else
 			{
-				functions_to_remove.push_back(inst.operands[1]);
+				ids_to_remove.insert(inst.operands[1]);
 
 				// Add interface variables to list of variables to remove
 				for (uint32_t k = 2 + static_cast<uint32_t>((std::strlen(reinterpret_cast<const char *>(&inst.operands[2])) + 4) / 4); k < inst.operands.size(); ++k)
-					variables_to_remove.push_back(inst.operands[k]);
+					ids_to_remove.insert(inst.operands[k]);
 			}
+		}
+
+		// Remove names and decorations of everything defined in the functions of non-matching entry points too (like local variables), since those functions are not added below
+		for (const function_blocks &function : _functions_blocks)
+		{
+			if (function.definition.instructions.empty() || ids_to_remove.count(function.id()) == 0)
+				continue;
+
+			for (const spirv_basic_block *const block : { &function.declaration, &function.variables, &function.definition })
+				for (const spirv_instruction &inst : block->instructions)
+					if (inst.result != 0)
+						ids_to_remove.insert(inst.result);
 		}
 
 		for (const spirv_instruction &inst : _execution_modes.instructions)
@@ -426,8 +437,7 @@ private:
 		for (const spirv_instruction &inst : _debug_b.instructions)
 		{
 			// Remove all names of interface variables and functions for non-matching entry points
-			if (std::find(variables_to_remove.begin(), variables_to_remove.end(), inst.operands[0]) != variables_to_remove.end() ||
-				std::find(functions_to_remove.begin(), functions_to_remove.end(), inst.operands[0]) != functions_to_remove.end())
+			if (ids_to_remove.count(inst.operands[0]) != 0)
 				continue;
 
 			inst.write(spirv);
@@ -439,7 +449,7 @@ private:
 			if (inst.op == spv::OpDecorate)
 			{
 				// Remove all decorations targeting any of the interface variables for non-matching entry points
-				if (std::find(variables_to_remove.begin(), variables_to_remove.end(), inst.operands[0]) != variables_to_remove.end())
+				if (ids_to_remove.count(inst.operands[0]) != 0)
 					continue;
 
 				// Replace bindings
@@ -463,7 +473,7 @@ private:
 		for (const spirv_instruction &inst : _variables.instructions)
 		{
 			// Remove all declarations of the interface variables for non-matching entry points
-			if (inst.op == spv::OpVariable && std::find(variables_to_remove.begin(), variables_to_remove.end(), inst.result) != variables_to_remove.end())
+			if (inst.op == spv::OpVariable && ids_to_remove.count(inst.result) != 0)
 				continue;
 
 			inst.write(spirv);
@@ -478,7 +488,7 @@ private:
 			assert(function.declaration.instructions[function.declaration.instructions[0].op != spv::OpFunction ? 1 : 0].op == spv::OpFunction);
 			const spv::Id definition = function.declaration.instructions[function.declaration.instructions[0].op != spv::OpFunction ? 1 : 0].result;
 
-			if (std::find(functions_to_remove.begin(), functions_to_remove.end(), definition) != functions_to_remove.end())
+			if (ids_to_remove.count(definition) != 0)
 				continue;
 
 			for (const spirv_instruction &inst : function.declaration.instructions)
