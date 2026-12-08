@@ -266,6 +266,9 @@ void reshadefx::preprocessor::consume()
 	// Set current token
 	_token = std::move(input.next_token);
 	_current_token_raw_data = input.lexer->input_string().substr(_token.offset, _token.length);
+	// Comments are turned into whitespace by the lexer, but keep their text, so replace that with a single space
+	if (_token == tokenid::space && _current_token_raw_data[0] == '/')
+		_current_token_raw_data = ' ';
 
 	// Get the next token
 	input.next_token = input.lexer->lex();
@@ -1287,7 +1290,12 @@ bool reshadefx::preprocessor::evaluate_identifier_as_macro()
 			accept(tokenid::space);
 
 			if (accept(tokenid::parenthesis_close))
-				break; // Special case for when there are no arguments
+			{
+				// An argument is empty if there is nothing between the parentheses or after the last comma
+				if (!macro_it->second.parameters.empty())
+					arguments.emplace_back();
+				break;
+			}
 
 			while (true)
 			{
@@ -1482,7 +1490,8 @@ bool reshadefx::preprocessor::create_macro_replacement_list(macro &definition)
 			break;
 		case tokenid::space:
 			// Collapse all whitespace down to a single space
-			definition.replacement_list += ' ';
+			if (definition.replacement_list.empty() || definition.replacement_list.back() != ' ')
+				definition.replacement_list += ' ';
 			continue;
 		case tokenid::minus:
 			// Special case to handle things like "#define NUM -1\n -NUM", which would otherwise result in "--1", making parsing fail

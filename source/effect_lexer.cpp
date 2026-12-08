@@ -698,7 +698,15 @@ next_token:
 				skip(1);
 			}
 			if (_ignore_comments)
-				goto next_token;
+			{
+				// Comments separate tokens like whitespace (so "a/**/b" are two tokens), so keep them as whitespace unless whitespace is ignored as well
+				// Comments at the beginning of a line are skipped, so that a following preprocessor directive is still recognized
+				if (_ignore_whitespace || is_at_line_begin || *_cur == '\n')
+					goto next_token;
+				tok.id = tokenid::space;
+				tok.length = input_offset() - tok.offset;
+				return tok;
+			}
 			tok.id = tokenid::multi_line_comment;
 			tok.length = input_offset() - tok.offset;
 			return tok;
