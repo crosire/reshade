@@ -186,11 +186,13 @@ int main(int argc, char *argv[])
 	}
 
 	pp.add_macro_definition("__RESHADE__", std::to_string(VERSION_MAJOR * 10000 + VERSION_MINOR * 100 + VERSION_REVISION));
-	pp.add_macro_definition("__RESHADE_PERFORMANCE_MODE__", "0");
 	pp.add_macro_definition("BUFFER_WIDTH", buffer_width);
 	pp.add_macro_definition("BUFFER_HEIGHT", buffer_height);
 	pp.add_macro_definition("BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)");
 	pp.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
+	pp.add_macro_definition("BUFFER_COLOR_SPACE", "1"); // reshade::api::color_space::srgb
+	pp.add_macro_definition("BUFFER_COLOR_FORMAT", "28"); // reshade::api::format::r8g8b8a8_unorm
+	pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", "8");
 
 	if (!pp.append_file(source_file))
 	{
