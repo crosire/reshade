@@ -1510,7 +1510,7 @@ void reshade::runtime::draw_gui()
 	}
 
 	if (ImDrawData *const draw_data = ImGui::GetDrawData();
-		draw_data != nullptr && draw_data->CmdListsCount != 0 && draw_data->TotalVtxCount != 0)
+		draw_data != nullptr && draw_data->CmdLists.Size != 0 && draw_data->TotalVtxCount != 0)
 	{
 		api::command_list *const cmd_list = _graphics_queue->get_immediate_command_list();
 
@@ -4946,7 +4946,7 @@ void reshade::runtime::render_imgui_draw_data(api::command_list *cmd_list, ImDra
 	if (ImDrawIdx *idx_dst;
 		_device->map_buffer_region(_imgui_indices[buffer_index], 0, UINT64_MAX, api::map_access::write_only, reinterpret_cast<void **>(&idx_dst)))
 	{
-		for (int n = 0; n < draw_data->CmdListsCount; ++n)
+		for (int n = 0; n < draw_data->CmdLists.Size; ++n)
 		{
 			const ImDrawList *const draw_list = draw_data->CmdLists[n];
 			std::memcpy(idx_dst, draw_list->IdxBuffer.Data, draw_list->IdxBuffer.Size * sizeof(ImDrawIdx));
@@ -4958,7 +4958,7 @@ void reshade::runtime::render_imgui_draw_data(api::command_list *cmd_list, ImDra
 	if (ImDrawVert *vtx_dst;
 		_device->map_buffer_region(_imgui_vertices[buffer_index], 0, UINT64_MAX, api::map_access::write_only, reinterpret_cast<void **>(&vtx_dst)))
 	{
-		for (int n = 0; n < draw_data->CmdListsCount; ++n)
+		for (int n = 0; n < draw_data->CmdLists.Size; ++n)
 		{
 			const ImDrawList *const draw_list = draw_data->CmdLists[n];
 			std::memcpy(vtx_dst, draw_list->VtxBuffer.Data, draw_list->VtxBuffer.Size * sizeof(ImDrawVert));
@@ -5010,7 +5010,7 @@ void reshade::runtime::render_imgui_draw_data(api::command_list *cmd_list, ImDra
 		cmd_list->push_descriptors(api::shader_stage::pixel, _imgui_pipeline_layout, 0, api::descriptor_table_update { {}, 0, 0, 1, api::descriptor_type::sampler, &_imgui_sampler_state });
 
 	int vtx_offset = 0, idx_offset = 0;
-	for (int n = 0; n < draw_data->CmdListsCount; ++n)
+	for (int n = 0; n < draw_data->CmdLists.Size; ++n)
 	{
 		const ImDrawList *const draw_list = draw_data->CmdLists[n];
 

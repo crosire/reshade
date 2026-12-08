@@ -91,7 +91,7 @@ static void on_init_device(reshade::api::device *device)
         800, 600, 1, 1,
         reshade::api::format::r8g8b8a8_unorm,
         1,
-        reshade::api::memory_heap::gpu_only,
+        reshade::api::memory_heap::default_,
         reshade::api::resource_usage::shader_resource | reshade::api::resource_usage::render_target);
     if (!device->create_resource(desc, nullptr, reshade::api::resource_usage::undefined, &texture))
     {
@@ -152,7 +152,7 @@ Buffers and textures are referenced via `reshade::api::resource` handles. Depth-
 ## Overlays
 
 It is also supported to add an overlay, which can e.g. be used to display debug information or interact with the user in-application.
-Overlays are created with the use of the docking branch of [Dear ImGui](https://github.com/ocornut/imgui/tree/v1.92.2b-docking). Including `reshade.hpp` after [`imgui.h`](https://github.com/ocornut/imgui/blob/v1.92.2b-docking/imgui.h) will automatically overwrite all Dear ImGui functions to use the instance created and managed by ReShade. This means all you have to do is include these two headers and use Dear ImGui as usual (without having to build its source code files):
+Overlays are created with the use of the docking branch of [Dear ImGui](https://github.com/ocornut/imgui/tree/v1.93.1-docking). Including `reshade.hpp` after [`imgui.h`](https://github.com/ocornut/imgui/blob/v1.93.1-docking/imgui.h) will automatically overwrite all Dear ImGui functions to use the instance created and managed by ReShade. This means all you have to do is include these two headers and use Dear ImGui as usual (without having to build its source code files):
 
 ```cpp
 #define IMGUI_DISABLE_INCLUDE_IMCONFIG_H
@@ -221,8 +221,8 @@ The concept of `reshade::api::device` is functionally equivalent to `ID3D12Devic
 
 To allocate memory and create buffers or textures, call `reshade::api::device::create_resource()`. Care has to be taken to specify all the possible ways the resource is going to be used via `reshade::api::resource_desc::usage`.
 
-Resources allocated in GPU memory (`reshade::api::resource_desc::heap` set to `reshade::api::memory_heap::gpu_only`) cannot be mapped and accessed on the CPU, so to fill them with contents either have to specify it during resource creation via the initial data parameter or upload it via `reshade::api::device::update_buffer_region()` or `reshade::api::device::update_texture_region()`.\
-Resources allocated in CPU-visible memory (`reshade::api::resource_desc::heap` set to `reshade::api::memory_heap::cpu_to_gpu` or `reshade::api::memory_heap::gpu_to_cpu`) on the other hand can be mapped and directly accessed on the CPU, via `reshade::api::device::map_buffer_region()` or `reshade::api::device::map_texture_region()`.
+Resources allocated in GPU memory (`reshade::api::resource_desc::heap` set to `reshade::api::memory_heap::default_`) cannot be mapped and accessed on the CPU, so to fill them with contents either have to specify it during resource creation via the initial data parameter or upload it via `reshade::api::device::update_buffer_region()` or `reshade::api::device::update_texture_region()`.\
+Resources allocated in CPU-visible memory (`reshade::api::resource_desc::heap` set to `reshade::api::memory_heap::upload` or `reshade::api::memory_heap::readback`) on the other hand can be mapped and directly accessed on the CPU, via `reshade::api::device::map_buffer_region()` or `reshade::api::device::map_texture_region()`.
 
 The concept of `reshade::api::resource` is functionally equivalent to `ID3D12Resource` in D3D12 or `VkBuffer`/`VkImage` in Vulkan. The concept of `reshade::api::resource_view` is functionally equivalent to SRV/UAV/... in D3D12 or `VkBufferView`/`VkImageView` in Vulkan.
 

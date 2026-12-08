@@ -295,7 +295,7 @@ void reshade::runtime::draw_gui_vr()
 	ImGui::Render();
 
 	if (ImDrawData *const draw_data = ImGui::GetDrawData();
-		draw_data != nullptr && draw_data->CmdListsCount != 0 && draw_data->TotalVtxCount != 0)
+		draw_data != nullptr && draw_data->CmdLists.Size != 0 && draw_data->TotalVtxCount != 0)
 	{
 		api::command_list *const cmd_list = _graphics_queue->get_immediate_command_list();
 

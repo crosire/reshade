@@ -52,7 +52,7 @@ struct imgui_draw_list_19040
 	ImVector<ImDrawCmd> CmdBuffer;
 	ImVector<ImDrawIdx> IdxBuffer;
 	ImVector<ImDrawVert> VtxBuffer;
-	ImDrawListFlags Flags;
+	int Flags; // ImDrawListFlags
 	unsigned int _VtxCurrentIdx;
 	ImDrawListSharedData *_Data;
 	const char *_OwnerName;

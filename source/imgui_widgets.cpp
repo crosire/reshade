@@ -1093,7 +1093,7 @@ void reshade::imgui::spinner(float value, float radius, float thickness)
 
 		const int vert_beg_idx = draw_list->VtxBuffer.Size;
 		draw_list->PathArcTo(center, radius, a_min, a_max);
-		draw_list->PathStroke(colors[n], 0, thickness);
+		draw_list->PathStroke(colors[n], thickness);
 		const int vert_end_idx = draw_list->VtxBuffer.Size;
 
 		const ImVec2 gradient_p0(center.x + ImCos(a_min) * radius, center.y + ImSin(a_min) * radius);

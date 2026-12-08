@@ -82,6 +82,8 @@ set(RESHADE_SOURCE_GUI
   source/imgui_function_table_19222.hpp
   source/imgui_function_table_19250.cpp
   source/imgui_function_table_19250.hpp
+  source/imgui_function_table_19310.cpp
+  source/imgui_function_table_19310.hpp
   source/imgui_widgets.cpp
   source/imgui_widgets.hpp
 )
