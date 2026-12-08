@@ -219,7 +219,7 @@ bool reshade::runtime::get_annotation_bool_from_uniform_variable(api::effect_uni
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -240,7 +240,7 @@ bool reshade::runtime::get_annotation_float_from_uniform_variable(api::effect_un
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -261,7 +261,7 @@ bool reshade::runtime::get_annotation_int_from_uniform_variable(api::effect_unif
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -282,7 +282,7 @@ bool reshade::runtime::get_annotation_uint_from_uniform_variable(api::effect_uni
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -303,7 +303,7 @@ bool reshade::runtime::get_annotation_string_from_uniform_variable(api::effect_u
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			const std::string_view annotation = variable.annotation_as_string(name);
@@ -519,7 +519,7 @@ bool reshade::runtime::get_annotation_bool_from_texture_variable(api::effect_tex
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -540,7 +540,7 @@ bool reshade::runtime::get_annotation_float_from_texture_variable(api::effect_te
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -561,7 +561,7 @@ bool reshade::runtime::get_annotation_int_from_texture_variable(api::effect_text
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -582,7 +582,7 @@ bool reshade::runtime::get_annotation_uint_from_texture_variable(api::effect_tex
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -603,7 +603,7 @@ bool reshade::runtime::get_annotation_string_from_texture_variable(api::effect_t
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(variable.annotations.cbegin(), variable.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != variable.annotations.cend())
 		{
 			const std::string_view annotation = variable.annotation_as_string(name);
@@ -843,7 +843,7 @@ bool reshade::runtime::get_annotation_bool_from_technique(api::effect_technique 
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(tech.annotations.cbegin(), tech.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != tech.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -864,7 +864,7 @@ bool reshade::runtime::get_annotation_float_from_technique(api::effect_technique
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(tech.annotations.cbegin(), tech.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != tech.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -885,7 +885,7 @@ bool reshade::runtime::get_annotation_int_from_technique(api::effect_technique h
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(tech.annotations.cbegin(), tech.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != tech.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -906,7 +906,7 @@ bool reshade::runtime::get_annotation_uint_from_technique(api::effect_technique 
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(tech.annotations.cbegin(), tech.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != tech.annotations.cend())
 		{
 			for (size_t i = 0; i < count; ++i)
@@ -927,7 +927,7 @@ bool reshade::runtime::get_annotation_string_from_technique(api::effect_techniqu
 		const std::string_view name(name_in);
 
 		if (const auto it = std::find_if(tech.annotations.cbegin(), tech.annotations.cend(),
-				[&](const reshadefx::annotation &annotation) { return annotation.name == name; });
+				[&](const reshadefx::effect::annotation &annotation) { return annotation.name == name; });
 			it != tech.annotations.cend())
 		{
 			const std::string_view annotation = tech.annotation_as_string(name);

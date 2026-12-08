@@ -7,7 +7,7 @@
 
 #include "effect_expression.hpp"
 
-namespace reshadefx
+namespace reshadefx::effect
 {
 	/// <summary>
 	/// Describes an annotation attached to a variable.
@@ -17,31 +17,6 @@ namespace reshadefx
 		reshadefx::type type = {};
 		std::string name;
 		reshadefx::constant value = {};
-	};
-
-	/// <summary>
-	/// Describes a struct member or parameter.
-	/// </summary>
-	struct member_type
-	{
-		reshadefx::type type = {};
-		uint32_t id = 0;
-		std::string name;
-		std::string semantic;
-		reshadefx::location location;
-		bool has_default_value = false;
-		reshadefx::constant default_value = {};
-	};
-
-	/// <summary>
-	/// Describes a struct type defined in effect code.
-	/// </summary>
-	struct struct_type
-	{
-		uint32_t id = 0;
-		std::string name;
-		std::string unique_name;
-		std::vector<member_type> member_list;
 	};
 
 	/// <summary>
@@ -102,7 +77,6 @@ namespace reshadefx
 	/// </summary>
 	struct texture : texture_desc
 	{
-		uint32_t id = 0;
 		std::string name;
 		std::string unique_name;
 		std::string semantic;
@@ -176,7 +150,6 @@ namespace reshadefx
 	struct sampler : sampler_desc
 	{
 		reshadefx::type type = {};
-		uint32_t id = 0;
 		std::string name;
 		std::string unique_name;
 		std::string texture_name;
@@ -214,7 +187,6 @@ namespace reshadefx
 	struct storage : storage_desc
 	{
 		reshadefx::type type = {};
-		uint32_t id = 0;
 		std::string name;
 		std::string unique_name;
 		std::string texture_name;
@@ -249,35 +221,6 @@ namespace reshadefx
 		std::vector<annotation> annotations;
 		bool has_initializer_value = false;
 		reshadefx::constant initializer_value = {};
-	};
-
-	/// <summary>
-	/// Type of a shader entry point.
-	/// </summary>
-	enum class shader_type
-	{
-		unknown,
-		vertex,
-		pixel,
-		compute
-	};
-
-	/// <summary>
-	/// Describes a function defined in effect code.
-	/// </summary>
-	struct function
-	{
-		reshadefx::type return_type = {};
-		uint32_t id = 0;
-		std::string name;
-		std::string unique_name;
-		std::string return_semantic;
-		std::vector<member_type> parameter_list;
-		shader_type type = shader_type::unknown;
-		int num_threads[3] = {};
-		std::vector<uint32_t> referenced_samplers;
-		std::vector<uint32_t> referenced_storages;
-		std::vector<uint32_t> referenced_functions;
 	};
 
 	/// <summary>

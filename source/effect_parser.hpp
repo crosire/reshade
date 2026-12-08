@@ -20,17 +20,54 @@ namespace reshadefx
 		~parser();
 
 		/// <summary>
+		/// Enables GLSL code generation.
+		/// </summary>
+		/// <param name="vulkan_semantics">Generate GLSL for OpenGL or for Vulkan.</param>
+		/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
+		/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
+		/// <param name="enable_16bit_types">Use real 16-bit types for the minimum precision types "min16int", "min16uint" and "min16float".</param>
+		/// <param name="flip_vert_y">Insert code to flip the Y component of the output position in vertex shaders.</param>
+		void set_codegen_glsl(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types = false, bool flip_vert_y = false);
+		/// <summary>
+		/// Enables HLSL code generation.
+		/// </summary>
+		/// <param name="shader_model">The HLSL shader model version (e.g. 30, 41, 50, 60, ...)</param>
+		/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
+		/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
+		void set_codegen_hlsl(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants);
+		void set_codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level);
+		void set_codegen_dxil(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level);
+		/// <summary>
+		/// Enables SPIR-V code generation.
+		/// </summary>
+		/// <param name="vulkan_semantics">Generate SPIR-V for OpenGL or for Vulkan.</param>
+		/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
+		/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
+		/// <param name="enable_16bit_types">Use real 16-bit types for the minimum precision types "min16int", "min16uint" and "min16float".</param>
+		/// <param name="flip_vert_y">Insert code to flip the Y component of the output position in vertex shaders.</param>
+		void set_codegen_spirv(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types = false, bool flip_vert_y = false);
+
+		/// <summary>
 		/// Parses the provided source code and generate code for it.
 		/// </summary>
 		/// <param name="source">Source code string to parse.</param>
-		/// <param name="backend">Code generation implementation to use.</param>
 		/// <returns><see langword="true"/> if parsing was successfull, <see langword="false"/> otherwise.</returns>
-		bool parse(std::string source, class codegen *backend);
+		bool parse(std::string source);
 
 		/// <summary>
 		/// Gets the list of error messages.
 		/// </summary>
 		const std::string &errors() const { return _errors; }
+		/// <summary>
+		/// Gets the generated code.
+		/// </summary>
+		class codegen *output() const { return _codegen; }
+		class codegen *output_release()
+		{
+			codegen *const result = _codegen;
+			_codegen = nullptr;
+			return result;
+		}
 
 	private:
 		void error(const location &location, unsigned int code, const std::string &message);
@@ -62,7 +99,7 @@ namespace reshadefx
 		bool parse_function(type type, std::string name, shader_type stype, int num_threads[3]);
 		bool parse_variable(type type, std::string name, bool global = false);
 		bool parse_technique();
-		bool parse_technique_pass(pass &info);
+		bool parse_technique_pass(effect::pass &info);
 		bool parse_type(type &type);
 		bool parse_array_length(type &type);
 		bool parse_expression(expression &expression);
@@ -70,7 +107,7 @@ namespace reshadefx
 		bool parse_expression_multary(expression &expression, unsigned int precedence = 0);
 		bool parse_expression_assignment(expression &expression);
 		bool parse_initializer_list(expression &expression, type type);
-		bool parse_annotations(std::vector<annotation> &annotations);
+		bool parse_annotations(std::vector<effect::annotation> &annotations);
 		bool parse_statement(bool scoped);
 		bool parse_statement_block(bool scoped);
 

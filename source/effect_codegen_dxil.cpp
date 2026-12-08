@@ -116,11 +116,11 @@ private:
 };
 
 #ifndef RESHADEFX_CODEGEN_DXIL_INLINE
-codegen *reshadefx::create_codegen_dxil(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level)
+void reshadefx::parser::set_codegen_dxil(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level)
 {
-	if (shader_model < 60)
-		return nullptr;
+	assert(shader_model >= 60);
 
-	return new codegen_dxil(shader_model, debug_info, uniforms_to_spec_constants, optimization_level);
+	delete _codegen;
+	_codegen = new codegen_dxil(shader_model, debug_info, uniforms_to_spec_constants, optimization_level);
 }
 #endif

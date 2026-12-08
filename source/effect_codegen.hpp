@@ -19,15 +19,9 @@ namespace reshadefx
 		friend class parser;
 
 	public:
-		/// <summary>
-		/// Virtual destructor to guarantee that memory of the implementations deriving from this interface is properly destroyed.
-		/// </summary>
-		virtual ~codegen() {}
-
-		/// <summary>
-		/// Gets the module describing the generated code.
-		/// </summary>
-		effect_module &module() { return _module; }
+		// Virtual destructor to guarantee that memory of the implementations deriving from this interface is properly destroyed.
+		codegen() = default;
+		virtual ~codegen() = default;
 
 		/// <summary>
 		/// Finalizes and returns the generated code for the entire module (all entry points).
@@ -42,26 +36,33 @@ namespace reshadefx
 		/// <param name="errors">Output list of error messages.</param>
 		virtual bool assemble_code_for_entry_point(const std::string &entry_point_name, std::string &binary, std::string &assembly, std::string &errors) const = 0;
 
+		/// <summary>
+		/// Gets the module describing the generated code.
+		/// </summary>
+		effect::effect_module &module() { return _module; }
+
 	protected:
 		/// <summary>
 		/// An opaque ID referring to a SSA value or basic block.
 		/// </summary>
 		using id = uint32_t;
+		id create_id() { return _next_id++; }
 
 		/// <summary>
 		/// Defines a new struct type.
 		/// </summary>
 		/// <param name="loc">Source location matching this definition (for debugging).</param>
-		/// <param name="info">Description of the type.</param>
+		/// <param name="definition">Description of the type.</param>
 		/// <returns>New SSA ID of the type.</returns>
-		virtual id define_struct(const location &loc, struct_type &info) = 0;
+		virtual id   define_struct(const location &loc, std::unique_ptr<struct_type> definition) = 0;
+
 		/// <summary>
 		/// Defines a new texture binding.
 		/// </summary>
 		/// <param name="loc">Source location matching this definition (for debugging).</param>
 		/// <param name="info">Description of the texture object.</param>
 		/// <returns>New SSA ID of the binding.</returns>
-		virtual id define_texture(const location &loc, texture &info) = 0;
+		virtual id   define_texture(const location &loc, effect::texture &&info) = 0;
 		/// <summary>
 		/// Defines a new sampler binding.
 		/// </summary>
@@ -69,7 +70,7 @@ namespace reshadefx
 		/// <param name="tex_info">Description of the texture this sampler object references.</param>
 		/// <param name="info">Description of the sampler object.</param>
 		/// <returns>New SSA ID of the binding.</returns>
-		virtual id define_sampler(const location &loc, const texture &tex_info, sampler &info) = 0;
+		virtual id   define_sampler(const location &loc, const effect::texture &tex_info, effect::sampler &&info) = 0;
 		/// <summary>
 		/// Defines a new storage binding.
 		/// </summary>
@@ -77,14 +78,15 @@ namespace reshadefx
 		/// <param name="tex_info">Description of the texture this storage object references.</param>
 		/// <param name="info">Description of the storage object.</param>
 		/// <returns>New SSA ID of the binding.</returns>
-		virtual id define_storage(const location &loc, const texture &tex_info, storage &info) = 0;
+		virtual id   define_storage(const location &loc, const effect::texture &tex_info, effect::storage &&info) = 0;
 		/// <summary>
 		/// Defines a new uniform variable.
 		/// </summary>
 		/// <param name="loc">Source location matching this definition (for debugging).</param>
 		/// <param name="info">Description of the uniform variable.</param>
 		/// <returns>New SSA ID of the variable.</returns>
-		virtual id define_uniform(const location &loc, uniform &info) = 0;
+		virtual id   define_uniform(const location &loc, effect::uniform &&info) = 0;
+
 		/// <summary>
 		/// Defines a new variable.
 		/// </summary>
@@ -94,22 +96,22 @@ namespace reshadefx
 		/// <param name="global"><c>true</c> if this variable is in global scope, <c>false</c> otherwise.</param>
 		/// <param name="initializer_value">SSA ID of an optional initializer value.</param>
 		/// <returns>New SSA ID of the variable.</returns>
-		virtual id define_variable(const location &loc, const type &type, std::string name = std::string(), bool global = false, id initializer_value = 0) = 0;
+		virtual id   define_variable(const location &loc, const type &type, std::string name = std::string(), bool global = false, id initializer_value = 0) = 0;
 		/// <summary>
-		/// Defines a new function and its function parameters and make it current.
-		/// Any code added after this call is added to this function.
+		/// Defines a new function and its function parameters.
 		/// </summary>
 		/// <param name="loc">Source location matching this definition (for debugging).</param>
-		/// <param name="info">Description of the function.</param>
+		/// <param name="definition">Description of the function.</param>
 		/// <returns>New SSA ID of the function.</returns>
-		virtual id define_function(const location &loc, function &info) = 0;
+		virtual id   define_function(const location &loc, std::unique_ptr<function> definition) = 0;
 
 		/// <summary>
 		/// Defines a new effect technique.
 		/// </summary>
 		/// <param name="loc">Source location matching this definition (for debugging).</param>
 		/// <param name="info">Description of the technique.</param>
-		void define_technique(technique &&info) { _module.techniques.push_back(std::move(info)); }
+		        void define_technique(effect::technique &&info) { _module.techniques.push_back(std::move(info)); }
+
 		/// <summary>
 		/// Makes a function a shader entry point.
 		/// </summary>
@@ -143,7 +145,7 @@ namespace reshadefx
 		/// <param name="type">Data type of the constant.</param>
 		/// <param name="data">Actual constant data to convert into a SSA ID.</param>
 		/// <returns>New SSA ID with the constant value.</returns>
-		virtual id emit_constant(const type &type, const constant &data) = 0;
+		virtual id   emit_constant(const type &type, const constant &data) = 0;
 		id emit_constant(const type &data_type, uint32_t value)
 		{
 			// Create a constant value of the specified type
@@ -166,7 +168,7 @@ namespace reshadefx
 		/// <param name="type">Data type of the input value.</param>
 		/// <param name="val">SSA ID of value to perform the operation on.</param>
 		/// <returns>New SSA ID with the result of the operation.</returns>
-		virtual id emit_unary_op(const location &loc, tokenid op, const type &type, id val) = 0;
+		virtual id   emit_unary_op(const location &loc, tokenid op, const type &type, id val) = 0;
 		/// <summary>
 		/// Adds a binary operation to the output (built-in operation with two arguments).
 		/// </summary>
@@ -177,7 +179,7 @@ namespace reshadefx
 		/// <param name="lhs">SSA ID of the value on the left-hand side of the binary operation.</param>
 		/// <param name="rhs">SSA ID of the value on the right-hand side of the binary operation.</param>
 		/// <returns>New SSA ID with the result of the operation.</returns>
-		virtual id emit_binary_op(const location &loc, tokenid op, const type &res_type, const type &type, id lhs, id rhs) = 0;
+		virtual id   emit_binary_op(const location &loc, tokenid op, const type &res_type, const type &type, id lhs, id rhs) = 0;
 		id emit_binary_op(const location &loc, tokenid op, const type &type, id lhs, id rhs) { return emit_binary_op(loc, op, type, type, lhs, rhs); }
 		/// <summary>
 		/// Adds a ternary operation to the output (built-in operation with three arguments).
@@ -189,7 +191,7 @@ namespace reshadefx
 		/// <param name="true_value">SSA ID of the first value of the ternary operation.</param>
 		/// <param name="false_value">SSA ID of the second value of the ternary operation.</param>
 		/// <returns>New SSA ID with the result of the operation.</returns>
-		virtual id emit_ternary_op(const location &loc, tokenid op, const type &type, id condition, id true_value, id false_value) = 0;
+		virtual id   emit_ternary_op(const location &loc, tokenid op, const type &type, id condition, id true_value, id false_value) = 0;
 		/// <summary>
 		/// Adds a function call to the output.
 		/// </summary>
@@ -198,7 +200,7 @@ namespace reshadefx
 		/// <param name="res_type">Data type of the call result.</param>
 		/// <param name="args">List of SSA IDs representing the call arguments.</param>
 		/// <returns>New SSA ID with the result of the function call.</returns>
-		virtual id emit_call(const location &loc, id function, const type &res_type, const std::vector<expression> &args) = 0;
+		virtual id   emit_call(const location &loc, id function, const type &res_type, const std::vector<expression> &args) = 0;
 		/// <summary>
 		/// Adds an intrinsic function call to the output.
 		/// </summary>
@@ -207,14 +209,14 @@ namespace reshadefx
 		/// <param name="res_type">Data type of the call result.</param>
 		/// <param name="args">List of SSA IDs representing the call arguments.</param>
 		/// <returns>New SSA ID with the result of the function call.</returns>
-		virtual id emit_call_intrinsic(const location &loc, id function, const type &res_type, const std::vector<expression> &args) = 0;
+		virtual id   emit_call_intrinsic(const location &loc, id function, const type &res_type, const std::vector<expression> &args) = 0;
 		/// <summary>
 		/// Adds a type constructor call to the output.
 		/// </summary>
 		/// <param name="type">Data type to construct.</param>
 		/// <param name="args">List of SSA IDs representing the scalar constructor arguments.</param>
 		/// <returns>New SSA ID with the constructed value.</returns>
-		virtual id emit_construct(const location &loc, const type &type, const std::vector<expression> &args) = 0;
+		virtual id   emit_construct(const location &loc, const type &type, const std::vector<expression> &args) = 0;
 
 		/// <summary>
 		/// Adds a structured branch control flow to the output.
@@ -260,7 +262,7 @@ namespace reshadefx
 		/// Creates a new basic block.
 		/// </summary>
 		/// <returns>New ID of the basic block.</returns>
-		virtual id   create_block() { return make_id(); }
+		virtual id   create_block() { return create_id(); }
 		/// <summary>
 		/// Overwrites the current block ID.
 		/// </summary>
@@ -304,6 +306,13 @@ namespace reshadefx
 		/// <param name="false_target">ID of the basic block to jump to when the condition is false.</param>
 		/// <returns>ID of the current basic block.</returns>
 		virtual id   leave_block_and_branch_conditional(id condition, id true_target, id false_target) = 0;
+
+		/// <summary>
+		/// Enters a function previously defined with <see cref="define_function"/> and make it current.
+		/// Any code added after this call is added to this function.
+		/// </summary>
+		/// <param name="info">Description of the function that was passed to <see cref="define_function"/>.</param>
+		virtual void enter_function(function *info) = 0;
 		/// <summary>
 		/// Leaves the current function. Any code added after this call is added in the global scope.
 		/// </summary>
@@ -315,60 +324,41 @@ namespace reshadefx
 		virtual void optimize_bindings();
 
 		/// <summary>
-		/// Looks up an existing struct type.
-		/// </summary>
-		/// <param name="id">SSA ID of the type to find.</param>
-		/// <returns>Reference to the struct description.</returns>
-		const struct_type &get_struct(id id) const
-		{
-			const auto it = std::find_if(_structs.begin(), _structs.end(),
-				[id](const struct_type &info) { return info.id == id; });
-			return *it;
-		}
-		/// <summary>
 		/// Looks up an existing texture object.
 		/// </summary>
 		/// <param name="id">SSA ID of the texture object to find.</param>
 		/// <returns>Reference to the texture description.</returns>
-		texture &get_texture(id id)
+		effect::texture &
+			get_texture(id id)
 		{
-			const auto it = std::find_if(_module.textures.begin(), _module.textures.end(),
-				[id](const texture &info) { return info.id == id; });
-			return *it;
+			return _module.textures[std::find(_texture_ids.begin(), _texture_ids.end(), id) - _texture_ids.begin()];
 		}
 		/// <summary>
 		/// Looks up an existing sampler object.
 		/// </summary>
 		/// <param name="id">SSA ID of the sampler object to find.</param>
 		/// <returns>Reference to the sampler description.</returns>
-		sampler &get_sampler(id id)
+		effect::sampler &
+			get_sampler(id id)
 		{
-			const auto it = std::find_if(_module.samplers.begin(), _module.samplers.end(),
-				[id](const sampler &info) { return info.id == id; });
-			return *it;
+			return _module.samplers[std::find(_sampler_ids.begin(), _sampler_ids.end(), id) - _sampler_ids.begin()];
 		}
 		/// <summary>
 		/// Looks up an existing storage object.
 		/// </summary>
 		/// <param name="id">SSA ID of the storage object to find.</param>
 		/// <returns>Reference to the storage description.</returns>
-		storage &get_storage(id id)
+		effect::storage &
+			get_storage(id id)
 		{
-			const auto it = std::find_if(_module.storages.begin(), _module.storages.end(),
-				[id](const storage &info) { return info.id == id; });
-			return *it;
+			return _module.storages[std::find(_storage_ids.begin(), _storage_ids.end(), id) - _storage_ids.begin()];
 		}
+
 		/// <summary>
 		/// Looks up an existing function definition.
 		/// </summary>
 		/// <param name="id">SSA ID of the function variable to find.</param>
 		/// <returns>Reference to the function description.</returns>
-		function &get_function(id id)
-		{
-			const auto it = std::find_if(_functions.begin(), _functions.end(),
-				[id](const std::unique_ptr<function> &info) { return info->id == id; });
-			return *it->get();
-		}
 		function *find_function(const std::string &unique_name)
 		{
 			const auto it = std::find_if(_functions.begin(), _functions.end(),
@@ -380,43 +370,17 @@ namespace reshadefx
 			return const_cast<codegen *>(this)->find_function(unique_name);
 		}
 
-		id make_id() { return _next_id++; }
-
-		effect_module _module;
-		std::vector<struct_type> _structs;
+		effect::effect_module _module;
 		std::vector<std::unique_ptr<function>> _functions;
+		std::vector<std::unique_ptr<struct_type>> _struct_types;
+		// SSA IDs of the texture, sampler and storage objects in the module (in the same order as the corresponding lists in the module)
+		std::vector<id> _texture_ids;
+		std::vector<id> _sampler_ids;
+		std::vector<id> _storage_ids;
 
 		id _next_id = 1;
 		id _last_block = 0;
 		id _current_block = 0;
 		function *_current_function = nullptr;
 	};
-
-	/// <summary>
-	/// Creates a back-end implementation for GLSL code generation.
-	/// </summary>
-	/// <param name="vulkan_semantics">Generate GLSL for OpenGL or for Vulkan.</param>
-	/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
-	/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
-	/// <param name="enable_16bit_types">Use real 16-bit types for the minimum precision types "min16int", "min16uint" and "min16float".</param>
-	/// <param name="flip_vert_y">Insert code to flip the Y component of the output position in vertex shaders.</param>
-	codegen *create_codegen_glsl(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types = false, bool flip_vert_y = false);
-	/// <summary>
-	/// Creates a back-end implementation for HLSL code generation.
-	/// </summary>
-	/// <param name="shader_model">The HLSL shader model version (e.g. 30, 41, 50, 60, ...)</param>
-	/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
-	/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
-	codegen *create_codegen_hlsl(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants);
-	codegen *create_codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level);
-	codegen *create_codegen_dxil(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level);
-	/// <summary>
-	/// Creates a back-end implementation for SPIR-V code generation.
-	/// </summary>
-	/// <param name="vulkan_semantics">Generate SPIR-V for OpenGL or for Vulkan.</param>
-	/// <param name="debug_info">Whether to append debug information like line directives to the generated code.</param>
-	/// <param name="uniforms_to_spec_constants">Whether to convert uniform variables to specialization constants.</param>
-	/// <param name="enable_16bit_types">Use real 16-bit types for the minimum precision types "min16int", "min16uint" and "min16float".</param>
-	/// <param name="flip_vert_y">Insert code to flip the Y component of the output position in vertex shaders.</param>
-	codegen *create_codegen_spirv(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types = false, bool flip_vert_y = false);
 }

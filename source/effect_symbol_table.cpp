@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "effect_module.hpp"
 #include "effect_symbol_table.hpp"
 #include <cassert>
 #include <malloc.h> // alloca
@@ -146,7 +147,7 @@ unsigned int reshadefx::type::rank(const type &src, const type &dst)
 	if (src.is_array() != dst.is_array() || (src.array_length != dst.array_length && src.is_bounded_array() && dst.is_bounded_array()))
 		return 0; // Arrays of different sizes are not compatible
 	if (src.is_struct() || dst.is_struct())
-		return src.struct_definition == dst.struct_definition ? 32 : 0; // Structs are only compatible if they are the same type
+		return src.base_definition.struct_type == dst.base_definition.struct_type ? 32 : 0; // Structs are only compatible if they are the same type
 	if (!src.is_numeric() || !dst.is_numeric())
 		return src.base == dst.base && src.rows == dst.rows && src.cols == dst.cols ? 32 : 0; // Numeric values are not compatible with other types
 	if (src.is_matrix() && (!dst.is_matrix() || src.rows != dst.rows || src.cols != dst.cols))
@@ -254,13 +255,13 @@ bool reshadefx::symbol_table::insert_symbol(const std::string &name, const symbo
 			if (it->op != symbol_type::function || symbol.op != symbol_type::function)
 				return false;
 
-			const function *const function = it->function;
+			const function *const function = it->type.base_definition.function;
 
-			if (function == nullptr || symbol.function == nullptr)
+			if (function == nullptr || symbol.type.base_definition.function == nullptr)
 				continue;
 
 			// Functions can be overloaded, but only if the parameter types differ (qualifiers are not considered, since GLSL cannot overload on them)
-			if (std::equal(function->parameter_list.begin(), function->parameter_list.end(), symbol.function->parameter_list.begin(), symbol.function->parameter_list.end(),
+			if (std::equal(function->parameter_list.begin(), function->parameter_list.end(), symbol.type.base_definition.function->parameter_list.begin(), symbol.type.base_definition.function->parameter_list.end(),
 					[](const member_type &lhs, const member_type &rhs) { return lhs.type == rhs.type; }))
 				return false;
 		}
@@ -402,7 +403,7 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				it->scope.namespace_level > scope.namespace_level || (it->scope.namespace_level == scope.namespace_level && it->scope.name != scope.name))
 				continue;
 
-			const function *const function = it->function;
+			const function *const function = it->type.base_definition.function;
 
 			if (function == nullptr)
 				continue;
@@ -412,8 +413,8 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 				if (arguments.empty())
 				{
 					out_data.id = it->id;
-					out_data.type = function->return_type;
-					out_data.function = result = function;
+					out_data.type = it->type;
+					result = function;
 					num_overloads = 1;
 					break;
 				}
@@ -433,8 +434,8 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 			if (comparison < 0) // The new function is a better match
 			{
 				out_data.id = it->id;
-				out_data.type = function->return_type;
-				out_data.function = result = function;
+				out_data.type = it->type;
+				result = function;
 				num_overloads = 1;
 				overload_namespace = it->scope.namespace_level;
 			}
@@ -460,9 +461,8 @@ bool reshadefx::symbol_table::resolve_function_call(const std::string &name, con
 			{
 				out_data.op = symbol_type::intrinsic;
 				out_data.id = intrinsic.id;
-				out_data.type = intrinsic.return_type;
-				out_data.function = &intrinsic;
-				result = out_data.function;
+				out_data.type.base = type::t_function;
+				result = out_data.type.base_definition.function = &intrinsic;
 				num_overloads = 1;
 			}
 			else if (comparison == 0) // Both functions are equally viable, so the call is ambiguous

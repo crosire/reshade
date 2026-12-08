@@ -32,39 +32,39 @@ namespace reshade
 		unknown
 	};
 
-	struct texture : reshadefx::texture
+	struct texture : reshadefx::effect::texture
 	{
-		texture(const reshadefx::texture &init) : reshadefx::texture(init) {}
+		texture(const reshadefx::effect::texture &init) : reshadefx::effect::texture(init) {}
 
 		auto annotation_as_int(const std::string_view ann_name, size_t i = 0, int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_int[i] : static_cast<int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_uint(const std::string_view ann_name, size_t i = 0, unsigned int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_uint[i] : static_cast<unsigned int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_float(const std::string_view ann_name, size_t i = 0, float default_value = 0.0f) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_floating_point() ? it->value.as_float[i] : static_cast<float>(it->value.as_int[i])) : default_value;
 		}
 		auto annotation_as_string(const std::string_view ann_name, const std::string_view default_value = std::string_view()) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() ? std::string_view(it->value.string_data) : default_value;
 		}
 
-		bool matches_description(const reshadefx::texture &desc) const
+		bool matches_description(const reshadefx::effect::texture &desc) const
 		{
 			return type == desc.type && width == desc.width && height == desc.height && levels == desc.levels && format == desc.format;
 		}
@@ -78,35 +78,35 @@ namespace reshade
 		std::vector<api::resource_view> uav;
 	};
 
-	struct uniform : reshadefx::uniform
+	struct uniform : reshadefx::effect::uniform
 	{
-		uniform(const reshadefx::uniform &init) : reshadefx::uniform(init) {}
+		uniform(const reshadefx::effect::uniform &init) : reshadefx::effect::uniform(init) {}
 
 		auto annotation_as_int(const std::string_view ann_name, size_t i = 0, int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_int[i] : static_cast<int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_uint(const std::string_view ann_name, size_t i = 0, unsigned int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_uint[i] : static_cast<unsigned int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_float(const std::string_view ann_name, size_t i = 0, float default_value = 0.0f) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_floating_point() ? it->value.as_float[i] : static_cast<float>(it->value.as_int[i])) : default_value;
 		}
 		auto annotation_as_string(const std::string_view ann_name, const std::string_view default_value = std::string_view()) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() ?
 				std::string_view(it->value.string_data) : default_value;
 		}
@@ -129,7 +129,7 @@ namespace reshade
 
 	struct technique
 	{
-		technique(const reshadefx::technique &init) :
+		technique(const reshadefx::effect::technique &init) :
 			name(init.name),
 			annotations(init.annotations),
 			permutations(1)
@@ -140,33 +140,33 @@ namespace reshade
 		std::string name;
 		size_t effect_index = std::numeric_limits<size_t>::max();
 
-		std::vector<reshadefx::annotation> annotations;
+		std::vector<reshadefx::effect::annotation> annotations;
 
 		auto annotation_as_int(const std::string_view ann_name, size_t i = 0, int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_int[i] : static_cast<int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_uint(const std::string_view ann_name, size_t i = 0, unsigned int default_value = 0) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_integral() ? it->value.as_uint[i] : static_cast<unsigned int>(it->value.as_float[i])) : default_value;
 		}
 		auto annotation_as_float(const std::string_view ann_name, size_t i = 0, float default_value = 0.0f) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() && i < 16 ?
 				(it->type.is_floating_point() ? it->value.as_float[i] : static_cast<float>(it->value.as_int[i])) : default_value;
 		}
 		auto annotation_as_string(const std::string_view ann_name, const std::string_view default_value = std::string_view()) const
 		{
 			const auto it = std::find_if(annotations.cbegin(), annotations.cend(),
-				[ann_name](const reshadefx::annotation &annotation) { return annotation.name == ann_name; });
+				[ann_name](const reshadefx::effect::annotation &annotation) { return annotation.name == ann_name; });
 			return it != annotations.cend() ?
 				std::string_view(it->value.string_data) : default_value;
 		}
@@ -184,9 +184,9 @@ namespace reshade
 		moving_average<uint64_t, 60> average_cpu_duration;
 		moving_average<uint64_t, 60> average_gpu_duration;
 
-		struct pass : reshadefx::pass
+		struct pass : reshadefx::effect::pass
 		{
-			pass(const reshadefx::pass &init) : reshadefx::pass(init) {}
+			pass(const reshadefx::effect::pass &init) : reshadefx::effect::pass(init) {}
 
 			api::resource_view render_target_views[8] = {};
 			api::pipeline pipeline = {};
@@ -238,7 +238,7 @@ namespace reshade
 
 		struct permutation
 		{
-			reshadefx::effect_module module;
+			reshadefx::effect::effect_module module;
 			std::string generated_code;
 			std::unordered_map<std::string, std::string> cso;
 			std::unordered_map<std::string, std::string> assembly;

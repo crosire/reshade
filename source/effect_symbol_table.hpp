@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "effect_module.hpp"
+#include "effect_expression.hpp"
 #include <unordered_map> // Used for symbol lookup table
 
 namespace reshadefx
@@ -41,7 +41,6 @@ namespace reshadefx
 		uint32_t id = 0;
 		reshadefx::type type = {};
 		reshadefx::constant constant = {};
-		const reshadefx::function *function = nullptr;
 	};
 	struct scoped_symbol : symbol
 	{

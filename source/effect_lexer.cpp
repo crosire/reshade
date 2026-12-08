@@ -96,7 +96,7 @@ static const std::unordered_map<tokenid, std::string_view> s_token_lookup = {
 	{ tokenid::false_literal, "false" },
 	{ tokenid::int_literal, "integral literal" },
 	{ tokenid::uint_literal, "integral literal" },
-	{ tokenid::float_literal, "floating point literal" },
+	{ tokenid::float_literal, "floating-point literal" },
 	{ tokenid::string_literal, "string literal" },
 	{ tokenid::namespace_, "namespace" },
 	{ tokenid::struct_, "struct" },
@@ -258,7 +258,7 @@ static const std::unordered_map<std::string_view, tokenid> s_keyword_lookup = {
 	{ "case", tokenid::case_ },
 	{ "cast", tokenid::reserved },
 	{ "catch", tokenid::reserved },
-	{ "centroid", tokenid::reserved },
+	{ "centroid", tokenid::centroid },
 	{ "char", tokenid::reserved },
 	{ "class", tokenid::reserved },
 	{ "column_major", tokenid::reserved },
@@ -1034,7 +1034,7 @@ void reshadefx::lexer::parse_string_literal(token &tok, bool escape)
 }
 void reshadefx::lexer::parse_numeric_literal(token &tok) const
 {
-	// This routine handles both integer and floating point numbers
+	// This routine handles both integer and floating-point numbers
 	auto *const begin = _cur, *end = _cur;
 	int mantissa_size = 0, decimal_location = -1, radix = 10;
 	unsigned long long mantissa = 0; // Unsigned so that 19 decimal digits fit without overflow
@@ -1099,7 +1099,7 @@ void reshadefx::lexer::parse_numeric_literal(token &tok) const
 			exponent++;
 	}
 
-	// If a decimal character was found, this is a floating point value, otherwise an integer one
+	// If a decimal character was found, this is a floating-point value, otherwise an integer one
 	if (decimal_location < 0)
 	{
 		tok.id = tokenid::int_literal;

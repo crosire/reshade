@@ -37,7 +37,7 @@ reshadefx::type reshadefx::type::merge(const type &lhs, const type &rhs)
 
 	// Cannot merge array types, so just go with the left hand side
 	result.array_length = lhs.array_length;
-	result.struct_definition = lhs.struct_definition;
+	result.base_definition = lhs.base_definition;
 
 	return result;
 }
@@ -492,6 +492,7 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op)
 	switch (op)
 	{
 	case tokenid::exclaim:
+		assert(type.is_integral());
 		for (unsigned int i = 0; i < type.components(); ++i)
 			constant.as_uint[i] = !constant.as_uint[i];
 		break;
@@ -504,6 +505,7 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op)
 				constant.as_int[i] = -constant.as_int[i];
 		break;
 	case tokenid::tilde:
+		assert(type.is_integral());
 		for (unsigned int i = 0; i < type.components(); ++i)
 			constant.as_uint[i] = ~constant.as_uint[i];
 		break;
@@ -526,7 +528,7 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op, 
 		{
 			for (unsigned int i = 0; i < type.components(); ++i)
 			{
-				// Floating point modulo with zero is defined and results in NaN
+				// Floating-point modulo with zero is defined and results in NaN
 				if (rhs.as_float[i] == 0)
 					constant.as_float[i] = std::numeric_limits<float>::quiet_NaN();
 				else
@@ -587,7 +589,7 @@ bool reshadefx::expression::evaluate_constant_expression(reshadefx::tokenid op, 
 		{
 			for (unsigned int i = 0; i < type.components(); ++i)
 			{
-				// Floating point division by zero is well defined and results in infinity or NaN
+				// Floating-point division by zero is well defined and results in infinity or NaN
 				constant.as_float[i] /= rhs.as_float[i];
 			}
 		}

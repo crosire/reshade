@@ -124,8 +124,9 @@ private:
 };
 
 #ifndef RESHADEFX_CODEGEN_DXBC_INLINE
-codegen *reshadefx::create_codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level)
+void reshadefx::parser::set_codegen_dxbc(unsigned int shader_model, bool debug_info, bool uniforms_to_spec_constants, int optimization_level)
 {
-	return new codegen_dxbc(shader_model, debug_info, uniforms_to_spec_constants, optimization_level);
+	delete _codegen;
+	_codegen = new codegen_dxbc(shader_model, debug_info, uniforms_to_spec_constants, optimization_level);
 }
 #endif

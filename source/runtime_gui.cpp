@@ -2721,104 +2721,104 @@ void reshade::runtime::draw_gui_statistics()
 	{
 		struct texture_format_info
 		{
-			explicit texture_format_info(reshadefx::texture_format format)
+			explicit texture_format_info(reshadefx::effect::texture_format format)
 			{
 				switch (format)
 				{
 				default:
 					assert(false);
 					[[fallthrough]];
-				case reshadefx::texture_format::unknown:
+				case reshadefx::effect::texture_format::unknown:
 					name = "unknown";
 					bytes_per_pixel = 0;
 					components = 0;
 					break;
-				case reshadefx::texture_format::r8:
+				case reshadefx::effect::texture_format::r8:
 					name = "R8";
 					bytes_per_pixel = 1;
 					components = 1;
 					break;
-				case reshadefx::texture_format::r16f:
+				case reshadefx::effect::texture_format::r16f:
 					name = "R16F";
 					bytes_per_pixel = 2;
 					components = 1;
 					break;
-				case reshadefx::texture_format::r16:
+				case reshadefx::effect::texture_format::r16:
 					name = "R16";
 					bytes_per_pixel = 2;
 					components = 1;
 					break;
-				case reshadefx::texture_format::r32f:
+				case reshadefx::effect::texture_format::r32f:
 					name = "R32F";
 					bytes_per_pixel = 4;
 					components = 1;
 					break;
-				case reshadefx::texture_format::r32u:
+				case reshadefx::effect::texture_format::r32u:
 					name = "R32U";
 					bytes_per_pixel = 4;
 					components = 1;
 					break;
-				case reshadefx::texture_format::r32i:
+				case reshadefx::effect::texture_format::r32i:
 					name = "R32I";
 					bytes_per_pixel = 4;
 					components = 1;
 					break;
-				case reshadefx::texture_format::rg8:
+				case reshadefx::effect::texture_format::rg8:
 					name = "RG8";
 					bytes_per_pixel = 2;
 					components = 2;
 					break;
-				case reshadefx::texture_format::rg16f:
+				case reshadefx::effect::texture_format::rg16f:
 					name = "RG16F";
 					bytes_per_pixel = 4;
 					components = 2;
 					break;
-				case reshadefx::texture_format::rg16:
+				case reshadefx::effect::texture_format::rg16:
 					name = "RG16";
 					bytes_per_pixel = 4;
 					components = 2;
 					break;
-				case reshadefx::texture_format::rg32f:
+				case reshadefx::effect::texture_format::rg32f:
 					name = "RG32F";
 					bytes_per_pixel = 8;
 					components = 2;
 					break;
-				case reshadefx::texture_format::rgba8:
+				case reshadefx::effect::texture_format::rgba8:
 					name = "RGBA8";
 					bytes_per_pixel = 4;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgba16f:
+				case reshadefx::effect::texture_format::rgba16f:
 					name = "RGBA16F";
 					bytes_per_pixel = 8;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgba16:
+				case reshadefx::effect::texture_format::rgba16:
 					name = "RGBA16";
 					bytes_per_pixel = 8;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgba32f:
+				case reshadefx::effect::texture_format::rgba32f:
 					name = "RGBA32F";
 					bytes_per_pixel = 16;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgba32u:
+				case reshadefx::effect::texture_format::rgba32u:
 					name = "RGBA32U";
 					bytes_per_pixel = 16;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgba32i:
+				case reshadefx::effect::texture_format::rgba32i:
 					name = "RGBA32I";
 					bytes_per_pixel = 16;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rgb10a2:
+				case reshadefx::effect::texture_format::rgb10a2:
 					name = "RGB10A2";
 					bytes_per_pixel = 4;
 					components = 4;
 					break;
-				case reshadefx::texture_format::rg11b10f:
+				case reshadefx::effect::texture_format::rg11b10f:
 					name = "RG11B10F";
 					bytes_per_pixel = 4;
 					components = 3;
@@ -2864,14 +2864,14 @@ void reshade::runtime::draw_gui_statistics()
 			ImGui::TextColored(ImVec4(1, 1, 1, 1), "%s%s", tex.unique_name.c_str(), tex.shared.size() > 1 ? " (pooled)" : "");
 			switch (tex.type)
 			{
-			case reshadefx::texture_type::texture_1d:
+			case reshadefx::effect::texture_type::texture_1d:
 				ImGui::Text("%u | %u mipmap(s) | %s | %.3f MiB",
 					tex.width,
 					tex.levels - 1,
 					format_info.name,
 					memory_size / memory_size_unit);
 				break;
-			case reshadefx::texture_type::texture_2d:
+			case reshadefx::effect::texture_type::texture_2d:
 				ImGui::Text("%ux%u | %u mipmap(s) | %s | %.3f MiB",
 					tex.width,
 					tex.height,
@@ -2879,7 +2879,7 @@ void reshade::runtime::draw_gui_statistics()
 					format_info.name,
 					memory_size / memory_size_unit);
 				break;
-			case reshadefx::texture_type::texture_3d:
+			case reshadefx::effect::texture_type::texture_3d:
 				ImGui::Text("%ux%ux%u | %u mipmap(s) | %s | %.3f MiB",
 					tex.width,
 					tex.height,
@@ -2908,7 +2908,7 @@ void reshade::runtime::draw_gui_statistics()
 					pass_name = tech.name + ' ' + pass_name;
 
 					bool referenced = false;
-					for (const reshadefx::texture_binding &binding : tech.permutations[0].passes[pass_index].texture_bindings)
+					for (const reshadefx::effect::texture_binding &binding : tech.permutations[0].passes[pass_index].texture_bindings)
 					{
 						if (_effects[tech.effect_index].permutations[0].module.samplers[binding.index].texture_name == tex.unique_name)
 						{
@@ -2918,7 +2918,7 @@ void reshade::runtime::draw_gui_statistics()
 						}
 					}
 
-					for (const reshadefx::storage_binding &binding : tech.permutations[0].passes[pass_index].storage_bindings)
+					for (const reshadefx::effect::storage_binding &binding : tech.permutations[0].passes[pass_index].storage_bindings)
 					{
 						if (_effects[tech.effect_index].permutations[0].module.storages[binding.index].texture_name == tex.unique_name)
 						{
@@ -2943,11 +2943,11 @@ void reshade::runtime::draw_gui_statistics()
 				}
 			}
 
-			const bool supports_saving = (tex.type != reshadefx::texture_type::texture_3d) && (
-				tex.format == reshadefx::texture_format::r8 ||
-				tex.format == reshadefx::texture_format::rg8 ||
-				tex.format == reshadefx::texture_format::rgba8 ||
-				tex.format == reshadefx::texture_format::rgb10a2);
+			const bool supports_saving = (tex.type != reshadefx::effect::texture_type::texture_3d) && (
+				tex.format == reshadefx::effect::texture_format::r8 ||
+				tex.format == reshadefx::effect::texture_format::rg8 ||
+				tex.format == reshadefx::effect::texture_format::rgba8 ||
+				tex.format == reshadefx::effect::texture_format::rgb10a2);
 
 			const float button_size = ImGui::GetFrameHeight();
 			const float button_spacing = _imgui_context->Style.ItemInnerSpacing.x;
@@ -2991,7 +2991,7 @@ void reshade::runtime::draw_gui_statistics()
 				ImGui::EndPopup();
 			}
 
-			if (tex.type == reshadefx::texture_type::texture_2d)
+			if (tex.type == reshadefx::effect::texture_type::texture_2d)
 			{
 				if (bool check = _preview_texture == texture_index && _preview_size[0] == 0; ImGui::RadioButton(_("Preview scaled"), check))
 				{

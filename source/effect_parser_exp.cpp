@@ -12,13 +12,6 @@
 
 #define RESHADEFX_SHORT_CIRCUIT 0
 
-reshadefx::parser::parser()
-{
-}
-reshadefx::parser::~parser()
-{
-}
-
 void reshadefx::parser::error(const location &location, unsigned int code, const std::string &message)
 {
 	_errors += location.source;
@@ -139,7 +132,7 @@ bool reshadefx::parser::accept_type_class(type &type)
 		{
 			if (symbol.id && symbol.op == symbol_type::structure)
 			{
-				type.struct_definition = symbol.id;
+				type.base_definition = symbol.type.base_definition;
 				return true;
 			}
 		}
@@ -935,7 +928,8 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			assert(!arguments.empty());
 
 			// Reset expression to the only argument and add cast to expression access chain
-			exp = std::move(arguments[0]); exp.add_cast_operation(construct_type);
+			exp = std::move(arguments[0]);
+			exp.add_cast_operation(construct_type);
 		}
 	}
 	// At this point only identifiers are left to check and resolve
@@ -1011,21 +1005,23 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				return false;
 			}
 
-			assert(symbol.function != nullptr);
+			function *const current_function = _codegen->_current_function;
+			const function *const symbol_function = symbol.type.base_definition.function;
+			assert(symbol_function != nullptr);
 
 			// Functions can only call functions declared before them, so a function calling itself is the only possible recursion
-			if (symbol.function == _codegen->_current_function)
+			if (symbol_function == current_function)
 			{
 				error(location, 3500, '\'' + identifier + "': recursive functions not allowed");
 				return false;
 			}
 
-			parameters.resize(symbol.function->parameter_list.size());
+			parameters.resize(symbol_function->parameter_list.size());
 
 			// Turn the argument values into parameters, which means allocating some temporary variables to pass in and load results from pointer parameters
 			for (size_t i = 0; i < arguments.size(); ++i)
 			{
-				const type &param_type = symbol.function->parameter_list[i].type;
+				const type &param_type = symbol_function->parameter_list[i].type;
 
 				if (param_type.has(type::q_out) && (!arguments[i].is_lvalue || (arguments[i].type.has(type::q_const) && !arguments[i].type.is_object())))
 				{
@@ -1087,7 +1083,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			{
 				assert(symbol.op == symbol_type::function);
 
-				const auto &param = symbol.function->parameter_list[i];
+				const auto &param = symbol_function->parameter_list[i];
 				assert(param.has_default_value || !_errors.empty());
 
 				const codegen::id temp_variable = _codegen->define_variable(param.location, param.type);
@@ -1099,15 +1095,16 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				}
 			}
 
+			construct_type = symbol_function->return_type;
 			if (precise)
-				symbol.type.qualifiers |= type::q_precise;
+				construct_type.qualifiers |= type::q_precise;
 
 			// Check if the call resolving found an intrinsic or function and invoke the corresponding code
 			const codegen::id result = (symbol.op == symbol_type::function) ?
-				_codegen->emit_call(location, symbol.id, symbol.type, parameters) :
-				_codegen->emit_call_intrinsic(location, symbol.id, symbol.type, parameters);
+				_codegen->emit_call(location, symbol.id, construct_type, parameters) :
+				_codegen->emit_call_intrinsic(location, symbol.id, construct_type, parameters);
 
-			exp.reset_to_rvalue(location, result, symbol.type);
+			exp.reset_to_rvalue(location, result, construct_type);
 
 			// Copy out parameters from parameter variables back to the argument access chains
 			for (size_t i = 0; i < arguments.size(); ++i)
@@ -1123,32 +1120,32 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				}
 			}
 
-			if (_codegen->_current_function != nullptr && symbol.op == symbol_type::function)
+			if (symbol.op == symbol_type::function)
 			{
 				// Calling a function makes the caller inherit all sampler and storage object references from the callee
-				if (!symbol.function->referenced_samplers.empty())
+				if (!symbol_function->referenced_samplers.empty())
 				{
 					std::vector<codegen::id> referenced_samplers;
-					referenced_samplers.reserve(_codegen->_current_function->referenced_samplers.size() + symbol.function->referenced_samplers.size());
-					std::set_union(_codegen->_current_function->referenced_samplers.begin(), _codegen->_current_function->referenced_samplers.end(), symbol.function->referenced_samplers.begin(), symbol.function->referenced_samplers.end(), std::back_inserter(referenced_samplers));
-					_codegen->_current_function->referenced_samplers = std::move(referenced_samplers);
+					referenced_samplers.reserve(current_function->referenced_samplers.size() + symbol_function->referenced_samplers.size());
+					std::set_union(current_function->referenced_samplers.begin(), current_function->referenced_samplers.end(), symbol_function->referenced_samplers.begin(), symbol_function->referenced_samplers.end(), std::back_inserter(referenced_samplers));
+					current_function->referenced_samplers = std::move(referenced_samplers);
 				}
-				if (!symbol.function->referenced_storages.empty())
+				if (!symbol_function->referenced_storages.empty())
 				{
 					std::vector<codegen::id> referenced_storages;
-					referenced_storages.reserve(_codegen->_current_function->referenced_storages.size() + symbol.function->referenced_storages.size());
-					std::set_union(_codegen->_current_function->referenced_storages.begin(), _codegen->_current_function->referenced_storages.end(), symbol.function->referenced_storages.begin(), symbol.function->referenced_storages.end(), std::back_inserter(referenced_storages));
-					_codegen->_current_function->referenced_storages = std::move(referenced_storages);
+					referenced_storages.reserve(current_function->referenced_storages.size() + symbol_function->referenced_storages.size());
+					std::set_union(current_function->referenced_storages.begin(), current_function->referenced_storages.end(), symbol_function->referenced_storages.begin(), symbol_function->referenced_storages.end(), std::back_inserter(referenced_storages));
+					current_function->referenced_storages = std::move(referenced_storages);
 				}
 
 				// Add callee and all its function references to the callers function references
 				{
 					std::vector<codegen::id> referenced_functions;
-					std::set_union(_codegen->_current_function->referenced_functions.begin(), _codegen->_current_function->referenced_functions.end(), symbol.function->referenced_functions.begin(), symbol.function->referenced_functions.end(), std::back_inserter(referenced_functions));
+					std::set_union(current_function->referenced_functions.begin(), current_function->referenced_functions.end(), symbol_function->referenced_functions.begin(), symbol_function->referenced_functions.end(), std::back_inserter(referenced_functions));
 					const auto it = std::lower_bound(referenced_functions.begin(), referenced_functions.end(), symbol.id);
 					if (it == referenced_functions.end() || *it != symbol.id)
 						referenced_functions.insert(it, symbol.id);
-					_codegen->_current_function->referenced_functions = std::move(referenced_functions);
+					current_function->referenced_functions = std::move(referenced_functions);
 				}
 			}
 		}
@@ -1164,7 +1161,8 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			// Simply return the pointer to the variable, dereferencing is done on site where necessary
 			exp.reset_to_lvalue(location, symbol.id, symbol.type);
 
-			if (_codegen->_current_function != nullptr &&
+			function *const current_function = _codegen->_current_function;
+			if (current_function != nullptr &&
 				symbol.scope.level == symbol.scope.namespace_level &&
 				// Ignore invalid symbols that were added during error recovery
 				symbol.id != UINT32_MAX)
@@ -1172,15 +1170,15 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 				// Keep track of any global sampler or storage objects referenced in the current function
 				if (symbol.type.is_sampler())
 				{
-					const auto it = std::lower_bound(_codegen->_current_function->referenced_samplers.begin(), _codegen->_current_function->referenced_samplers.end(), symbol.id);
-					if (it == _codegen->_current_function->referenced_samplers.end() || *it != symbol.id)
-						_codegen->_current_function->referenced_samplers.insert(it, symbol.id);
+					const auto it = std::lower_bound(current_function->referenced_samplers.begin(), current_function->referenced_samplers.end(), symbol.id);
+					if (it == current_function->referenced_samplers.end() || *it != symbol.id)
+						current_function->referenced_samplers.insert(it, symbol.id);
 				}
 				if (symbol.type.is_storage())
 				{
-					const auto it = std::lower_bound(_codegen->_current_function->referenced_storages.begin(), _codegen->_current_function->referenced_storages.end(), symbol.id);
-					if (it == _codegen->_current_function->referenced_storages.end() || *it != symbol.id)
-						_codegen->_current_function->referenced_storages.insert(it, symbol.id);
+					const auto it = std::lower_bound(current_function->referenced_storages.begin(), current_function->referenced_storages.end(), symbol.id);
+					if (it == current_function->referenced_storages.end() || *it != symbol.id)
+						current_function->referenced_storages.insert(it, symbol.id);
 				}
 			}
 		}
@@ -1351,7 +1349,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 			}
 			else if (exp.type.is_struct())
 			{
-				const std::vector<member_type> &member_list = _codegen->get_struct(exp.type.struct_definition).member_list;
+				const std::vector<member_type> &member_list = exp.type.base_definition.struct_type->member_list;
 
 				// Find member with matching name is structure definition
 				const size_t member_index = std::find_if(member_list.begin(), member_list.end(),
@@ -1897,7 +1895,7 @@ bool reshadefx::parser::parse_initializer_list(expression &exp, type target_type
 	if (target_type.is_array())
 		num_elements = target_type.array_length;
 	else if (target_type.is_struct())
-		num_elements = static_cast<unsigned int>(_codegen->get_struct(target_type.struct_definition).member_list.size());
+		num_elements = static_cast<unsigned int>(target_type.base_definition.struct_type->member_list.size());
 	else if (target_type.is_numeric())
 		num_elements = target_type.components();
 
@@ -1955,7 +1953,7 @@ bool reshadefx::parser::parse_initializer_list(expression &exp, type target_type
 			if (target_type.is_array())
 				element_type.array_length = 0;
 			else if (target_type.is_struct())
-				element_type = _codegen->get_struct(target_type.struct_definition).member_list[element_index].type;
+				element_type = target_type.base_definition.struct_type->member_list[element_index].type;
 			else
 				element_type.rows = element_type.cols = 1;
 		}

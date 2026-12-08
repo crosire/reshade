@@ -210,20 +210,20 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 
-	std::unique_ptr<reshadefx::codegen> backend;
+	reshadefx::parser parser;
+  
 	if (generate_dxbc)
-		backend.reset(reshadefx::create_codegen_dxbc(shader_model, debug_info, spec_constants, optimization_level));
+		parser.set_codegen_dxbc(shader_model, debug_info, spec_constants, optimization_level);
 	else if (generate_hlsl)
-		backend.reset(reshadefx::create_codegen_hlsl(shader_model, debug_info, spec_constants));
+		parser.set_codegen_hlsl(shader_model, debug_info, spec_constants);
 	else if (generate_glsl)
-		backend.reset(reshadefx::create_codegen_glsl(vulkan_semantics, debug_info, spec_constants, false, invert_y_axis));
+		parser.set_codegen_glsl(vulkan_semantics, debug_info, spec_constants, false, invert_y_axis);
 	else if (generate_spirv)
-		backend.reset(reshadefx::create_codegen_spirv(vulkan_semantics, debug_info, spec_constants, false, invert_y_axis));
+		parser.set_codegen_spirv(vulkan_semantics, debug_info, spec_constants, false, invert_y_axis);
 	else
 		return 1;
 
-	reshadefx::parser parser;
-	if (!parser.parse(pp.output(), backend.get()))
+	if (!parser.parse(pp.output()))
 	{
 		if (error_file == nullptr)
 			std::cerr << pp.errors() << parser.errors() << std::endl;
@@ -236,7 +236,7 @@ int main(int argc, char *argv[])
 	if (entry_point_name != nullptr)
 	{
 		std::basic_string<char> errors;
-		if (!backend->assemble_code_for_entry_point(entry_point_name, code, assembly, errors))
+		if (!parser.output()->assemble_code_for_entry_point(entry_point_name, code, assembly, errors))
 		{
 			if (error_file == nullptr)
 				std::cerr << pp.errors() << parser.errors() << errors << std::endl;
@@ -253,7 +253,7 @@ int main(int argc, char *argv[])
 			return 1;
 		}
 
-		code = backend->finalize_code();
+		code = parser.output()->finalize_code();
 	}
 
 	if (output_file != nullptr)

@@ -9,7 +9,7 @@
 #include <cassert>
 #include <cstring> // std::memcmp
 #include <charconv> // std::from_chars, std::to_chars
-#include <algorithm> // std::any_of, std::find, std::find_if, std::max
+#include <algorithm> // std::find, std::find_if, std::max
 #include <unordered_set>
 
 using namespace reshadefx;
@@ -24,6 +24,17 @@ inline uint32_t align_up(uint32_t size, uint32_t alignment)
 {
 	alignment -= 1;
 	return ((size + alignment) & ~alignment);
+}
+
+inline void increase_indentation_level(std::string &block)
+{
+	if (block.empty())
+		return;
+
+	for (size_t pos = 0; (pos = block.find("\n\t", pos)) != std::string::npos; pos += 3)
+		block.replace(pos, 2, "\n\t\t");
+
+	block.insert(block.begin(), '\t');
 }
 
 class codegen_glsl : public codegen
@@ -67,7 +78,6 @@ protected:
 	std::unordered_map<id, std::string> _blocks;
 	std::string _ubo_block;
 	std::string _compute_block;
-	std::string _current_function_declaration;
 
 	std::unordered_map<id, id> _remapped_sampler_variables;
 	std::unordered_map<std::string, uint32_t> _semantic_to_location;
@@ -89,7 +99,7 @@ protected:
 		if (_uniforms_to_spec_constants)
 		{
 			// Apply any specialization constant values set between code generation and assembling
-			for (const uniform &spec_constant : _module.spec_constants)
+			for (const effect::uniform &spec_constant : _module.spec_constants)
 			{
 				// Check if this is a split specialization constant and move data accordingly
 				constant initializer_value = spec_constant.initializer_value;
@@ -98,22 +108,22 @@ protected:
 
 				preamble += "#define SPEC_CONSTANT_" + spec_constant.unique_name + ' ';
 
-				for (unsigned int i = 0; i < spec_constant.type.components(); ++i)
+				for (unsigned int c = 0; c < spec_constant.type.components(); ++c)
 				{
 					switch (spec_constant.type.base)
 					{
 					case type::t_bool:
-						preamble += initializer_value.as_uint[i] ? "true" : "false";
+						preamble += initializer_value.as_uint[c] ? "true" : "false";
 						break;
 					case type::t_int:
-						preamble += std::to_string(initializer_value.as_int[i]);
+						preamble += std::to_string(initializer_value.as_int[c]);
 						break;
 					case type::t_uint:
-						preamble += std::to_string(initializer_value.as_uint[i]);
+						preamble += std::to_string(initializer_value.as_uint[c]);
 						break;
 					case type::t_float:
 						char temp[64];
-						const std::to_chars_result res = std::to_chars(temp, temp + sizeof(temp), initializer_value.as_float[i]
+						const std::to_chars_result res = std::to_chars(temp, temp + sizeof(temp), initializer_value.as_float[c]
 #if !defined(_HAS_COMPLETE_CHARCONV) || _HAS_COMPLETE_CHARCONV
 							, std::chars_format::scientific, 8
 #endif
@@ -125,7 +135,7 @@ protected:
 						break;
 					}
 
-					if (i + 1 < spec_constant.type.components())
+					if (c + 1 < spec_constant.type.components())
 						preamble += ", ";
 				}
 
@@ -148,12 +158,12 @@ protected:
 		std::string code = finalize_preamble();
 
 		// Add sampler definitions
-		for (const sampler &info : _module.samplers)
-			code += _blocks.at(info.id);
+		for (const id id : _sampler_ids)
+			code += _blocks.at(id);
 
 		// Add storage definitions
-		for (const storage &info : _module.storages)
-			code += _blocks.at(info.id);
+		for (const id id : _storage_ids)
+			code += _blocks.at(id);
 
 		// Add global definitions (struct types, global variables, ...)
 		code += _blocks.at(0);
@@ -364,79 +374,39 @@ protected:
 				s += "float";
 			break;
 		case type::t_struct:
-			s += id_to_name(type.struct_definition);
+			s += id_to_name(type.base_definition.struct_type->id);
 			break;
 		case type::t_sampler1d_int:
-			s += "isampler1D";
-			break;
 		case type::t_sampler2d_int:
-			s += "isampler2D";
-			break;
 		case type::t_sampler3d_int:
-			s += "isampler3D";
-			break;
 		case type::t_sampler1d_uint:
-			s += "usampler1D";
-			break;
 		case type::t_sampler3d_uint:
-			s += "usampler3D";
-			break;
 		case type::t_sampler2d_uint:
-			s += "usampler2D";
-			break;
 		case type::t_sampler1d_float:
-			s += "sampler1D";
-			break;
 		case type::t_sampler2d_float:
-			s += "sampler2D";
-			break;
 		case type::t_sampler3d_float:
-			s += "sampler3D";
+			if (!type.is_floating_point())
+				s += type.is_signed() ? 'i' : 'u';
+			s += "sampler";
+			s += to_digit(type.texture_dimension());
+			s += 'D';
 			break;
 		case type::t_storage1d_int:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "iimage1D";
-			break;
 		case type::t_storage2d_int:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "iimage2D";
-			break;
 		case type::t_storage3d_int:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "iimage3D";
-			break;
 		case type::t_storage1d_uint:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "uimage1D";
-			break;
 		case type::t_storage2d_uint:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "uimage2D";
-			break;
 		case type::t_storage3d_uint:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "uimage3D";
-			break;
 		case type::t_storage1d_float:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "image1D";
-			break;
 		case type::t_storage2d_float:
+		case type::t_storage3d_float:
 			if constexpr (is_param) // Images need a format to be readable, but declaring that on function parameters is not well supported, so can only support write-only images there
 				s += "writeonly ";
-			s += "image2D";
-			break;
-		case type::t_storage3d_float:
-			if constexpr (is_param)
-				s += "writeonly ";
-			s += "image3D";
+			if (!type.is_floating_point())
+				s += type.is_signed() ? 'i' : 'u';
+			s += "image";
+			s += to_digit(type.texture_dimension());
+			s += 'D';
 			break;
 		default:
 			assert(false);
@@ -467,7 +437,7 @@ protected:
 
 		if (data_type.is_struct())
 		{
-			const std::vector<member_type> &member_list = get_struct(data_type.struct_definition).member_list;
+			const std::vector<member_type> &member_list = data_type.base_definition.struct_type->member_list;
 
 			write_type<false, false>(s, data_type);
 			s += '(';
@@ -492,37 +462,37 @@ protected:
 		if (!data_type.is_scalar())
 			write_type<false, false>(s, data_type), s += '(';
 
-		for (unsigned int i = 0; i < data_type.components(); ++i)
+		for (unsigned int c = 0; c < data_type.components(); ++c)
 		{
-			if (i != 0)
+			if (c != 0)
 				s += ", ";
 
 			switch (data_type.base)
 			{
 			case type::t_bool:
-				s += data.as_uint[i] ? "true" : "false";
+				s += data.as_uint[c] ? "true" : "false";
 				break;
 			case type::t_min16int:
 			case type::t_int:
-				s += std::to_string(data.as_int[i]);
+				s += std::to_string(data.as_int[c]);
 				break;
 			case type::t_min16uint:
 			case type::t_uint:
-				s += std::to_string(data.as_uint[i]) + 'u';
+				s += std::to_string(data.as_uint[c]) + 'u';
 				break;
 			case type::t_min16float:
 			case type::t_float:
-				if (std::isnan(data.as_float[i])) {
+				if (std::isnan(data.as_float[c])) {
 					s += "(0.0/0.0)/*nan*/";
 					break;
 				}
-				if (std::isinf(data.as_float[i])) {
-					s += std::signbit(data.as_float[i]) ? "(-1.0/0.0)/*-inf*/" : "(1.0/0.0)/*inf*/";
+				if (std::isinf(data.as_float[c])) {
+					s += std::signbit(data.as_float[c]) ? "(-1.0/0.0)/*-inf*/" : "(1.0/0.0)/*inf*/";
 					break;
 				}
 				{
 					char temp[64];
-					const std::to_chars_result res = std::to_chars(temp, temp + sizeof(temp), data.as_float[i]
+					const std::to_chars_result res = std::to_chars(temp, temp + sizeof(temp), data.as_float[c]
 #if !defined(_HAS_COMPLETE_CHARCONV) || _HAS_COMPLETE_CHARCONV
 						, std::chars_format::scientific, 8
 #endif
@@ -548,59 +518,59 @@ protected:
 
 		s += "#line " + std::to_string(loc.line) + '\n';
 	}
-	void write_texture_format(std::string &s, texture_format format)
+	void write_texture_format(std::string &s, effect::texture_format format)
 	{
 		switch (format)
 		{
-		case texture_format::r8:
+		case effect::texture_format::r8:
 			s += "r8";
 			break;
-		case texture_format::r16:
+		case effect::texture_format::r16:
 			s += "r16";
 			break;
-		case texture_format::r16f:
+		case effect::texture_format::r16f:
 			s += "r16f";
 			break;
-		case texture_format::r32i:
+		case effect::texture_format::r32i:
 			s += "r32i";
 			break;
-		case texture_format::r32u:
+		case effect::texture_format::r32u:
 			s += "r32ui";
 			break;
-		case texture_format::r32f:
+		case effect::texture_format::r32f:
 			s += "r32f";
 			break;
-		case texture_format::rg8:
+		case effect::texture_format::rg8:
 			s += "rg8";
 			break;
-		case texture_format::rg16:
+		case effect::texture_format::rg16:
 			s += "rg16";
 			break;
-		case texture_format::rg16f:
+		case effect::texture_format::rg16f:
 			s += "rg16f";
 			break;
-		case texture_format::rg32f:
+		case effect::texture_format::rg32f:
 			s += "rg32f";
 			break;
-		case texture_format::rgba8:
+		case effect::texture_format::rgba8:
 			s += "rgba8";
 			break;
-		case texture_format::rgba16:
+		case effect::texture_format::rgba16:
 			s += "rgba16";
 			break;
-		case texture_format::rgba16f:
+		case effect::texture_format::rgba16f:
 			s += "rgba16f";
 			break;
-		case texture_format::rgba32i:
+		case effect::texture_format::rgba32i:
 			s += "rgba32i";
 			break;
-		case texture_format::rgba32u:
+		case effect::texture_format::rgba32u:
 			s += "rgba32ui";
 			break;
-		case texture_format::rgba32f:
+		case effect::texture_format::rgba32f:
 			s += "rgba32f";
 			break;
-		case texture_format::rgb10a2:
+		case effect::texture_format::rgb10a2:
 			s += "rgb10_a2";
 			break;
 		default:
@@ -608,64 +578,7 @@ protected:
 		}
 	}
 
-	std::string id_to_name(id id) const
-	{
-		if (const auto it = _remapped_sampler_variables.find(id);
-			it != _remapped_sampler_variables.end())
-			id = it->second;
-
-		assert(id != 0);
-		if (const auto names_it = _names.find(id);
-			names_it != _names.end())
-			return names_it->second;
-		return '_' + std::to_string(id);
-	}
-
-	template <naming naming_type = naming::general>
-	void define_name(const id id, std::string name)
-	{
-		assert(!name.empty());
-		if constexpr (naming_type != naming::expression)
-			if (name[0] == '_')
-				return; // Filter out names that may clash with automatic ones
-		if constexpr (naming_type != naming::reserved)
-			name = escape_name(std::move(name));
-		if constexpr (naming_type == naming::general)
-			if (std::find_if(_names.begin(), _names.end(),
-					[&name](const auto &names_it) { return names_it.second == name; }) != _names.end())
-				name += '_' + std::to_string(id); // Append a numbered suffix if the name already exists
-		_names[id] = std::move(name);
-	}
-
-	uint32_t semantic_to_location(const std::string &semantic, uint32_t index_offset, bool pixel_shader_output, const type &varying_type)
-	{
-		// Extract the semantic index from the semantic name (e.g. 2 for "TEXCOORD2")
-		const size_t digit_index = semantic.find_last_not_of("0123456789") + 1;
-		const std::string semantic_base = semantic.substr(0, digit_index);
-		uint32_t semantic_digit = 0;
-		std::from_chars(semantic.c_str() + digit_index, semantic.c_str() + semantic.size(), semantic_digit);
-		semantic_digit += index_offset;
-
-		if (pixel_shader_output && (semantic_base == "COLOR" || semantic_base == "SV_TARGET"))
-			return semantic_digit;
-
-		const std::string key = semantic_base + std::to_string(semantic_digit);
-		if (const auto it = _semantic_to_location.find(key);
-			it != _semantic_to_location.end())
-			return it->second;
-
-		// Every location in use has exactly one entry, so the number of entries is the next free location
-		const uint32_t location = static_cast<uint32_t>(_semantic_to_location.size());
-		_semantic_to_location.emplace(key, location);
-
-		// Matrices occupy one location per column (the number of rows here, since matrix types are declared with rows and columns swapped), so reserve the additional ones with placeholder entries (a '.' cannot appear in semantic names)
-		for (uint32_t column = 1; column < (varying_type.rows > 1 && varying_type.cols > 1 ? varying_type.rows : 1u); ++column)
-			_semantic_to_location.emplace(key + '.' + std::to_string(column), location + column);
-
-		return location;
-	}
-
-	std::string escape_name(std::string name) const
+	static std::string escape_name(std::string name)
 	{
 		assert(!name.empty());
 
@@ -710,50 +623,105 @@ protected:
 
 		return name;
 	}
-	std::string semantic_to_builtin(std::string name, const std::string &semantic, shader_type stype) const
+
+	std::string id_to_name(id id) const
+	{
+		if (const auto it = _remapped_sampler_variables.find(id);
+			it != _remapped_sampler_variables.end())
+			id = it->second;
+
+		assert(id != 0);
+		if (const auto names_it = _names.find(id);
+			names_it != _names.end())
+			return names_it->second;
+		return '_' + std::to_string(id);
+	}
+
+	template <naming naming_type = naming::general>
+	void define_name(const id id, std::string name)
+	{
+		assert(!name.empty());
+		if constexpr (naming_type != naming::expression)
+			if (name[0] == '_')
+				return; // Filter out names that may clash with automatic ones
+		if constexpr (naming_type != naming::reserved)
+			name = escape_name(std::move(name));
+		if constexpr (naming_type == naming::general)
+			if (std::find_if(_names.begin(), _names.end(),
+					[&name](const auto &names_it) { return names_it.second == name; }) != _names.end())
+				name += '_' + std::to_string(id); // Append a numbered suffix if the name already exists
+		_names[id] = std::move(name);
+	}
+
+	template <bool is_param = false>
+	void write_declaration(std::string &s, const type &type, const std::string &name) const
+	{
+		write_type<is_param>(s, type);
+		s += ' ';
+		s += name;
+		if (type.is_array())
+			s += '[' + std::to_string(type.array_length) + ']';
+	}
+	void write_declaration_semantic(std::string &s, std::string name, const std::string &semantic, shader_type stype) const
 	{
 		if (semantic == "SV_POSITION")
-			return stype == shader_type::pixel ? "gl_FragCoord" : "gl_Position";
+		{
+			s += stype == shader_type::pixel ? "gl_FragCoord" : "gl_Position";
+			return;
+		}
 		if (semantic == "SV_POINTSIZE")
-			return "gl_PointSize";
+		{
+			s += "gl_PointSize";
+			return;
+		}
 		if (semantic == "SV_DEPTH")
-			return "gl_FragDepth";
+		{
+			s += "gl_FragDepth";
+			return;
+		}
 		if (semantic == "SV_VERTEXID")
-			return _vulkan_semantics ? "gl_VertexIndex" : "gl_VertexID";
+		{
+			s += _vulkan_semantics ? "gl_VertexIndex" : "gl_VertexID";
+			return;
+		}
 		if (semantic == "SV_ISFRONTFACE")
-			return "gl_FrontFacing";
+		{
+			s += "gl_FrontFacing";
+			return;
+		}
 		if (semantic == "SV_GROUPID")
-			return "gl_WorkGroupID";
+		{
+			s += "gl_WorkGroupID";
+			return;
+		}
 		if (semantic == "SV_GROUPINDEX")
-			return "gl_LocalInvocationIndex";
+		{
+			s += "gl_LocalInvocationIndex";
+			return;
+		}
 		if (semantic == "SV_GROUPTHREADID")
-			return "gl_LocalInvocationID";
+		{
+			s += "gl_LocalInvocationID";
+			return;
+		}
 		if (semantic == "SV_DISPATCHTHREADID")
-			return "gl_GlobalInvocationID";
+		{
+			s += "gl_GlobalInvocationID";
+			return;
+		}
 
 		if (name.empty())
-			return std::string();
-
-		return escape_name(std::move(name));
-	}
-
-	static void increase_indentation_level(std::string &block)
-	{
-		if (block.empty())
 			return;
 
-		for (size_t pos = 0; (pos = block.find("\n\t", pos)) != std::string::npos; pos += 3)
-			block.replace(pos, 2, "\n\t\t");
-
-		block.insert(block.begin(), '\t');
+		s += escape_name(std::move(name));
 	}
 
-	id   define_struct(const location &loc, struct_type &info) override
+	id   define_struct(const location &loc, std::unique_ptr<struct_type> definition) override
 	{
-		const id res = info.id = make_id();
-		define_name<naming::unique>(res, info.unique_name);
+		struct_type &info = *definition;
 
-		_structs.push_back(info);
+		const id res = info.id = create_id();
+		define_name<naming::unique>(res, info.unique_name);
 
 		std::string &code = _blocks.at(_current_block);
 
@@ -764,11 +732,8 @@ protected:
 		for (const member_type &member : info.member_list)
 		{
 			code += '\t';
-			write_type(code, member.type); // GLSL does not allow interpolation attributes on struct members
-			code += ' ';
-			code += escape_name(member.name);
-			if (member.type.is_array())
-				code += '[' + std::to_string(member.type.array_length) + ']';
+			// GLSL does not allow interpolation attributes on struct members
+			write_declaration(code, member.type, escape_name(member.name));
 			code += ";\n";
 		}
 
@@ -777,19 +742,23 @@ protected:
 
 		code += "};\n";
 
-		return res;
-	}
-	id   define_texture(const location &, texture &info) override
-	{
-		const id res = info.id = make_id();
-
-		_module.textures.push_back(info);
+		_struct_types.push_back(std::move(definition));
 
 		return res;
 	}
-	id   define_sampler(const location &loc, const texture &, sampler &info) override
+
+	id   define_texture(const location &, effect::texture &&info) override
 	{
-		const id res = info.id = create_block();
+		const id res = create_id();
+
+		_module.textures.push_back(std::move(info));
+		_texture_ids.push_back(res);
+
+		return res;
+	}
+	id   define_sampler(const location &loc, const effect::texture &, effect::sampler &&info) override
+	{
+		const id res = create_block();
 		define_name<naming::unique>(res, info.unique_name);
 
 		std::string &code = _blocks.at(res);
@@ -801,16 +770,17 @@ protected:
 
 		code += "layout(binding = " + std::to_string(default_binding);
 		code += ") uniform ";
-		write_type(code, info.type);
-		code += ' ' + id_to_name(res) + ";\n";
+		write_declaration(code, info.type, id_to_name(res));
+		code += ";\n";
 
-		_module.samplers.push_back(info);
+		_module.samplers.push_back(std::move(info));
+		_sampler_ids.push_back(res);
 
 		return res;
 	}
-	id   define_storage(const location &loc, const texture &tex_info, storage &info) override
+	id   define_storage(const location &loc, const effect::texture &tex_info, effect::storage &&info) override
 	{
-		const id res = info.id = create_block();
+		const id res = create_block();
 		define_name<naming::unique>(res, info.unique_name);
 
 		std::string &code = _blocks.at(res);
@@ -823,16 +793,17 @@ protected:
 		code += "layout(binding = " + std::to_string(default_binding) + ", ";
 		write_texture_format(code, tex_info.format);
 		code += ") uniform ";
-		write_type(code, info.type);
-		code += ' ' + id_to_name(res) + ";\n";
+		write_declaration(code, info.type, id_to_name(res));
+		code += ";\n";
 
-		_module.storages.push_back(info);
+		_module.storages.push_back(std::move(info));
+		_storage_ids.push_back(res);
 
 		return res;
 	}
-	id   define_uniform(const location &loc, uniform &info) override
+	id   define_uniform(const location &loc, effect::uniform &&info) override
 	{
-		const id res = make_id();
+		const id res = create_id();
 		define_name<naming::unique>(res, info.unique_name);
 
 		if (_uniforms_to_spec_constants && info.has_initializer_value)
@@ -848,13 +819,13 @@ protected:
 			assert(!info.type.has(type::q_static) && !info.type.has(type::q_const));
 
 			code += "const ";
-			write_type(code, info.type);
-			code += ' ' + id_to_name(res) + " = ";
+			write_declaration(code, info.type, id_to_name(res));
+			code += " = ";
 			if (!info.type.is_scalar())
 				write_type<false, false>(code, info.type);
 			code += "(SPEC_CONSTANT_" + info.unique_name + ");\n";
 
-			_module.spec_constants.push_back(info);
+			_module.spec_constants.push_back(std::move(info));
 		}
 		else
 		{
@@ -866,7 +837,7 @@ protected:
 			//    according to rules (1), (2), and (3), and rounded up to the base alignment of a four-component vector.
 			// 7. If the member is a row-major matrix with C columns and R rows, the matrix is stored identically to an array of R row vectors with C components each, according to rule (4).
 			// 8. If the member is an array of S row-major matrices with C columns and R rows, the matrix is stored identically to a row of S*R row vectors with C components each, according to rule (4).
-			const unsigned int components = info.type.rows == 1 ? info.type.cols : info.type.rows;
+			const uint32_t components = info.type.rows == 1 ? info.type.cols : info.type.rows;
 			uint32_t alignment = (components == 3 ? 4 /* (3) */ : components /* (2) */) * 4 /* (1) */;
 			info.size = components * 4;
 
@@ -890,19 +861,15 @@ protected:
 
 			_ubo_block += '\t';
 			// Note: All matrices are floating-point, even if the uniform type says different!!
-			write_type(_ubo_block, info.type);
-			_ubo_block += ' ' + id_to_name(res);
-
-			if (info.type.is_array())
-				_ubo_block += '[' + std::to_string(info.type.array_length) + ']';
-
+			write_declaration(_ubo_block, info.type, id_to_name(res));
 			_ubo_block += ";\n";
 
-			_module.uniforms.push_back(info);
+			_module.uniforms.push_back(std::move(info));
 		}
 
 		return res;
 	}
+
 	id   define_variable(const location &loc, const type &type, std::string name, bool global, id initializer_value) override
 	{
 		// Constant variables with a constant initializer can just point to the initializer SSA variable, since they cannot be modified anyway, thus saving an unnecessary assignment
@@ -913,7 +880,7 @@ protected:
 				}) != _constant_lookup.end())
 			return initializer_value;
 
-		const id res = make_id();
+		const id res = create_id();
 
 		// GLSL does not allow local sampler variables, so try to remap those
 		if (!global && type.is_sampler())
@@ -931,11 +898,7 @@ protected:
 
 		if (!global)
 			code += '\t';
-
-		write_type(code, type);
-		code += ' ' + id_to_name(res);
-		if (type.is_array())
-			code += '[' + std::to_string(type.array_length) + ']';
+		write_declaration(code, type, id_to_name(res));
 
 		if (initializer_value != 0)
 			code += " = " + id_to_name(initializer_value);
@@ -944,9 +907,11 @@ protected:
 
 		return res;
 	}
-	id   define_function(const location &loc, function &info) override
+	id   define_function(const location &loc, std::unique_ptr<function> definition) override
 	{
-		const id res = info.id = make_id();
+		function &info = *definition;
+
+		const id res = info.id = create_id();
 
 		// Name is used in other places like the entry point defines, so escape it here
 		info.unique_name = escape_name(info.unique_name);
@@ -958,20 +923,21 @@ protected:
 		else
 			define_name<naming::reserved>(res, "main");
 
-		assert(_current_block == 0 && (_current_function_declaration.empty() || is_entry_point));
-		std::string &code = _current_function_declaration;
+		// Function declaration is stored in the block with the ID of the function, the function body is appended to it in 'leave_function'
+		std::string &code = _blocks[res];
 
 		write_location(code, loc);
 
-		write_type(code, info.return_type);
-		code += ' ' + id_to_name(res) + '(';
+		write_declaration(code, info.return_type, id_to_name(res));
+		code += '(';
 
 		assert(info.parameter_list.empty() || !is_entry_point);
 
 		for (size_t i = 0; i < info.parameter_list.size(); ++i)
 		{
 			member_type &param = info.parameter_list[i];
-			param.id = make_id();
+
+			param.id = create_id();
 			define_name<naming::unique>(param.id, param.name);
 
 			if (i != 0)
@@ -982,32 +948,18 @@ protected:
 
 			code += '\t';
 			// GLSL does not allow interpolation attributes on function parameters
-			write_type<true>(code, param.type);
-			code += ' ' + id_to_name(param.id);
-			if (param.type.is_array())
-				code += '[' + std::to_string(param.type.array_length) + ']';
+			write_declaration<true>(code, param.type, id_to_name(param.id));
 		}
 
 		code += ")\n";
 
-		_functions.push_back(std::make_unique<function>(info));
-		_current_function = _functions.back().get();
+		_functions.push_back(std::move(definition));
 
 		return res;
 	}
 
 	void define_entry_point(function &func) override
 	{
-		assert(!func.unique_name.empty() && func.unique_name[0] == 'F');
-		func.unique_name[0] = 'E';
-
-		// Modify entry point name so each thread configuration is made separate
-		if (func.type == shader_type::compute)
-			func.unique_name +=
-				'_' + std::to_string(func.num_threads[0]) +
-				'_' + std::to_string(func.num_threads[1]) +
-				'_' + std::to_string(func.num_threads[2]);
-
 		if (std::find_if(_module.entry_points.begin(), _module.entry_points.end(),
 				[&func](const std::pair<std::string, shader_type> &entry_point) {
 					return entry_point.first == func.unique_name;
@@ -1016,15 +968,9 @@ protected:
 
 		_module.entry_points.emplace_back(func.unique_name, func.type);
 
-		assert(_current_function_declaration.empty());
-		if (func.type == shader_type::compute)
-			_current_function_declaration +=
-				"layout(local_size_x = " + std::to_string(func.num_threads[0]) +
-			         ", local_size_y = " + std::to_string(func.num_threads[1]) +
-			         ", local_size_z = " + std::to_string(func.num_threads[2]) + ") in;\n";
-
 		// Generate the glue entry point function
-		function entry_point = func;
+		std::unique_ptr<function> definition = std::make_unique<function>(func);
+		function &entry_point = *definition;
 		entry_point.referenced_functions.push_back(func.id);
 
 		// Change function signature to 'void main()'
@@ -1032,377 +978,155 @@ protected:
 		entry_point.return_semantic.clear();
 		entry_point.parameter_list.clear();
 
-		std::unordered_map<std::string, std::string> semantic_to_varying_variable;
+		define_function({}, std::move(definition));
 
-		const auto create_varying_variable = [this, stype = func.type, &semantic_to_varying_variable](type type, unsigned int extra_qualifiers, const std::string &name, const std::string &semantic) {
-			// Skip built in variables
-			if (!semantic_to_builtin(std::string(), semantic, stype).empty())
-				return;
+		std::string code, declarations;
 
-			// Do not create multiple input/output variables for duplicate semantic usage (since every input/output location may only be defined once in GLSL)
-			if ((extra_qualifiers & type::q_in) != 0 &&
-				!semantic_to_varying_variable.emplace(semantic, name).second)
-				return;
-
-			type.qualifiers |= extra_qualifiers;
-			assert((type.has(type::q_in) || type.has(type::q_out)) && !type.has(type::q_inout));
-
-			// OpenGL does not allow varying of type boolean
-			if (type.is_boolean())
-				type.base = type::t_float;
-
-			// Interpolation qualifiers are only allowed on vertex shader outputs and pixel shader inputs
-			if ((stype == shader_type::vertex && type.has(type::q_in)) || (stype == shader_type::pixel && type.has(type::q_out)))
-				type.qualifiers &= ~(type::q_linear | type::q_noperspective | type::q_centroid | type::q_nointerpolation);
-
-			for (unsigned int a = 0; a < std::max(1u, type.array_length); ++a)
-			{
-				// Array elements are declared as separate variables, so look up the location for the semantic index of each element individually
-				const uint32_t location = semantic_to_location(semantic, a, stype == shader_type::pixel && type.has(type::q_out), type);
-
-				_current_function_declaration += "layout(location = " + std::to_string(location) + ") ";
-				write_type<false, false, true>(_current_function_declaration, type);
-				_current_function_declaration += ' ';
-				_current_function_declaration += escape_name(type.is_array() ? name + '_' + std::to_string(a) : name);
-				_current_function_declaration += ";\n";
-			}
-		};
-
-		// Translate return value to output variable
-		if (func.return_type.is_struct())
+		if (func.type == shader_type::compute)
 		{
-			const struct_type &definition = get_struct(func.return_type.struct_definition);
-
-			for (const member_type &member : definition.member_list)
-				create_varying_variable(member.type, type::q_out, "_return_" + member.name, member.semantic);
-		}
-		else if (!func.return_type.is_void())
-		{
-			create_varying_variable(func.return_type, type::q_out, "_return", func.return_semantic);
+			declarations =
+				"layout(local_size_x = " + std::to_string(func.num_threads[0]) +
+			         ", local_size_y = " + std::to_string(func.num_threads[1]) +
+			         ", local_size_z = " + std::to_string(func.num_threads[2]) + ") in;\n";
 		}
 
-		// Translate function parameters to input/output variables
-		for (const member_type &param : func.parameter_list)
-		{
-			type param_type = param.type;
-			param_type.qualifiers &= ~type::q_inout;
+		std::unordered_set<std::string> varying_variables;
 
-			// Create separate input/output variables for "inout" parameters (since "inout" is not valid on those in GLSL)
-			if (param.type.has(type::q_in))
+		// Creates input or output variables for a value and copies the value from or to them
+		// Like in HLSL, every semantic index refers to a single register holding a scalar or vector, so structures are flattened into separate variables for each member, arrays into separate variables for each element and matrices into separate variables for each column
+		const auto create_varying_variables = [this, &code, &declarations, &varying_variables, stype = func.type](const std::string &value, const type &value_type, const std::string &semantic, bool in) {
+			for (unsigned int a = 0, array_length = value_type.is_struct() ? std::max(1u, value_type.array_length) : 1u; a < array_length; a++)
 			{
-				// Flatten structure parameters
-				if (param_type.is_struct())
+				for (unsigned int m = 0, member_count = value_type.is_struct() ? static_cast<unsigned int>(value_type.base_definition.struct_type->member_list.size()) : 1u; m < member_count; m++)
 				{
-					const struct_type &definition = get_struct(param_type.struct_definition);
-
-					for (unsigned int a = 0, array_length = std::max(1u, param_type.array_length); a < array_length; a++)
+					std::string member_value = value;
+					type member_value_type = value_type;
+					std::string member_semantic = semantic;
+					if (value_type.is_struct())
 					{
-						for (const member_type &member : definition.member_list)
-							create_varying_variable(member.type, param_type.qualifiers | type::q_in, "_in_" + id_to_name(param.id) + '_' + std::to_string(a) + '_' + member.name, member.semantic);
+						const member_type &member = value_type.base_definition.struct_type->member_list[m];
+
+						if (value_type.is_array())
+							member_value += '[' + std::to_string(a) + ']';
+						member_value += '.' + escape_name(member.name);
+						member_value_type = member.type;
+						member_value_type.qualifiers |= value_type.qualifiers;
+						// Elements of an array of structures all use the same member semantics (like in HLSL)
+						member_semantic = member.semantic;
 					}
-				}
-				else
-				{
-					create_varying_variable(param_type, type::q_in, "_in_" + id_to_name(param.id), param.semantic);
-				}
-			}
 
-			if (param.type.has(type::q_out))
-			{
-				if (param_type.is_struct())
-				{
-					const struct_type &definition = get_struct(param_type.struct_definition);
+					std::string builtin;
+					write_declaration_semantic(builtin, std::string(), member_semantic, stype);
 
-					for (unsigned int a = 0, array_length = std::max(1u, param_type.array_length); a < array_length; a++)
+					type register_type = member_value_type;
+					register_type.qualifiers = (register_type.qualifiers & ~type::q_inout) | (in ? type::q_in : type::q_out);
+
+					// Interpolation qualifiers are only allowed on vertex shader outputs and pixel shader inputs
+					if ((stype == shader_type::vertex && in) || (stype == shader_type::pixel && !in))
+						register_type.qualifiers &= ~(type::q_linear | type::q_noperspective | type::q_centroid | type::q_nointerpolation);
+
+					// Built-in variables are copied as a whole, while every array element and every column of a matrix occupies a separate register otherwise
+					unsigned int element_count = 1;
+					unsigned int register_count = 1;
+					if (builtin.empty())
 					{
-						for (const member_type &member : definition.member_list)
-							create_varying_variable(member.type, param_type.qualifiers | type::q_out, "_out_" + id_to_name(param.id) + '_' + std::to_string(a) + '_' + member.name, member.semantic);
+						element_count = std::max(1u, register_type.array_length);
+						register_count = register_type.cols;
+						register_type.array_length = 0;
+						register_type.cols = 1;
+
+						// OpenGL does not allow varying of type boolean
+						if (register_type.is_boolean())
+							register_type.base = type::t_float;
 					}
-				}
-				else
-				{
-					create_varying_variable(param_type, type::q_out, "_out_" + id_to_name(param.id), param.semantic);
-				}
-			}
-		}
 
-		define_function({}, entry_point);
-		enter_block(create_block());
+					// Extract the semantic index from the semantic name (e.g. 2 for "TEXCOORD2")
+					const size_t digit_index = member_semantic.find_last_not_of("0123456789") + 1;
+					const std::string semantic_base = member_semantic.substr(0, digit_index);
+					uint32_t semantic_digit = 0;
+					std::from_chars(member_semantic.c_str() + digit_index, member_semantic.c_str() + member_semantic.size(), semantic_digit);
 
-		std::string &code = _blocks.at(_current_block);
-
-		// Handle input parameters
-		for (const member_type &param : func.parameter_list)
-		{
-			if (param.type.has(type::q_in))
-			{
-				const std::string param_name = id_to_name(param.id);
-
-				// Create local array element variables
-				for (unsigned int a = 0, array_length = std::max(1u, param.type.array_length); a < array_length; a++)
-				{
-					if (param.type.is_struct())
+					for (unsigned int e = 0; e < element_count; e++)
 					{
-						// Build struct from separate member input variables
-						code += '\t';
-						write_type<false, true>(code, param.type);
-						code += ' ';
-						code += escape_name(param.type.is_array() ? "_in_" + param_name + '_' + std::to_string(a) : "_in_" + param_name);
-						code += " = ";
-						write_type<false, false>(code, param.type);
-						code += '(';
-
-						const struct_type &struct_definition = get_struct(param.type.struct_definition);
-
-						for (size_t i = 0; i < struct_definition.member_list.size(); ++i)
+						for (unsigned int r = 0; r < register_count; r++)
 						{
-							const member_type &member = struct_definition.member_list[i];
+							std::string variable = builtin;
 
-							if (i != 0)
-								code += ", ";
-
-							std::string in_param_name;
+							if (builtin.empty())
 							{
-								if (const auto it = semantic_to_varying_variable.find(member.semantic);
-									it != semantic_to_varying_variable.end())
-									in_param_name = it->second;
-								else
-									in_param_name = "_in_" + param_name + '_' + std::to_string(a) + '_' + member.name;
-							}
+								// The registers of array elements and matrix columns use consecutive semantic indices (e.g. "TEXCOORD2" and "TEXCOORD3" for an array of two with semantic "TEXCOORD2")
+								const uint32_t semantic_index = semantic_digit + e * register_count + r;
+								const std::string register_semantic = semantic_base + std::to_string(semantic_index);
 
-							if (member.type.is_array())
-							{
-								write_type<false, false>(code, member.type);
-								code += "[](";
+								variable = escape_name((in ? "_in_" : "_out_") + register_semantic);
 
-								for (unsigned int b = 0; b < member.type.array_length; b++)
+								// Only create a single variable per semantic index, so that duplicate semantic usage refers to the same register (including "TEXCOORD" and "TEXCOORD0")
+								if (varying_variables.insert(variable).second)
 								{
-									if (b != 0)
-										code += ", ";
+									uint32_t location = 0;
 
-									// OpenGL does not allow varying of type boolean, so need to cast here
-									if (member.type.is_boolean())
+									if ((stype == shader_type::pixel && !in) && (semantic_base == "COLOR" || semantic_base == "SV_TARGET"))
 									{
-										write_type<false, false>(code, member.type);
-										code += '(';
+										location = semantic_index;
+									}
+									else if (const auto location_it = _semantic_to_location.find(register_semantic);
+										location_it != _semantic_to_location.end())
+									{
+										location = location_it->second;
+									}
+									else
+									{
+										// Every location in use has exactly one entry, so the number of entries is the next free location
+										location = static_cast<uint32_t>(_semantic_to_location.size());
+										_semantic_to_location.emplace(register_semantic, location);
 									}
 
-									code += escape_name(in_param_name + '_' + std::to_string(b));
-
-									if (member.type.is_boolean())
-										code += ')';
+									declarations += "layout(location = " + std::to_string(location) + ") ";
+									write_type<false, false, true>(declarations, register_type);
+									declarations += ' ' + variable + ";\n";
 								}
-
-								code += ')';
 							}
-							else
+
+							// Need to cast between boolean values and the floating-point varying
+							type cast_type = member_value_type;
+							cast_type.array_length = 0;
+							if (register_count > 1)
+								cast_type.rows = cast_type.cols = 1;
+							const bool cast = cast_type.base != register_type.base;
+							if (!in)
+								cast_type.base = register_type.base;
+
+							// Copy a matrix column component by component, since GLSL has no matrix swizzles
+							for (unsigned int row = 0; row < (register_count > 1 ? register_type.rows : 1u); row++)
 							{
-								if (member.type.is_boolean())
+								std::string element_value = member_value;
+								std::string register_value = variable;
+								if (member_value_type.array_length != register_type.array_length)
+									element_value += '[' + std::to_string(e) + ']';
+								if (register_count > 1)
 								{
-									write_type<false, false>(code, member.type);
-									code += '(';
-								}
-
-								code += semantic_to_builtin(std::move(in_param_name), member.semantic, func.type);
-
-								if (member.type.is_boolean())
-									code += ')';
-							}
-						}
-
-						code += ");\n";
-					}
-					else
-					if (const auto it = semantic_to_varying_variable.find(param.semantic);
-						it != semantic_to_varying_variable.end() &&
-						it->second != "_in_" + id_to_name(param.id))
-					{
-						// Create local variables for duplicated semantics (since no input/output variable is created for those, see 'create_varying_variable')
-						code += '\t';
-						write_type<false, true>(code, param.type);
-						code += ' ';
-						code += escape_name(param.type.is_array() ? "_in_" + id_to_name(param.id) + '_' + std::to_string(a) : "_in_" + id_to_name(param.id));
-						code += " = ";
-
-						if (param.type.is_boolean())
-						{
-							write_type<false, false>(code, param.type);
-							code += '(';
-						}
-
-						code += escape_name(param.type.is_array() ? it->second + '_' + std::to_string(a) : it->second);
-
-						if (param.type.is_boolean())
-							code += ')';
-
-						code += ";\n";
-					}
-				}
-			}
-
-			// Create local parameter variables which are used as arguments in the entry point function call below
-			code += '\t';
-			write_type<false, true>(code, param.type);
-			code += ' ';
-			code += id_to_name(param.id);
-			if (param.type.is_array())
-				code += '[' + std::to_string(param.type.array_length) + ']';
-
-			// Initialize those local variables with the input value if existing
-			// Parameters with only an "out" qualifier are written to by the entry point function, so do not need to be initialized
-			if (param.type.has(type::q_in))
-			{
-				code += " = ";
-
-				// Build array from separate array element variables
-				if (param.type.is_array())
-				{
-					write_type<false, false>(code, param.type);
-					code += "[](";
-
-					for (unsigned int a = 0; a < param.type.array_length; ++a)
-					{
-						if (a != 0)
-							code += ", ";
-
-						// OpenGL does not allow varying of type boolean, so need to cast here
-						if (param.type.is_boolean())
-						{
-							write_type<false, false>(code, param.type);
-							code += '(';
-						}
-
-						code += escape_name("_in_" + id_to_name(param.id) + '_' + std::to_string(a));
-
-						if (param.type.is_boolean())
-							code += ')';
-					}
-
-					code += ')';
-				}
-				else
-				{
-					if (param.type.is_boolean())
-					{
-						write_type<false, false>(code, param.type);
-						code += '(';
-					}
-
-					code += semantic_to_builtin("_in_" + id_to_name(param.id), param.semantic, func.type);
-
-					if (param.type.is_boolean())
-						code += ')';
-				}
-			}
-
-			code += ";\n";
-		}
-
-		code += '\t';
-		// Structs cannot be output variables, so have to write to a temporary first and then output each member separately
-		if (func.return_type.is_struct())
-		{
-			write_type(code, func.return_type);
-			code += " _return = ";
-		}
-		// All other output types can write to the output variable directly
-		else if (!func.return_type.is_void())
-		{
-			code += semantic_to_builtin("_return", func.return_semantic, func.type);
-			code += " = ";
-
-			// OpenGL does not allow varying of type boolean, so need to cast here
-			if (func.return_type.is_boolean())
-			{
-				type varying_type = func.return_type;
-				varying_type.base = type::t_float;
-				write_type<false, false>(code, varying_type);
-				code += '(';
-			}
-		}
-
-		// Call the function this entry point refers to
-		code += id_to_name(func.id) + '(';
-		for (size_t i = 0; i < func.parameter_list.size(); ++i)
-		{
-			if (i != 0)
-				code += ", ";
-			code += id_to_name(func.parameter_list[i].id);
-		}
-		code += ')';
-
-		if (!func.return_type.is_struct() && func.return_type.is_boolean())
-			code += ')';
-
-		code += ";\n";
-
-		// Handle output parameters
-		for (const member_type &param : func.parameter_list)
-		{
-			if (param.type.has(type::q_out))
-			{
-				const std::string param_name = id_to_name(param.id);
-
-				if (param.type.is_struct())
-				{
-					const struct_type &definition = get_struct(param.type.struct_definition);
-
-					// Split out struct fields into separate output variables again
-					for (unsigned int a = 0, array_length = std::max(1u, param.type.array_length); a < array_length; a++)
-					{
-						for (const member_type &member : definition.member_list)
-						{
-							if (member.type.is_array())
-							{
-								for (unsigned int b = 0; b < member.type.array_length; b++)
-								{
-									code += '\t';
-									code += escape_name("_out_" + param_name + '_' + std::to_string(a) + '_' + member.name + '_' + std::to_string(b));
-									code += " = ";
-
-									// OpenGL does not allow varying of type boolean, so need to cast here
-									if (member.type.is_boolean())
+									// Matrices with a single row are vectors in GLSL, so only need the column index
+									if (register_type.rows > 1)
 									{
-										type varying_type = member.type;
-										varying_type.base = type::t_float;
-										write_type<false, false>(code, varying_type);
-										code += '(';
+										element_value += '[' + std::to_string(row) + ']';
+										register_value += '[' + std::to_string(row) + ']';
 									}
-
-									code += param_name;
-									if (param.type.is_array())
-										code += '[' + std::to_string(a) + ']';
-									code += '.';
-									code += escape_name(member.name);
-									code += '[' + std::to_string(b) + ']';
-
-									if (member.type.is_boolean())
-										code += ')';
-
-									code += ";\n";
+									element_value += '[' + std::to_string(r) + ']';
 								}
-							}
-							else
-							{
+
 								code += '\t';
-								code += semantic_to_builtin("_out_" + param_name + '_' + std::to_string(a) + '_' + member.name, member.semantic, func.type);
+								code += in ? element_value : register_value;
 								code += " = ";
 
-								if (member.type.is_boolean())
+								if (cast)
 								{
-									type varying_type = member.type;
-									varying_type.base = type::t_float;
-									write_type<false, false>(code, varying_type);
+									write_type<false, false>(code, cast_type);
 									code += '(';
 								}
 
-								code += param_name;
-								if (param.type.is_array())
-									code += '[' + std::to_string(a) + ']';
-								code += '.';
-								code += escape_name(member.name);
+								code += in ? register_value : element_value;
 
-								if (member.type.is_boolean())
+								if (cast)
 									code += ')';
 
 								code += ";\n";
@@ -1410,95 +1134,66 @@ protected:
 						}
 					}
 				}
-				else if (param.type.is_array())
-				{
-					// Split up array output into individual array elements again
-					for (unsigned int a = 0; a < param.type.array_length; a++)
-					{
-						code += '\t';
-						code += escape_name("_out_" + param_name + '_' + std::to_string(a));
-						code += " = ";
-
-						// OpenGL does not allow varying of type boolean, so need to cast here
-						if (param.type.is_boolean())
-						{
-							type varying_type = param.type;
-							varying_type.base = type::t_float;
-							write_type<false, false>(code, varying_type);
-							code += '(';
-						}
-
-						code += param_name;
-						code += '[' + std::to_string(a) + ']';
-
-						if (param.type.is_boolean())
-							code += ')';
-
-						code += ";\n";
-					}
-				}
-				else
-				{
-					code += '\t';
-					code += semantic_to_builtin("_out_" + param_name, param.semantic, func.type);
-					code += " = ";
-
-					if (param.type.is_boolean())
-					{
-						type varying_type = param.type;
-						varying_type.base = type::t_float;
-						write_type<false, false>(code, varying_type);
-						code += '(';
-					}
-
-					code += param_name;
-
-					if (param.type.is_boolean())
-						code += ')';
-
-					code += ";\n";
-				}
 			}
+		};
+
+		// Create local parameter variables which are used as arguments in the entry point function call below
+		for (size_t i = 0; i < func.parameter_list.size(); ++i)
+		{
+			const std::string param_name = id_to_name(func.parameter_list[i].id);
+
+			code += '\t';
+			write_declaration(code, func.parameter_list[i].type, param_name);
+			code += ";\n";
+
+			if (!func.parameter_list[i].type.has(type::q_in))
+				continue;
+			create_varying_variables(param_name, func.parameter_list[i].type, func.parameter_list[i].semantic, true);
 		}
 
-		// Handle return struct output variables
-		if (func.return_type.is_struct())
+		code += '\t';
+		if (!func.return_type.is_void())
 		{
-			const struct_type &struct_definition = get_struct(func.return_type.struct_definition);
+			write_declaration(code, func.return_type, "_ret");
+			code += " = ";
+		}
 
-			for (const member_type &member : struct_definition.member_list)
-			{
-				// Split up array members into individual array elements again
-				for (unsigned int b = 0, array_length = std::max(1u, member.type.array_length); b < array_length; b++)
-				{
-					code += '\t';
-					code += semantic_to_builtin(member.type.is_array() ? "_return_" + member.name + '_' + std::to_string(b) : "_return_" + member.name, member.semantic, func.type);
-					code += " = ";
+		// Call the function this entry point refers to
+		code += id_to_name(func.id) + '(';
+		for (size_t i = 0; i < func.parameter_list.size(); ++i)
+		{
+			const std::string param_name = id_to_name(func.parameter_list[i].id);
 
-					// OpenGL does not allow varying of type boolean, so need to cast here
-					if (member.type.is_boolean())
-					{
-						type varying_type = member.type;
-						varying_type.base = type::t_float;
-						write_type<false, false>(code, varying_type);
-						code += '(';
-					}
+			if (i != 0)
+				code += ", ";
+			code += param_name;
+		}
+		code += ");\n";
 
-					code += "_return." + escape_name(member.name);
-					if (member.type.is_array())
-						code += '[' + std::to_string(b) + ']';
+		// Write output parameters and return value to the output variables
+		for (size_t i = 0; i < func.parameter_list.size(); ++i)
+		{
+			const std::string param_name = id_to_name(func.parameter_list[i].id);
 
-					if (member.type.is_boolean())
-						code += ')';
+			if (!func.parameter_list[i].type.has(type::q_out))
+				continue;
+			create_varying_variables(param_name, func.parameter_list[i].type, func.parameter_list[i].semantic, false);
+		}
 
-					code += ";\n";
-				}
-			}
+		if (!func.return_type.is_void())
+		{
+			create_varying_variables("_ret", func.return_type, func.return_semantic, false);
 		}
 
 		// Add code to flip the output vertically
 		if (_flip_vert_y && func.type == shader_type::vertex)
 			code += "\tgl_Position.y = -gl_Position.y;\n";
+
+		enter_function(&entry_point);
+		enter_block(create_block());
+
+		_blocks.at(_current_block) = std::move(code);
+		_blocks.at(entry_point.id).insert(0, declarations);
 
 		leave_block_and_return(0);
 		leave_function();
@@ -1511,7 +1206,7 @@ protected:
 		else if (exp.chain.empty() && !force_new_id) // Can refer to values without access chain directly
 			return exp.base;
 
-		const id res = make_id();
+		const id res = create_id();
 
 		std::string type, expr_code = id_to_name(exp.base);
 
@@ -1528,9 +1223,9 @@ protected:
 					const std::string component_code = std::move(expr_code);
 
 					expr_code = type + '(';
-					for (unsigned int i = 0; i < op.to.components(); ++i)
+					for (unsigned int c = 0; c < op.to.components(); ++c)
 					{
-						if (i != 0)
+						if (c != 0)
 							expr_code += ", ";
 						expr_code += component_code;
 					}
@@ -1543,7 +1238,7 @@ protected:
 				break;
 			case expression::operation::op_member:
 				expr_code += '.';
-				expr_code += escape_name(get_struct(op.from.struct_definition).member_list[op.index].name);
+				expr_code += escape_name(op.from.base_definition.struct_type->member_list[op.index].name);
 				break;
 			case expression::operation::op_dynamic_index:
 				// Ignore index into 1xN matrices, since they were translated to a vector type
@@ -1623,10 +1318,7 @@ protected:
 			std::string &code = _blocks.at(_current_block);
 
 			code += '\t';
-			write_type(code, exp.type);
-			code += ' ' + id_to_name(res);
-			if (exp.type.is_array())
-				code += '[' + std::to_string(exp.type.array_length) + ']';
+			write_declaration(code, exp.type, id_to_name(res));
 
 			code += " = " + expr_code + ";\n";
 		}
@@ -1661,7 +1353,7 @@ protected:
 			{
 			case expression::operation::op_member:
 				code += '.';
-				code += escape_name(get_struct(op.from.struct_definition).member_list[op.index].name);
+				code += escape_name(op.from.base_definition.struct_type->member_list[op.index].name);
 				break;
 			case expression::operation::op_dynamic_index:
 				// Ignore index into 1xN matrices, since they were translated to a vector type
@@ -1705,14 +1397,14 @@ protected:
 					code.erase(target_offset);
 
 					// The value may be an inlined expression that reads from the matrix being written (e.g. "m._m00_m11 = m._m11_m00"), so evaluate it only once before writing any component
-					// GLSL matrices are always floating point, so also cast it to floating point here
+					// GLSL matrices are always floating-point, so also cast it to floating point here
 					type float_type = exp.type;
 					float_type.base = type::t_float;
 
-					const id temp = make_id();
+					const id temp = create_id();
 					code += '\t';
-					write_type<false, false>(code, float_type);
-					code += ' ' + id_to_name(temp) + " = ";
+					write_declaration(code, float_type, id_to_name(temp));
+					code += " = ";
 					write_type<false, false>(code, float_type);
 					code += '(' + id_to_name(value) + ");\n";
 
@@ -1746,7 +1438,7 @@ protected:
 
 	id   emit_constant(const type &data_type, const constant &data) override
 	{
-		const id res = make_id();
+		const id res = create_id();
 
 		if (data_type.is_array() || data_type.is_struct())
 		{
@@ -1792,19 +1484,27 @@ protected:
 		return res;
 	}
 
-	id   emit_unary_op(const location &loc, tokenid op, const type &res_type, id val) override
+	std::string &begin_statement(const location &loc, const type &res_type, id res)
 	{
-		const id res = make_id();
-
 		std::string &code = _blocks.at(_current_block);
 
 		write_location(code, loc);
 
 		code += '\t';
-		write_type(code, res_type);
-		code += ' ' + id_to_name(res);
+		if (!res_type.is_void())
+		{
+			write_declaration(code, res_type, id_to_name(res));
+			code += " = ";
+		}
 
-		code += " = ";
+		return code;
+	}
+
+	id   emit_unary_op(const location &loc, tokenid op, const type &res_type, id val) override
+	{
+		const id res = create_id();
+
+		std::string &code = begin_statement(loc, res_type, res);
 
 		switch (op)
 		{
@@ -1830,19 +1530,9 @@ protected:
 	}
 	id   emit_binary_op(const location &loc, tokenid op, const type &res_type, const type &exp_type, id lhs, id rhs) override
 	{
-		const id res = make_id();
+		const id res = create_id();
 
-		std::string &code = _blocks.at(_current_block);
-
-		write_location(code, loc);
-
-		code += '\t';
-		write_type(code, res_type);
-		code += ' ' + id_to_name(res);
-
-		code += " = ";
-
-		std::string intrinsic, operator_code;
+		std::string &code = begin_statement(loc, res_type, res), intrinsic, operator_code;
 
 		switch (op)
 		{
@@ -1875,11 +1565,11 @@ protected:
 				code += id_to_name(lhs) + " - matrixCompMult(" + id_to_name(rhs) + ", ";
 				write_type<false, false>(code, exp_type);
 				code += '(';
-				for (unsigned int i = 0; i < exp_type.rows; ++i)
+				for (unsigned int c = 0; c < exp_type.rows; ++c)
 				{
-					if (i != 0)
+					if (c != 0)
 						code += ", ";
-					code += "trunc(" + id_to_name(lhs) + '[' + to_digit(i) + "] / " + id_to_name(rhs) + '[' + to_digit(i) + "])";
+					code += "trunc(" + id_to_name(lhs) + '[' + to_digit(c) + "] / " + id_to_name(rhs) + '[' + to_digit(c) + "])";
 				}
 				code += "));\n";
 				return res;
@@ -1919,11 +1609,11 @@ protected:
 			{
 				write_type<false, false>(code, res_type);
 				code += '(';
-				for (unsigned int i = 0; i < exp_type.rows; ++i)
+				for (unsigned int c = 0; c < exp_type.rows; ++c)
 				{
-					if (i != 0)
+					if (c != 0)
 						code += ", ";
-					code += id_to_name(lhs) + '.' + "xyzw"[i] + ' ' + operator_code + ' ' + id_to_name(rhs) + '.' + "xyzw"[i];
+					code += id_to_name(lhs) + '.' + "xyzw"[c] + ' ' + operator_code + ' ' + id_to_name(rhs) + '.' + "xyzw"[c];
 				}
 				code += ");\n";
 				return res;
@@ -1983,30 +1673,20 @@ protected:
 		if (op != tokenid::question)
 			return assert(false), 0; // Should never happen, since this is the only ternary operator currently supported
 
-		const id res = make_id();
+		const id res = create_id();
 
-		std::string &code = _blocks.at(_current_block);
-
-		write_location(code, loc);
-
-		code += '\t';
-		write_type(code, res_type);
-		code += ' ' + id_to_name(res);
-		if (res_type.is_array())
-			code += '[' + std::to_string(res_type.array_length) + ']';
-
-		code += " = ";
+		std::string &code = begin_statement(loc, res_type, res);
 
 		// GLSL requires the conditional expression to be a scalar boolean
 		if (res_type.is_vector())
 		{
 			write_type<false, false>(code, res_type);
 			code += '(';
-			for (unsigned int i = 0; i < res_type.rows; ++i)
+			for (unsigned int c = 0; c < res_type.rows; ++c)
 			{
-				if (i != 0)
+				if (c != 0)
 					code += ", ";
-				code += id_to_name(condition) + '.' + "xyzw"[i] + " ? " + id_to_name(true_value) + '.' + "xyzw"[i] + " : " + id_to_name(false_value) + '.' + "xyzw"[i];
+				code += id_to_name(condition) + '.' + "xyzw"[c] + " ? " + id_to_name(true_value) + '.' + "xyzw"[c] + " : " + id_to_name(false_value) + '.' + "xyzw"[c];
 			}
 			code += ");\n";
 		}
@@ -2024,22 +1704,9 @@ protected:
 			assert(arg.chain.empty() && arg.base != 0);
 #endif
 
-		const id res = make_id();
+		const id res = create_id();
 
-		std::string &code = _blocks.at(_current_block);
-
-		write_location(code, loc);
-
-		code += '\t';
-		if (!res_type.is_void())
-		{
-			write_type(code, res_type);
-			code += ' ' + id_to_name(res);
-			if (res_type.is_array())
-				code += '[' + std::to_string(res_type.array_length) + ']';
-
-			code += " = ";
-		}
+		std::string &code = begin_statement(loc, res_type, res);
 
 		code += id_to_name(function) + '(';
 		for (size_t i = 0; i < args.size(); ++i)
@@ -2059,18 +1726,9 @@ protected:
 			assert(arg.chain.empty() && arg.base != 0);
 #endif
 
-		const id res = make_id();
+		const id res = create_id();
 
-		std::string &code = _blocks.at(_current_block);
-
-		write_location(code, loc);
-
-		code += '\t';
-		if (!res_type.is_void())
-		{
-			write_type(code, res_type);
-			code += ' ' + id_to_name(res) + " = ";
-		}
+		std::string &code = begin_statement(loc, res_type, res);
 
 		enum
 		{
@@ -2097,19 +1755,9 @@ protected:
 			assert((arg.type.is_scalar() || res_type.is_array() || res_type.is_struct()) && arg.chain.empty() && arg.base != 0);
 #endif
 
-		const id res = make_id();
+		const id res = create_id();
 
-		std::string &code = _blocks.at(_current_block);
-
-		write_location(code, loc);
-
-		code += '\t';
-		write_type(code, res_type);
-		code += ' ' + id_to_name(res);
-		if (res_type.is_array())
-			code += '[' + std::to_string(res_type.array_length) + ']';
-
-		code += " = ";
+		std::string &code = begin_statement(loc, res_type, res);
 
 		write_type<false, false>(code, res_type);
 		if (res_type.is_array())
@@ -2185,13 +1833,13 @@ protected:
 		increase_indentation_level(true_statement_data);
 		increase_indentation_level(false_statement_data);
 
-		const id res = make_id();
+		const id res = create_id();
 
 		code += _blocks.at(condition_block);
 
 		code += '\t';
-		write_type(code, res_type);
-		code += ' ' + id_to_name(res) + ";\n";
+		write_declaration(code, res_type, id_to_name(res));
+		code += ";\n";
 
 		write_location(code, loc);
 
@@ -2401,7 +2049,7 @@ protected:
 
 	id   create_block() override
 	{
-		const id res = make_id();
+		const id res = create_id();
 
 		std::string &block = _blocks.emplace(res, std::string()).first->second;
 		// Reserve a decently big enough memory block to avoid frequent reallocations
@@ -2422,6 +2070,8 @@ protected:
 	}
 	id   leave_block_and_kill() override
 	{
+		assert(is_in_function());
+
 		if (!is_in_block())
 			return 0;
 
@@ -2446,6 +2096,8 @@ protected:
 	}
 	id   leave_block_and_return(id value) override
 	{
+		assert(is_in_function());
+
 		if (!is_in_block())
 			return 0;
 
@@ -2497,20 +2149,27 @@ protected:
 
 		return set_block(0);
 	}
+
+	void enter_function(function *info) override
+	{
+		assert(!is_in_function() && !is_in_block());
+
+		_current_function = info;
+	}
 	void leave_function() override
 	{
-		assert(_current_function != nullptr && _last_block != 0);
+		assert(is_in_function() && _last_block != 0);
 
-		_blocks.emplace(_current_function->id, _current_function_declaration + "{\n" + _blocks.at(_last_block) + "}\n");
+		_blocks.at(_current_function->id) += "{\n" + _blocks.at(_last_block) + "}\n";
 
 		_current_function = nullptr;
-		_current_function_declaration.clear();
 	}
 };
 
 #ifndef RESHADEFX_CODEGEN_GLSL_INLINE
-codegen *reshadefx::create_codegen_glsl(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types, bool flip_vert_y)
+void reshadefx::parser::set_codegen_glsl(bool vulkan_semantics, bool debug_info, bool uniforms_to_spec_constants, bool enable_16bit_types, bool flip_vert_y)
 {
-	return new codegen_glsl(vulkan_semantics, debug_info, uniforms_to_spec_constants, enable_16bit_types, flip_vert_y);
+	delete _codegen;
+	_codegen = new codegen_glsl(vulkan_semantics, debug_info, uniforms_to_spec_constants, enable_16bit_types, flip_vert_y);
 }
 #endif

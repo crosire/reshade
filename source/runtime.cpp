@@ -1771,22 +1771,23 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		else
 			shader_model = 51; // D3D12
 
-		if ((_renderer_id & 0xF0000) == 0)
-			codegen.reset(reshadefx::create_codegen_dxbc(shader_model, !_no_debug_info, _performance_mode, _performance_mode ? 3 : 1));
-		else if (_renderer_id < 0x20000)
-			codegen.reset(reshadefx::create_codegen_glsl(false, !_no_debug_info, _performance_mode, false, true));
-		else // Vulkan uses SPIR-V input
-			codegen.reset(reshadefx::create_codegen_spirv(true, !_no_debug_info, _performance_mode, false, false));
-
 		reshadefx::parser parser;
 
+		if ((_renderer_id & 0xF0000) == 0)
+			parser.set_codegen_dxbc(shader_model, !_no_debug_info, _performance_mode, _performance_mode ? 3 : 1);
+		else if (_renderer_id < 0x20000)
+			parser.set_codegen_glsl(false, !_no_debug_info, _performance_mode, false, true);
+		else // Vulkan uses SPIR-V input
+			parser.set_codegen_spirv(true, !_no_debug_info, _performance_mode, false, false);
+
 		// Compile the pre-processed source code (try the compile even if the preprocessor step failed to get additional error information)
-		compiled = parser.parse(std::move(source), codegen.get());
+		compiled = parser.parse(std::move(source));
 
 		// Append parser errors to the error list
 		errors  += parser.errors();
 
 		// Write result to effect module
+		codegen.reset(parser.output_release());
 		permutation.module = codegen->module();
 
 		if (compiled)
@@ -1850,7 +1851,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					!std::equal(
 						permutation.module.uniforms.begin(), permutation.module.uniforms.end(),
 						effect.permutations[0].module.uniforms.begin(), effect.permutations[0].module.uniforms.end(),
-						[](const reshadefx::uniform &lhs_variable, const reshadefx::uniform &rhs_variable) {
+						[](const reshadefx::effect::uniform &lhs_variable, const reshadefx::effect::uniform &rhs_variable) {
 							return lhs_variable.offset == rhs_variable.offset && lhs_variable.size == rhs_variable.size && lhs_variable.type == rhs_variable.type && lhs_variable.name == rhs_variable.name;
 						}))
 				{
@@ -1861,7 +1862,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					std::transform(
 						permutation.module.uniforms.begin(), permutation.module.uniforms.end(),
 						std::back_inserter(lhs_uniform_names),
-						[](const reshadefx::uniform &variable) { return variable.name; });
+						[](const reshadefx::effect::uniform &variable) { return variable.name; });
 					std::sort(lhs_uniform_names.begin(), lhs_uniform_names.end());
 
 					std::vector<std::string> rhs_uniform_names;
@@ -1869,7 +1870,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					std::transform(
 						effect.permutations[0].module.uniforms.begin(), effect.permutations[0].module.uniforms.end(),
 						std::back_inserter(rhs_uniform_names),
-						[](const reshadefx::uniform &variable) { return variable.name; });
+						[](const reshadefx::effect::uniform &variable) { return variable.name; });
 					std::sort(rhs_uniform_names.begin(), rhs_uniform_names.end());
 
 					std::vector<std::string> different_uniform_names;
@@ -1895,7 +1896,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 				if (!std::equal(
 						permutation.module.techniques.begin(), permutation.module.techniques.end(),
 						effect.permutations[0].module.techniques.begin(), effect.permutations[0].module.techniques.end(),
-						[](const reshadefx::technique &lhs_tech, const reshadefx::technique &rhs_tech) {
+						[](const reshadefx::effect::technique &lhs_tech, const reshadefx::effect::technique &rhs_tech) {
 							return lhs_tech.name == rhs_tech.name;
 						}))
 				{
@@ -1906,7 +1907,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					std::transform(
 						permutation.module.techniques.begin(), permutation.module.techniques.end(),
 						std::back_inserter(lhs_technique_names),
-						[](const reshadefx::technique &tech) { return tech.name; });
+						[](const reshadefx::effect::technique &tech) { return tech.name; });
 					std::sort(lhs_technique_names.begin(), lhs_technique_names.end());
 
 					std::vector<std::string> rhs_technique_names;
@@ -1914,7 +1915,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					std::transform(
 						effect.permutations[0].module.techniques.begin(), effect.permutations[0].module.techniques.end(),
 						std::back_inserter(rhs_technique_names),
-						[](const reshadefx::technique &tech) { return tech.name; });
+						[](const reshadefx::effect::technique &tech) { return tech.name; });
 					std::sort(rhs_technique_names.begin(), rhs_technique_names.end());
 
 					std::vector<std::string> different_technique_names;
@@ -1943,7 +1944,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 			{
 				std::string spec_constant_attributes;
 
-				for (reshadefx::uniform &spec_constant : permutation.module.spec_constants)
+				for (reshadefx::effect::uniform &spec_constant : permutation.module.spec_constants)
 				{
 					switch (spec_constant.type.base)
 					{
@@ -2066,7 +2067,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 
 				if (existing_texture->semantic == "COLOR" && api::format_bit_depth(_effect_permutations[permutation_index].color_format) != 8)
 				{
-					for (const reshadefx::sampler &sampler_info : permutation.module.samplers)
+					for (const reshadefx::effect::sampler &sampler_info : permutation.module.samplers)
 					{
 						if (sampler_info.srgb && sampler_info.texture_name == new_texture.unique_name)
 						{
@@ -2094,23 +2095,23 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 					existing_texture != _textures.end())
 				{
 					// Overwrite referenced texture in samplers with the pooled one
-					for (reshadefx::sampler &sampler_info : permutation.module.samplers)
+					for (reshadefx::effect::sampler &sampler_info : permutation.module.samplers)
 					{
 						if (new_texture.unique_name == sampler_info.texture_name)
 							sampler_info.texture_name = existing_texture->unique_name;
 					}
 
 					// Overwrite referenced texture in storages with the pooled one
-					for (reshadefx::storage &storage_info : permutation.module.storages)
+					for (reshadefx::effect::storage &storage_info : permutation.module.storages)
 					{
 						if (new_texture.unique_name == storage_info.texture_name)
 							storage_info.texture_name = existing_texture->unique_name;
 					}
 
 					// Overwrite referenced texture in render targets with the pooled one
-					for (reshadefx::technique &tech : permutation.module.techniques)
+					for (reshadefx::effect::technique &tech : permutation.module.techniques)
 					{
-						for (reshadefx::pass &pass : tech.passes)
+						for (reshadefx::effect::pass &pass : tech.passes)
 						{
 							std::replace(std::begin(pass.render_target_names), std::end(pass.render_target_names), new_texture.unique_name, existing_texture->unique_name);
 						}
@@ -2246,7 +2247,7 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 	// Build specialization constants
 	std::vector<uint32_t> spec_data;
 	std::vector<uint32_t> spec_constants;
-	for (const reshadefx::uniform &spec_constant : permutation.module.spec_constants)
+	for (const reshadefx::effect::uniform &spec_constant : permutation.module.spec_constants)
 	{
 		uint32_t id = static_cast<uint32_t>(spec_constants.size());
 		spec_data.push_back(spec_constant.initializer_value.as_uint[0]);
@@ -2293,17 +2294,17 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 	uav_range.visibility = api::shader_stage::vertex | api::shader_stage::pixel | api::shader_stage::compute;
 
 	size_t total_pass_count = 0;
-	for (const reshadefx::technique &tech : permutation.module.techniques)
+	for (const reshadefx::effect::technique &tech : permutation.module.techniques)
 	{
 		total_pass_count += tech.passes.size();
 
-		for (const reshadefx::pass &pass : tech.passes)
+		for (const reshadefx::effect::pass &pass : tech.passes)
 		{
-			for (const reshadefx::sampler_binding &binding : pass.sampler_bindings)
+			for (const reshadefx::effect::sampler_binding &binding : pass.sampler_bindings)
 				sampler_range.count = std::max(sampler_range.count, binding.entry_point_binding + 1);
-			for (const reshadefx::texture_binding &binding : pass.texture_bindings)
+			for (const reshadefx::effect::texture_binding &binding : pass.texture_bindings)
 				srv_range.count = std::max(srv_range.count, binding.entry_point_binding + 1);
-			for (const reshadefx::storage_binding &binding : pass.storage_bindings)
+			for (const reshadefx::effect::storage_binding &binding : pass.storage_bindings)
 				uav_range.count = std::max(uav_range.count, binding.entry_point_binding + 1);
 		}
 	}
@@ -2564,30 +2565,30 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				api::primitive_topology topology = static_cast<api::primitive_topology>(pass.topology);
 				subobjects.push_back({ api::pipeline_subobject_type::primitive_topology, 1, &topology });
 
-				const auto convert_blend_op = [](reshadefx::blend_op value) {
+				const auto convert_blend_op = [](reshadefx::effect::blend_op value) {
 					switch (value)
 					{
 					default:
-					case reshadefx::blend_op::add: return api::blend_op::add;
-					case reshadefx::blend_op::subtract: return api::blend_op::subtract;
-					case reshadefx::blend_op::reverse_subtract: return api::blend_op::reverse_subtract;
-					case reshadefx::blend_op::min: return api::blend_op::min;
-					case reshadefx::blend_op::max: return api::blend_op::max;
+					case reshadefx::effect::blend_op::add: return api::blend_op::add;
+					case reshadefx::effect::blend_op::subtract: return api::blend_op::subtract;
+					case reshadefx::effect::blend_op::reverse_subtract: return api::blend_op::reverse_subtract;
+					case reshadefx::effect::blend_op::min: return api::blend_op::min;
+					case reshadefx::effect::blend_op::max: return api::blend_op::max;
 					}
 				};
-				const auto convert_blend_factor = [](reshadefx::blend_factor value) {
+				const auto convert_blend_factor = [](reshadefx::effect::blend_factor value) {
 					switch (value) {
-					case reshadefx::blend_factor::zero: return api::blend_factor::zero;
+					case reshadefx::effect::blend_factor::zero: return api::blend_factor::zero;
 					default:
-					case reshadefx::blend_factor::one: return api::blend_factor::one;
-					case reshadefx::blend_factor::source_color: return api::blend_factor::source_color;
-					case reshadefx::blend_factor::one_minus_source_color: return api::blend_factor::one_minus_source_color;
-					case reshadefx::blend_factor::dest_color: return api::blend_factor::dest_color;
-					case reshadefx::blend_factor::one_minus_dest_color: return api::blend_factor::one_minus_dest_color;
-					case reshadefx::blend_factor::source_alpha: return api::blend_factor::source_alpha;
-					case reshadefx::blend_factor::one_minus_source_alpha: return api::blend_factor::one_minus_source_alpha;
-					case reshadefx::blend_factor::dest_alpha: return api::blend_factor::dest_alpha;
-					case reshadefx::blend_factor::one_minus_dest_alpha: return api::blend_factor::one_minus_dest_alpha;
+					case reshadefx::effect::blend_factor::one: return api::blend_factor::one;
+					case reshadefx::effect::blend_factor::source_color: return api::blend_factor::source_color;
+					case reshadefx::effect::blend_factor::one_minus_source_color: return api::blend_factor::one_minus_source_color;
+					case reshadefx::effect::blend_factor::dest_color: return api::blend_factor::dest_color;
+					case reshadefx::effect::blend_factor::one_minus_dest_color: return api::blend_factor::one_minus_dest_color;
+					case reshadefx::effect::blend_factor::source_alpha: return api::blend_factor::source_alpha;
+					case reshadefx::effect::blend_factor::one_minus_source_alpha: return api::blend_factor::one_minus_source_alpha;
+					case reshadefx::effect::blend_factor::dest_alpha: return api::blend_factor::dest_alpha;
+					case reshadefx::effect::blend_factor::one_minus_dest_alpha: return api::blend_factor::one_minus_dest_alpha;
 					}
 				};
 
@@ -2612,31 +2613,31 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 
 				subobjects.push_back({ api::pipeline_subobject_type::rasterizer_state, 1, &rasterizer_state });
 
-				const auto convert_stencil_op = [](reshadefx::stencil_op value) {
+				const auto convert_stencil_op = [](reshadefx::effect::stencil_op value) {
 					switch (value) {
-					case reshadefx::stencil_op::zero: return api::stencil_op::zero;
+					case reshadefx::effect::stencil_op::zero: return api::stencil_op::zero;
 					default:
-					case reshadefx::stencil_op::keep: return api::stencil_op::keep;
-					case reshadefx::stencil_op::replace: return api::stencil_op::replace;
-					case reshadefx::stencil_op::increment_saturate: return api::stencil_op::increment_saturate;
-					case reshadefx::stencil_op::decrement_saturate: return api::stencil_op::decrement_saturate;
-					case reshadefx::stencil_op::invert: return api::stencil_op::invert;
-					case reshadefx::stencil_op::increment: return api::stencil_op::increment;
-					case reshadefx::stencil_op::decrement: return api::stencil_op::decrement;
+					case reshadefx::effect::stencil_op::keep: return api::stencil_op::keep;
+					case reshadefx::effect::stencil_op::replace: return api::stencil_op::replace;
+					case reshadefx::effect::stencil_op::increment_saturate: return api::stencil_op::increment_saturate;
+					case reshadefx::effect::stencil_op::decrement_saturate: return api::stencil_op::decrement_saturate;
+					case reshadefx::effect::stencil_op::invert: return api::stencil_op::invert;
+					case reshadefx::effect::stencil_op::increment: return api::stencil_op::increment;
+					case reshadefx::effect::stencil_op::decrement: return api::stencil_op::decrement;
 					}
 				};
-				const auto convert_stencil_func = [](reshadefx::stencil_func value) {
+				const auto convert_stencil_func = [](reshadefx::effect::stencil_func value) {
 					switch (value)
 					{
-					case reshadefx::stencil_func::never: return api::compare_op::never;
-					case reshadefx::stencil_func::less: return api::compare_op::less;
-					case reshadefx::stencil_func::equal: return api::compare_op::equal;
-					case reshadefx::stencil_func::less_equal: return api::compare_op::less_equal;
-					case reshadefx::stencil_func::greater: return api::compare_op::greater;
-					case reshadefx::stencil_func::not_equal: return api::compare_op::not_equal;
-					case reshadefx::stencil_func::greater_equal: return api::compare_op::greater_equal;
+					case reshadefx::effect::stencil_func::never: return api::compare_op::never;
+					case reshadefx::effect::stencil_func::less: return api::compare_op::less;
+					case reshadefx::effect::stencil_func::equal: return api::compare_op::equal;
+					case reshadefx::effect::stencil_func::less_equal: return api::compare_op::less_equal;
+					case reshadefx::effect::stencil_func::greater: return api::compare_op::greater;
+					case reshadefx::effect::stencil_func::not_equal: return api::compare_op::not_equal;
+					case reshadefx::effect::stencil_func::greater_equal: return api::compare_op::greater_equal;
 					default:
-					case reshadefx::stencil_func::always: return api::compare_op::always;
+					case reshadefx::effect::stencil_func::always: return api::compare_op::always;
 					}
 				};
 
@@ -2669,7 +2670,7 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				}
 			}
 
-			for (const reshadefx::sampler_binding &binding : pass.sampler_bindings)
+			for (const reshadefx::effect::sampler_binding &binding : pass.sampler_bindings)
 			{
 				if (!sampler_with_resource_view)
 				{
@@ -2685,7 +2686,7 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 
 				api::sampler &sampler = sampler_descriptors[pass_index_in_effect * sampler_range.count + binding.entry_point_binding].sampler;
 
-				const reshadefx::sampler &sampler_info = permutation.module.samplers[binding.index];
+				const reshadefx::effect::sampler &sampler_info = permutation.module.samplers[binding.index];
 
 				api::sampler_desc desc;
 				desc.filter = static_cast<api::filter_mode>(sampler_info.filter);
@@ -2730,7 +2731,7 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				write.descriptors = &sampler;
 			}
 
-			for (const reshadefx::texture_binding &binding : pass.texture_bindings)
+			for (const reshadefx::effect::texture_binding &binding : pass.texture_bindings)
 			{
 				const auto sampler_texture = std::find_if(_textures.cbegin(), _textures.cend(),
 					[&unique_name = permutation.module.samplers[binding.index].texture_name](const texture &item) {
@@ -2783,7 +2784,7 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				assert(srv != 0);
 			}
 
-			for (const reshadefx::storage_binding &binding : pass.storage_bindings)
+			for (const reshadefx::effect::storage_binding &binding : pass.storage_bindings)
 			{
 				const auto storage_texture = std::find_if(_textures.cbegin(), _textures.cend(),
 					[&unique_name = permutation.module.storages[binding.index].texture_name](const texture &item) {
@@ -2970,9 +2971,9 @@ void reshade::runtime::load_textures(size_t effect_index)
 		void *pixels = nullptr;
 		int width = 0, height = 1, depth = 1, channels = 0;
 		const bool is_floating_point_format =
-			tex.format == reshadefx::texture_format::r32f ||
-			tex.format == reshadefx::texture_format::rg32f ||
-			tex.format == reshadefx::texture_format::rgba32f;
+			tex.format == reshadefx::effect::texture_format::r32f ||
+			tex.format == reshadefx::effect::texture_format::rg32f ||
+			tex.format == reshadefx::effect::texture_format::rgba32f;
 
 		if (FILE *const file = _wfsopen(source_path.c_str(), L"rb", SH_DENYNO))
 		{
@@ -3095,26 +3096,26 @@ void reshade::runtime::load_textures(size_t effect_index)
 		// Collapse data to the correct number of components per pixel based on the texture format
 		switch (tex.format)
 		{
-		case reshadefx::texture_format::r8:
+		case reshadefx::effect::texture_format::r8:
 			for (size_t i = 4, k = 1; i < static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth) * 4; i += 4, k += 1)
 				static_cast<stbi_uc *>(pixels)[k] = static_cast<stbi_uc *>(pixels)[i];
 			break;
-		case reshadefx::texture_format::r32f:
+		case reshadefx::effect::texture_format::r32f:
 			for (size_t i = 4, k = 1; i < static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth) * 4; i += 4, k += 1)
 				static_cast<float *>(pixels)[k] = static_cast<float *>(pixels)[i];
 			break;
-		case reshadefx::texture_format::rg8:
+		case reshadefx::effect::texture_format::rg8:
 			for (size_t i = 4, k = 2; i < static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth) * 4; i += 4, k += 2)
 				static_cast<stbi_uc *>(pixels)[k + 0] = static_cast<stbi_uc *>(pixels)[i + 0],
 				static_cast<stbi_uc *>(pixels)[k + 1] = static_cast<stbi_uc *>(pixels)[i + 1];
 			break;
-		case reshadefx::texture_format::rg32f:
+		case reshadefx::effect::texture_format::rg32f:
 			for (size_t i = 4, k = 2; i < static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth) * 4; i += 4, k += 2)
 				static_cast<float *>(pixels)[k + 0] = static_cast<float *>(pixels)[i + 0],
 				static_cast<float *>(pixels)[k + 1] = static_cast<float *>(pixels)[i + 1];
 			break;
-		case reshadefx::texture_format::rgba8:
-		case reshadefx::texture_format::rgba32f:
+		case reshadefx::effect::texture_format::rgba8:
+		case reshadefx::effect::texture_format::rgba32f:
 			break;
 		default:
 			log::message(log::level::error, "Texture upload is not supported for format %d of texture '%s'!", static_cast<int>(tex.format), tex.unique_name.c_str());
@@ -3141,15 +3142,15 @@ bool reshade::runtime::create_texture(texture &tex)
 
 	switch (tex.type)
 	{
-	case reshadefx::texture_type::texture_1d:
+	case reshadefx::effect::texture_type::texture_1d:
 		type = api::resource_type::texture_1d;
 		view_type = api::resource_view_type::texture_1d;
 		break;
-	case reshadefx::texture_type::texture_2d:
+	case reshadefx::effect::texture_type::texture_2d:
 		type = api::resource_type::texture_2d;
 		view_type = api::resource_view_type::texture_2d;
 		break;
-	case reshadefx::texture_type::texture_3d:
+	case reshadefx::effect::texture_type::texture_3d:
 		type = api::resource_type::texture_3d;
 		view_type = api::resource_view_type::texture_3d;
 		break;
@@ -3161,60 +3162,60 @@ bool reshade::runtime::create_texture(texture &tex)
 
 	switch (tex.format)
 	{
-	case reshadefx::texture_format::r8:
+	case reshadefx::effect::texture_format::r8:
 		format = api::format::r8_unorm;
 		break;
-	case reshadefx::texture_format::r16:
+	case reshadefx::effect::texture_format::r16:
 		format = api::format::r16_unorm;
 		break;
-	case reshadefx::texture_format::r16f:
+	case reshadefx::effect::texture_format::r16f:
 		format = api::format::r16_float;
 		break;
-	case reshadefx::texture_format::r32i:
+	case reshadefx::effect::texture_format::r32i:
 		format = api::format::r32_sint;
 		break;
-	case reshadefx::texture_format::r32u:
+	case reshadefx::effect::texture_format::r32u:
 		format = api::format::r32_uint;
 		break;
-	case reshadefx::texture_format::r32f:
+	case reshadefx::effect::texture_format::r32f:
 		format = api::format::r32_float;
 		break;
-	case reshadefx::texture_format::rg8:
+	case reshadefx::effect::texture_format::rg8:
 		format = api::format::r8g8_unorm;
 		break;
-	case reshadefx::texture_format::rg16:
+	case reshadefx::effect::texture_format::rg16:
 		format = api::format::r16g16_unorm;
 		break;
-	case reshadefx::texture_format::rg16f:
+	case reshadefx::effect::texture_format::rg16f:
 		format = api::format::r16g16_float;
 		break;
-	case reshadefx::texture_format::rg32f:
+	case reshadefx::effect::texture_format::rg32f:
 		format = api::format::r32g32_float;
 		break;
-	case reshadefx::texture_format::rgba8:
+	case reshadefx::effect::texture_format::rgba8:
 		format = api::format::r8g8b8a8_typeless;
 		view_format = api::format::r8g8b8a8_unorm;
 		view_format_srgb = api::format::r8g8b8a8_unorm_srgb;
 		break;
-	case reshadefx::texture_format::rgba16:
+	case reshadefx::effect::texture_format::rgba16:
 		format = api::format::r16g16b16a16_unorm;
 		break;
-	case reshadefx::texture_format::rgba16f:
+	case reshadefx::effect::texture_format::rgba16f:
 		format = api::format::r16g16b16a16_float;
 		break;
-	case reshadefx::texture_format::rgba32i:
+	case reshadefx::effect::texture_format::rgba32i:
 		format = api::format::r32g32b32a32_sint;
 		break;
-	case reshadefx::texture_format::rgba32u:
+	case reshadefx::effect::texture_format::rgba32u:
 		format = api::format::r32g32b32a32_uint;
 		break;
-	case reshadefx::texture_format::rgba32f:
+	case reshadefx::effect::texture_format::rgba32f:
 		format = api::format::r32g32b32a32_float;
 		break;
-	case reshadefx::texture_format::rgb10a2:
+	case reshadefx::effect::texture_format::rgb10a2:
 		format = api::format::r10g10b10a2_unorm;
 		break;
-	case reshadefx::texture_format::rg11b10f:
+	case reshadefx::effect::texture_format::rg11b10f:
 		format = api::format::r11g11b10_float;
 		break;
 	}
@@ -4273,7 +4274,7 @@ void reshade::runtime::render_technique(technique &tech, api::command_list *cmd_
 				cmd_list->push_constants(api::shader_stage::vertex, permutation.layout, 0, 255 * 4, 4, texel_size);
 
 				// Set SEMANTIC_PIXEL_SIZE constants (see effect_codegen_hlsl.cpp)
-				for (const reshadefx::texture &tex : permutation.module.textures)
+				for (const reshadefx::effect::texture &tex : permutation.module.textures)
 				{
 					if (tex.semantic.empty())
 						continue;
@@ -4344,7 +4345,7 @@ void reshade::runtime::render_technique(technique &tech, api::command_list *cmd_
 
 void reshade::runtime::save_texture(const texture &tex)
 {
-	if (tex.type == reshadefx::texture_type::texture_3d)
+	if (tex.type == reshadefx::effect::texture_type::texture_3d)
 	{
 		log::message(log::level::error, "Texture saving is not supported for 3D textures!");
 		return;
@@ -4480,53 +4481,53 @@ void reshade::runtime::update_texture(texture &tex, uint32_t width, uint32_t hei
 	stbir_pixel_layout pixel_layout;
 	switch (tex.format)
 	{
-	case reshadefx::texture_format::r8:
+	case reshadefx::effect::texture_format::r8:
 		pixel_size = 1 * 1;
 		data_type = STBIR_TYPE_UINT8;
 		pixel_layout = STBIR_1CHANNEL;
 		break;
-	case reshadefx::texture_format::r32f:
+	case reshadefx::effect::texture_format::r32f:
 		pixel_size = 4 * 1;
 		data_type = STBIR_TYPE_FLOAT;
 		pixel_layout = STBIR_1CHANNEL;
 		break;
-	case reshadefx::texture_format::rg8:
+	case reshadefx::effect::texture_format::rg8:
 		pixel_size = 1 * 2;
 		data_type = STBIR_TYPE_UINT8;
 		pixel_layout = STBIR_2CHANNEL;
 		break;
-	case reshadefx::texture_format::rg16:
+	case reshadefx::effect::texture_format::rg16:
 		pixel_size = 2 * 2;
 		data_type = STBIR_TYPE_UINT16;
 		pixel_layout = STBIR_2CHANNEL;
 		break;
-	case reshadefx::texture_format::rg16f:
+	case reshadefx::effect::texture_format::rg16f:
 		pixel_size = 2 * 2;
 		data_type = STBIR_TYPE_HALF_FLOAT;
 		pixel_layout = STBIR_2CHANNEL;
 		break;
-	case reshadefx::texture_format::rg32f:
+	case reshadefx::effect::texture_format::rg32f:
 		pixel_size = 4 * 2;
 		data_type = STBIR_TYPE_FLOAT;
 		pixel_layout = STBIR_2CHANNEL;
 		break;
-	case reshadefx::texture_format::rgba8:
-	case reshadefx::texture_format::rgb10a2:
+	case reshadefx::effect::texture_format::rgba8:
+	case reshadefx::effect::texture_format::rgb10a2:
 		pixel_size = 1 * 4;
 		data_type = STBIR_TYPE_UINT8;
 		pixel_layout = STBIR_RGBA;
 		break;
-	case reshadefx::texture_format::rgba16:
+	case reshadefx::effect::texture_format::rgba16:
 		pixel_size = 2 * 4;
 		data_type = STBIR_TYPE_UINT16;
 		pixel_layout = STBIR_RGBA;
 		break;
-	case reshadefx::texture_format::rgba16f:
+	case reshadefx::effect::texture_format::rgba16f:
 		pixel_size = 2 * 4;
 		data_type = STBIR_TYPE_HALF_FLOAT;
 		pixel_layout = STBIR_RGBA;
 		break;
-	case reshadefx::texture_format::rgba32f:
+	case reshadefx::effect::texture_format::rgba32f:
 		pixel_size = 4 * 4;
 		data_type = STBIR_TYPE_FLOAT;
 		pixel_layout = STBIR_RGBA;

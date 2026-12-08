@@ -10,7 +10,7 @@
 namespace reshadefx
 {
 	/// <summary>
-	/// Structure which encapsulates a parsed value type
+	/// Structure which encapsulates a parsed value type.
 	/// </summary>
 	struct type
 	{
@@ -113,7 +113,7 @@ namespace reshadefx
 
 		friend bool operator==(const type &lhs, const type &rhs)
 		{
-			return lhs.base == rhs.base && lhs.rows == rhs.rows && lhs.cols == rhs.cols && lhs.array_length == rhs.array_length && lhs.struct_definition == rhs.struct_definition;
+			return lhs.base == rhs.base && lhs.rows == rhs.rows && lhs.cols == rhs.cols && lhs.array_length == rhs.array_length && lhs.base_definition.struct_type == rhs.base_definition.struct_type;
 		}
 		friend bool operator!=(const type &lhs, const type &rhs)
 		{
@@ -130,12 +130,17 @@ namespace reshadefx
 		uint32_t qualifiers : 16;
 		// Number of elements if this is an array type, 0xFFFFFFFF if it is an unsized array
 		uint32_t array_length;
-		// ID of the matching struct if this is a struct type
-		uint32_t struct_definition;
+
+		// Definition of the corresponding function or struct type
+		union
+		{
+			const struct function *function;
+			const struct struct_type *struct_type;
+		} base_definition;
 	};
 
 	/// <summary>
-	/// Structure which encapsulates a parsed constant value
+	/// Structure which encapsulates a parsed constant value.
 	/// </summary>
 	struct constant
 	{
@@ -153,7 +158,7 @@ namespace reshadefx
 	};
 
 	/// <summary>
-	/// Structures which keeps track of the access chain of an expression
+	/// Structures which keeps track of the access chain of an expression.
 	/// </summary>
 	struct expression
 	{
@@ -260,4 +265,64 @@ namespace reshadefx
 		/// <param name="rhs">Constant value to use as right-hand side of the binary operation.</param>
 		bool evaluate_constant_expression(reshadefx::tokenid op, const reshadefx::constant &rhs);
 	};
+
+	/// <summary>
+	/// Type of a shader entry point.
+	/// </summary>
+	enum class shader_type
+	{
+		unknown,
+		vertex,
+		pixel,
+		compute
+	};
+
+	/// <summary>
+	/// Describes a function defined in effect code.
+	/// </summary>
+	struct function
+	{
+		reshadefx::type return_type = {};
+		uint32_t id = 0;
+		std::string name;
+		std::string unique_name;
+		std::string return_semantic;
+		std::vector<struct member_type> parameter_list;
+		shader_type type = shader_type::unknown;
+		int num_threads[3] = {};
+		std::vector<uint32_t> referenced_samplers;
+		std::vector<uint32_t> referenced_storages;
+		std::vector<uint32_t> referenced_functions;
+	};
+
+	/// <summary>
+	/// Describes a struct member or function parameter.
+	/// </summary>
+	struct member_type
+	{
+		reshadefx::type type = {};
+		uint32_t id = 0;
+		std::string name;
+		std::string semantic;
+		reshadefx::location location;
+		bool has_default_value = false;
+		reshadefx::constant default_value = {};
+	};
+
+	/// <summary>
+	/// Describes a structure type defined in effect code.
+	/// </summary>
+	struct struct_type
+	{
+		uint32_t id = 0;
+		std::string name;
+		std::string unique_name;
+		std::vector<struct member_type> member_list;
+	};
+}
+
+namespace reshadefx::effect
+{
+	struct pass;
+	struct annotation;
 }
