@@ -11,7 +11,7 @@ class D3D12DeviceDownlevel;
 class D3D12DeviceExt;
 class D3D12DXVKInteropDevice;
 
-class DECLSPEC_UUID("2523AFF4-978B-4939-BA16-8EE876A4CB2A") D3D12Device final : public ID3D12Device16, public reshade::d3d12::device_impl
+class DECLSPEC_UUID("2523AFF4-978B-4939-BA16-8EE876A4CB2A") D3D12Device final : public ID3D12Device17, public reshade::d3d12::device_impl
 {
 	friend class D3D12DeviceDownlevel;
 	friend class D3D12DescriptorHeap;
@@ -167,6 +167,10 @@ public:
 	HRESULT STDMETHODCALLTYPE CreateShaderCacheSession1(const D3D12_SHADER_CACHE_SESSION_DESC1 *pDesc, REFIID riid, void **ppvSession) override;
 	HRESULT STDMETHODCALLTYPE DeleteShaderCache(const D3D12_SHADER_CACHE_SESSION_DESC1 *pDesc) override;
 	HRESULT STDMETHODCALLTYPE CheckFeatureSupport1(D3D12_FEATURE Feature, void *pFeatureSupportData, UINT FeatureSupportDataSize, UINT SDKVersion) override;
+	#pragma endregion
+	#pragma region ID3D12Device17
+	void    STDMETHODCALLTYPE GetLinearAlgebraMatrixConversionDestinationInfo(D3D12_LINEAR_ALGEBRA_MATRIX_CONVERSION_DEST_INFO *pDesc) override;
+	HRESULT STDMETHODCALLTYPE SetDefaultPrecompiledShaderCacheSession(ID3D12ShaderCacheSession1 *pSession, D3D12_SHADER_CACHE_SESSION_SUBOBJECT_FLAGS Flags) override;
 	#pragma endregion
 
 	using device_impl::_orig;

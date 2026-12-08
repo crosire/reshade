@@ -9,7 +9,7 @@
 
 class D3D12Device;
 
-class DECLSPEC_UUID("479B29E3-9A2C-11D0-B696-00A0C903487A") D3D12GraphicsCommandList final : public ID3D12GraphicsCommandList12, public reshade::d3d12::command_list_impl
+class DECLSPEC_UUID("479B29E3-9A2C-11D0-B696-00A0C903487A") D3D12GraphicsCommandList final : public ID3D12GraphicsCommandList13, public reshade::d3d12::command_list_impl
 {
 	D3D12GraphicsCommandList(D3D12Device *device, ID3D12GraphicsCommandList *original);
 	~D3D12GraphicsCommandList();
@@ -151,6 +151,9 @@ public:
 	void   STDMETHODCALLTYPE ClearBoundRenderTargetViews(UINT RenderTargetMask, const D3D12_CLEAR_DATA *pClearValues, const UINT *pNumRegions, const D3D12_BOX *const *ppRegions) override;
 	void   STDMETHODCALLTYPE ClearTextureSubresources(UINT NumClearDescs, const D3D12_CLEAR_TEXTURE_DESC *pClearDescs) override;
 	void   STDMETHODCALLTYPE FillBuffers(UINT NumFillDescs, const D3D12_FILL_BUFFER_DESC *pFillDescs) override;
+	#pragma endregion
+	#pragma region ID3D12GraphicsCommandList13
+	void   STDMETHODCALLTYPE ConvertLinearAlgebraMatrix(const D3D12_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO *pDesc, UINT DescCount) override;
 	#pragma endregion
 
 	using command_list_impl::_orig;
