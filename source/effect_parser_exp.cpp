@@ -122,8 +122,6 @@ bool reshadefx::parser::accept_type_class(type &type)
 
 	if (peek(tokenid::identifier) || peek(tokenid::colon_colon))
 	{
-		type.base = type::t_struct;
-
 		backup(); // Need to restore if this identifier does not turn out to be a structure
 
 		std::string identifier;
@@ -132,6 +130,7 @@ bool reshadefx::parser::accept_type_class(type &type)
 		{
 			if (symbol.id && symbol.op == symbol_type::structure)
 			{
+				type.base = type::t_struct;
 				type.base_definition = symbol.type.base_definition;
 				return true;
 			}
