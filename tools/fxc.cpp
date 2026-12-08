@@ -196,19 +196,24 @@ int main(int argc, char *argv[])
 
 	if (!pp.append_file(source_file))
 	{
-		if (error_file == nullptr)
-			std::cerr << pp.errors() << std::endl;
-		else
+		if (error_file != nullptr)
 			std::ofstream(error_file) << pp.errors();
+		else
+			std::cerr << pp.errors() << std::endl;
 		return 2;
 	}
 
 	if (preprocess_file != nullptr)
 	{
-		if (std::strcmp(preprocess_file, "-") == 0)
-			std::cout << pp.output() << std::endl;
-		else
+		if (error_file != nullptr)
+			std::ofstream(error_file) << pp.errors();
+		else if (!pp.errors().empty())
+			std::cerr << pp.errors() << std::endl;
+
+		if (std::strcmp(preprocess_file, "-") != 0)
 			std::ofstream(preprocess_file) << pp.output();
+		else
+			std::cout << pp.output() << std::endl;
 		return 0;
 	}
 
@@ -227,23 +232,22 @@ int main(int argc, char *argv[])
 
 	if (!parser.parse(pp.output()))
 	{
-		if (error_file == nullptr)
-			std::cerr << pp.errors() << parser.errors() << std::endl;
-		else
+		if (error_file != nullptr)
 			std::ofstream(error_file) << pp.errors() << parser.errors();
+		else
+			std::cerr << pp.errors() << parser.errors() << std::endl;
 		return 2;
 	}
 
-	std::basic_string<char> code, assembly;
+	std::basic_string<char> code, assembly, errors;
 	if (entry_point_name != nullptr)
 	{
-		std::basic_string<char> errors;
 		if (!parser.output()->assemble_code_for_entry_point(entry_point_name, code, assembly, errors))
 		{
-			if (error_file == nullptr)
-				std::cerr << pp.errors() << parser.errors() << errors << std::endl;
-			else
+			if (error_file != nullptr)
 				std::ofstream(error_file) << pp.errors() << parser.errors() << errors;
+			else
+				std::cerr << pp.errors() << parser.errors() << errors << std::endl;
 			return 2;
 		}
 	}
@@ -258,19 +262,18 @@ int main(int argc, char *argv[])
 		code = parser.output()->finalize_code();
 	}
 
+	if (error_file != nullptr)
+		std::ofstream(error_file) << pp.errors() << parser.errors() << errors;
+	else if (!pp.errors().empty() || !parser.errors().empty() || !errors.empty())
+		std::cerr << pp.errors() << parser.errors() << errors << std::endl;
+
 	if (output_file != nullptr)
-	{
 		std::ofstream(output_file, std::ios::binary).write(code.data(), code.size());
-	}
 	else
-	{
 		std::cout.write(code.data(), code.size()).flush();
-	}
 
 	if (assembly_file != nullptr)
-	{
 		std::ofstream(assembly_file, std::ios::binary).write(assembly.data(), assembly.size());
-	}
 
 	return 0;
 }
