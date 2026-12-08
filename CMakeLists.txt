@@ -115,7 +115,6 @@ set(RESHADE_SOURCE_WINDOWS
   source/input_windows.cpp
   source/input_windows_xinput.cpp
   source/platform_utils_windows.cpp
-  source/runtime_update_check.cpp
   source/windows/dinput.cpp
   source/windows/dinput8.cpp
   source/windows/user32.cpp

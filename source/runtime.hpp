@@ -174,8 +174,6 @@ namespace reshade
 		void save_config() const;
 
 	private:
-		static void check_for_update();
-
 		void load_current_preset();
 		void save_current_preset(class ini_file &preset) const;
 
@@ -254,8 +252,6 @@ namespace reshade
 #endif
 
 		#pragma region Status
-		static unsigned int s_latest_version[3];
-
 		bool _is_initialized = false;
 		bool _preset_is_incomplete = false;
 		bool _preset_save_successful = true;
