@@ -17,9 +17,41 @@ D3D12PipelineLibrary::D3D12PipelineLibrary(D3D12Device *device, ID3D12PipelineLi
 	assert(_orig != nullptr && _device != nullptr);
 }
 
-bool D3D12PipelineLibrary::check_and_upgrade_interface(REFIID riid)
+D3D12PipelineLibrary *D3D12PipelineLibrary::wrap(D3D12Device *device, IUnknown *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12PipelineLibrary object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	com_ptr<ID3D12PipelineLibrary> pipeline_library;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&pipeline_library)))
+			return nullptr;
+	}
+	else
+	{
+		pipeline_library.reset(static_cast<ID3D12PipelineLibrary *>(original));
+	}
+
+	const auto pipeline_library_proxy = new D3D12PipelineLibrary(device, pipeline_library.get());
+	pipeline_library_proxy->check_and_upgrade_interface(riid);
+
+	return pipeline_library_proxy;
+}
+
+bool D3D12PipelineLibrary::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12PipelineLibrary) ||
 		riid == __uuidof(IUnknown) || // This is the IID_IUnknown identity object
 		riid == __uuidof(ID3D12Object) ||
 		riid == __uuidof(ID3D12DeviceChild))
@@ -30,18 +62,25 @@ bool D3D12PipelineLibrary::check_and_upgrade_interface(REFIID riid)
 		__uuidof(ID3D12PipelineLibrary1),
 	};
 
-	for (unsigned short version = 0; version < std::size(iid_lookup); ++version)
-	{
-		if (riid != iid_lookup[version])
-			continue;
+	for (; version < std::size(iid_lookup); ++version)
+		if (riid == iid_lookup[version])
+			return true;
 
+	return false;
+}
+
+bool D3D12PipelineLibrary::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	if (check_interface(riid, version))
+	{
 		if (version > _interface_version)
 		{
 			IUnknown *new_interface = nullptr;
 			if (FAILED(_orig->QueryInterface(riid, reinterpret_cast<void **>(&new_interface))))
 				return false;
 #if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::debug, "Upgrading ID3D12PipelineLibrary%u object %p to ID3D12PipelineLibrary%hu.", _interface_version, this, version);
+			reshade::log::message(reshade::log::level::debug, "Upgrading ID3D12PipelineLibrary%hu object %p to ID3D12PipelineLibrary%hu.", _interface_version, this, version);
 #endif
 			_orig->Release();
 			_orig = static_cast<ID3D12PipelineLibrary *>(new_interface);

@@ -6,6 +6,7 @@
 #include "dxgi_factory.hpp"
 #include "dxgi_adapter.hpp"
 #include "dll_log.hpp"
+#include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include <mutex>
 
@@ -26,7 +27,7 @@ DXGIFactory::~DXGIFactory()
 	_orig->SetPrivateData(__uuidof(DXGIFactory), 0, nullptr);
 }
 
-DXGIFactory *DXGIFactory::wrap(IDXGIFactory *original, REFIID riid)
+DXGIFactory *DXGIFactory::wrap(IUnknown *original, REFIID riid)
 {
 	assert(original != nullptr);
 
@@ -39,14 +40,24 @@ DXGIFactory *DXGIFactory::wrap(IDXGIFactory *original, REFIID riid)
 		return nullptr;
 	}
 
+	com_ptr<IDXGIFactory> factory;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&factory)))
+			return nullptr;
+	}
+	else
+	{
+		factory.reset(static_cast<IDXGIFactory *>(original));
+	}
+
 	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
-	DXGIFactory *factory_proxy = get_private_pointer_d3dx<DXGIFactory>(original);
-	if (factory_proxy &&
-		factory_proxy->_orig == original)
+	DXGIFactory *factory_proxy = get_private_pointer_d3dx<DXGIFactory>(factory.get());
+	if (factory_proxy && factory_proxy->_orig == factory)
 		InterlockedIncrement(&factory_proxy->_ref);
 	else
-		factory_proxy = new DXGIFactory(original);
+		factory_proxy = new DXGIFactory(factory.get());
 
 	factory_proxy->check_and_upgrade_interface(riid);
 
@@ -183,7 +194,13 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapters(UINT Adapter, IDXGIAdapter *
 
 	const HRESULT hr = _orig->EnumAdapters(Adapter, ppAdapter);
 	if (SUCCEEDED(hr))
-		*ppAdapter = DXGIAdapter::wrap(this, *ppAdapter);
+	{
+		if (const auto adapter_proxy = DXGIAdapter::wrap(this, *ppAdapter))
+		{
+			*ppAdapter = adapter_proxy;
+		}
+	}
+
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGIFactory::MakeWindowAssociation(HWND WindowHandle, UINT Flags)
@@ -219,7 +236,13 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapters1(UINT Adapter, IDXGIAdapter1
 
 	const HRESULT hr = static_cast<IDXGIFactory1 *>(_orig)->EnumAdapters1(Adapter, ppAdapter);
 	if (SUCCEEDED(hr))
-		*ppAdapter = static_cast<IDXGIAdapter1 *>(DXGIAdapter::wrap(this, *ppAdapter, __uuidof(**ppAdapter)));
+	{
+		if (const auto adapter_proxy = DXGIAdapter::wrap(this, *ppAdapter, __uuidof(**ppAdapter)))
+		{
+			*ppAdapter = adapter_proxy;
+		}
+	}
+
 	return hr;
 }
 BOOL    STDMETHODCALLTYPE DXGIFactory::IsCurrent()
@@ -325,7 +348,13 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapterByLuid(LUID AdapterLuid, REFII
 
 	const HRESULT hr = static_cast<IDXGIFactory4 *>(_orig)->EnumAdapterByLuid(AdapterLuid, riid, ppvAdapter);
 	if (SUCCEEDED(hr))
-		*ppvAdapter = DXGIAdapter::wrap(this, static_cast<IDXGIAdapter *>(*ppvAdapter), riid);
+	{
+		if (const auto adapter_proxy = DXGIAdapter::wrap(this, static_cast<IUnknown *>(*ppvAdapter), riid))
+		{
+			*ppvAdapter = adapter_proxy;
+		}
+	}
+
 	return hr;
 }
 HRESULT STDMETHODCALLTYPE DXGIFactory::EnumWarpAdapter(REFIID riid, void **ppvAdapter)
@@ -355,7 +384,13 @@ HRESULT STDMETHODCALLTYPE DXGIFactory::EnumAdapterByGpuPreference(UINT Adapter, 
 
 	const HRESULT hr = static_cast<IDXGIFactory6 *>(_orig)->EnumAdapterByGpuPreference(Adapter, GpuPreference, riid, ppvAdapter);
 	if (SUCCEEDED(hr))
-		*ppvAdapter = DXGIAdapter::wrap(this, static_cast<IDXGIAdapter *>(*ppvAdapter), riid);
+	{
+		if (const auto adapter_proxy = DXGIAdapter::wrap(this, static_cast<IUnknown *>(*ppvAdapter), riid))
+		{
+			*ppvAdapter = adapter_proxy;
+		}
+	}
+
 	return hr;
 }
 

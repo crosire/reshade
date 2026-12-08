@@ -70,7 +70,7 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 		return hr;
 	}
 
-	D3D12Device *device_proxy = D3D12Device::wrap(static_cast<ID3D12Device *>(*ppDevice), riid);
+	D3D12Device *device_proxy = D3D12Device::wrap(static_cast<IUnknown *>(*ppDevice), riid);
 
 #if RESHADE_ADDON >= 2
 	// Device proxy was created at this point, which increased the add-on manager reference count, so can release the reference added above again

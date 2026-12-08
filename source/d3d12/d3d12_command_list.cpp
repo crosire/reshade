@@ -32,7 +32,7 @@ D3D12GraphicsCommandList::~D3D12GraphicsCommandList()
 #endif
 }
 
-D3D12GraphicsCommandList *D3D12GraphicsCommandList::wrap(D3D12Device *device, ID3D12GraphicsCommandList *original, REFIID riid)
+D3D12GraphicsCommandList *D3D12GraphicsCommandList::wrap(D3D12Device *device, IUnknown *original, REFIID riid)
 {
 	assert(original != nullptr);
 
@@ -45,7 +45,18 @@ D3D12GraphicsCommandList *D3D12GraphicsCommandList::wrap(D3D12Device *device, ID
 		return nullptr;
 	}
 
-	const auto command_list_proxy = new D3D12GraphicsCommandList(device, original);
+	com_ptr<ID3D12GraphicsCommandList> command_list;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&command_list)))
+			return nullptr;
+	}
+	else
+	{
+		command_list.reset(static_cast<ID3D12GraphicsCommandList *>(original));
+	}
+
+	const auto command_list_proxy = new D3D12GraphicsCommandList(device, command_list.get());
 	command_list_proxy->check_and_upgrade_interface(riid);
 
 	return command_list_proxy;

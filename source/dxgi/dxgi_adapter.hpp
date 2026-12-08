@@ -16,7 +16,7 @@ class DECLSPEC_UUID("F978E25F-2217-49E0-A893-CDAFD6EE48B5") DXGIAdapter final : 
 	DXGIAdapter &operator=(const DXGIAdapter &) = delete;
 
 public:
-	static IDXGIAdapter *wrap(IDXGIFactory *factory, IDXGIAdapter *original, REFIID riid = __uuidof(IDXGIAdapter));
+	static DXGIAdapter *wrap(IDXGIFactory *factory, IUnknown *original, REFIID riid = __uuidof(IDXGIAdapter));
 
 	static bool check_interface(REFIID riid, unsigned short &interface_version);
 	bool check_and_upgrade_interface(REFIID riid);

@@ -675,6 +675,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void **ppFactory)
 #endif
 			*ppFactory = factory_proxy;
 		}
+
 		return hr;
 	}
 
@@ -764,6 +765,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT Flags, REFIID riid, void **ppF
 #endif
 			*ppFactory = factory_proxy;
 		}
+
 		return hr;
 	}
 

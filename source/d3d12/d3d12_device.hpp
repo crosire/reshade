@@ -21,7 +21,7 @@ class DECLSPEC_UUID("2523AFF4-978B-4939-BA16-8EE876A4CB2A") D3D12Device final : 
 	~D3D12Device();
 
 public:
-	static D3D12Device *wrap(ID3D12Device *original, REFIID riid = __uuidof(ID3D12Device));
+	static D3D12Device *wrap(IUnknown *original, REFIID riid = __uuidof(ID3D12Device));
 
 	static bool check_interface(REFIID riid, unsigned short &interface_version);
 	bool check_and_upgrade_interface(REFIID riid);

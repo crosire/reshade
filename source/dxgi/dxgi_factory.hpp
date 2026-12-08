@@ -16,7 +16,7 @@ class DECLSPEC_UUID("019778D4-A03A-7AF4-B889-E92362D20238") DXGIFactory final : 
 	DXGIFactory &operator=(const DXGIFactory &) = delete;
 
 public:
-	static DXGIFactory *wrap(IDXGIFactory *original, REFIID riid = __uuidof(IDXGIFactory));
+	static DXGIFactory *wrap(IUnknown *original, REFIID riid = __uuidof(IDXGIFactory));
 
 	static bool check_interface(REFIID riid, unsigned short &interface_version);
 	bool check_and_upgrade_interface(REFIID riid);

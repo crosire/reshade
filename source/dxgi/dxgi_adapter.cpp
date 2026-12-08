@@ -5,6 +5,7 @@
 
 #include "dxgi_adapter.hpp"
 #include "dll_log.hpp"
+#include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include <mutex>
 
@@ -29,7 +30,7 @@ DXGIAdapter::~DXGIAdapter()
 	_parent->Release();
 }
 
-IDXGIAdapter *DXGIAdapter::wrap(IDXGIFactory *factory, IDXGIAdapter *original, REFIID riid)
+DXGIAdapter *DXGIAdapter::wrap(IDXGIFactory *factory, IUnknown *original, REFIID riid)
 {
 	assert(original != nullptr);
 
@@ -39,17 +40,27 @@ IDXGIAdapter *DXGIAdapter::wrap(IDXGIFactory *factory, IDXGIAdapter *original, R
 #if RESHADE_VERBOSE_LOG
 		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for IDXGIAdapter object %p.", reshade::log::iid_to_string(riid).c_str(), original);
 #endif
-		return original;
+		return nullptr;
+	}
+
+	com_ptr<IDXGIAdapter> adapter;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&adapter)))
+			return nullptr;
+	}
+	else
+	{
+		adapter.reset(static_cast<IDXGIAdapter *>(original));
 	}
 
 	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
-	DXGIAdapter *adapter_proxy = get_private_pointer_d3dx<DXGIAdapter>(original);
-	if (adapter_proxy &&
-		adapter_proxy->_orig == original)
+	DXGIAdapter *adapter_proxy = get_private_pointer_d3dx<DXGIAdapter>(adapter.get());
+	if (adapter_proxy && adapter_proxy->_orig == adapter)
 		InterlockedIncrement(&adapter_proxy->_ref);
 	else
-		adapter_proxy = new DXGIAdapter(factory, original);
+		adapter_proxy = new DXGIAdapter(factory, adapter.get());
 
 	adapter_proxy->check_and_upgrade_interface(riid);
 

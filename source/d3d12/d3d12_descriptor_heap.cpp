@@ -23,9 +23,41 @@ D3D12DescriptorHeap::~D3D12DescriptorHeap()
 	_device->unregister_descriptor_heap(_orig);
 }
 
-bool D3D12DescriptorHeap::check_and_upgrade_interface(REFIID riid)
+D3D12DescriptorHeap *D3D12DescriptorHeap::wrap(D3D12Device *device, IUnknown *original, REFIID riid)
 {
-	if (riid == __uuidof(this) ||
+	assert(original != nullptr);
+
+	unsigned short version;
+	if (!check_interface(riid, version))
+	{
+#if RESHADE_VERBOSE_LOG
+		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12DescriptorHeap object %p.", reshade::log::iid_to_string(riid).c_str(), original);
+#endif
+		return nullptr;
+	}
+
+	com_ptr<ID3D12DescriptorHeap> descriptor_heap;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&descriptor_heap)))
+			return nullptr;
+	}
+	else
+	{
+		descriptor_heap.reset(static_cast<ID3D12DescriptorHeap *>(original));
+	}
+
+	const auto descriptor_heap_proxy = new D3D12DescriptorHeap(device, descriptor_heap.get());
+	descriptor_heap_proxy->check_and_upgrade_interface(riid);
+
+	return descriptor_heap_proxy;
+}
+
+bool D3D12DescriptorHeap::check_interface(REFIID riid, unsigned short &version)
+{
+	version = 0;
+
+	if (riid == __uuidof(D3D12DescriptorHeap) ||
 		riid == __uuidof(IUnknown) || // This is the IID_IUnknown identity object
 		riid == __uuidof(ID3D12Object) ||
 		riid == __uuidof(ID3D12DeviceChild) ||
@@ -34,6 +66,12 @@ bool D3D12DescriptorHeap::check_and_upgrade_interface(REFIID riid)
 		return true;
 
 	return false;
+}
+
+bool D3D12DescriptorHeap::check_and_upgrade_interface(REFIID riid)
+{
+	unsigned short version;
+	return check_interface(riid, version);
 }
 
 HRESULT STDMETHODCALLTYPE D3D12DescriptorHeap::QueryInterface(REFIID riid, void **ppvObj)

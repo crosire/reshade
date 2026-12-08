@@ -34,7 +34,7 @@ D3D12CommandQueue::~D3D12CommandQueue()
 	static_cast<D3D12Device *>(_device)->Release();
 }
 
-D3D12CommandQueue *D3D12CommandQueue::wrap(D3D12Device *device, ID3D12CommandQueue *original, REFIID riid)
+D3D12CommandQueue *D3D12CommandQueue::wrap(D3D12Device *device, IUnknown *original, REFIID riid)
 {
 	assert(original != nullptr);
 
@@ -47,12 +47,20 @@ D3D12CommandQueue *D3D12CommandQueue::wrap(D3D12Device *device, ID3D12CommandQue
 		return nullptr;
 	}
 
-	const auto command_queue_proxy = new D3D12CommandQueue(device, original);
+	com_ptr<ID3D12CommandQueue> command_queue;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&command_queue)))
+			return nullptr;
+	}
+	else
+	{
+		command_queue.reset(static_cast<ID3D12CommandQueue *>(original));
+	}
+
+	const auto command_queue_proxy = new D3D12CommandQueue(device, command_queue.get());
 	command_queue_proxy->check_and_upgrade_interface(riid);
 
-#if RESHADE_VERBOSE_LOG
-	reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
-#endif
 	return command_queue_proxy;
 }
 

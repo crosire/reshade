@@ -18,7 +18,7 @@ class DECLSPEC_UUID("2C576D2A-0C1C-4D1D-AD7C-BC4FAEC15ABC") D3D12CommandQueue fi
 	~D3D12CommandQueue();
 
 public:
-	static D3D12CommandQueue *wrap(D3D12Device *device, ID3D12CommandQueue *original, REFIID riid = __uuidof(ID3D12CommandQueue));
+	static D3D12CommandQueue *wrap(D3D12Device *device, IUnknown *original, REFIID riid = __uuidof(ID3D12CommandQueue));
 
 	static bool check_interface(REFIID riid, unsigned short &interface_version);
 	bool check_and_upgrade_interface(REFIID riid);

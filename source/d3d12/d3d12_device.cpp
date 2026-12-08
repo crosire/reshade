@@ -54,7 +54,7 @@ D3D12Device::~D3D12Device()
 	_orig->SetPrivateData(__uuidof(D3D12Device), 0, nullptr);
 }
 
-D3D12Device *D3D12Device::wrap(ID3D12Device *original, REFIID riid)
+D3D12Device *D3D12Device::wrap(IUnknown *original, REFIID riid)
 {
 	assert(original != nullptr);
 
@@ -65,15 +65,25 @@ D3D12Device *D3D12Device::wrap(ID3D12Device *original, REFIID riid)
 		return nullptr;
 	}
 
+	com_ptr<ID3D12Device> device;
+	if (version == 0)
+	{
+		if (FAILED(original->QueryInterface(&device)))
+			return nullptr;
+	}
+	else
+	{
+		device.reset(static_cast<ID3D12Device *>(original));
+	}
+
 	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
 	// Direct3D 12 devices are singletons per adapter, so first check if one was already created previously
-	D3D12Device *device_proxy = get_private_pointer_d3dx<D3D12Device>(original);
-	if (device_proxy &&
-		device_proxy->_orig == original)
+	D3D12Device *device_proxy = get_private_pointer_d3dx<D3D12Device>(device.get());
+	if (device_proxy && device_proxy->_orig == device)
 		InterlockedIncrement(&device_proxy->_ref);
 	else
-		device_proxy = new D3D12Device(original);
+		device_proxy = new D3D12Device(device.get());
 
 	// Upgrade to the actual interface version requested here
 	device_proxy->check_and_upgrade_interface(riid);
@@ -319,7 +329,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandQueue(const D3D12_COMMAND_QU
 	{
 		assert(ppCommandQueue != nullptr);
 
-		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue), riid))
+		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<IUnknown *>(*ppCommandQueue), riid))
 		{
 #if RESHADE_VERBOSE_LOG
 			reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
@@ -396,7 +406,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandList(UINT nodeMask, D3D12_CO
 		// Ignore video command lists ('ID3D12VideoProcessCommandList', 'ID3D12VideoProcessCommandList', ...) in case they are created with the base 'ID3D12CommandList' interface
 		if (type >= D3D12_COMMAND_LIST_TYPE_DIRECT && type <= D3D12_COMMAND_LIST_TYPE_COPY)
 		{
-			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList), riid))
+			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<IUnknown *>(*ppCommandList), riid))
 			{
 				*ppCommandList = command_list_proxy;
 
@@ -437,18 +447,9 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateDescriptorHeap(const D3D12_DESCRIPT
 #if RESHADE_ADDON >= 2
 		if (ppvHeap != nullptr && pDescriptorHeapDesc->Type <= D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
 		{
-			const auto descriptor_heap_proxy = new D3D12DescriptorHeap(this, static_cast<ID3D12DescriptorHeap *>(*ppvHeap));
-
-			// Upgrade to the actual interface version requested here
-			if (descriptor_heap_proxy->check_and_upgrade_interface(riid))
+			if (const auto descriptor_heap_proxy = D3D12DescriptorHeap::wrap(this, static_cast<IUnknown *>(*ppvHeap), riid))
 			{
 				*ppvHeap = descriptor_heap_proxy;
-			}
-			else // Do not hook object if we do not support the requested interface
-			{
-				reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device::CreateDescriptorHeap.", reshade::log::iid_to_string(riid).c_str());
-
-				delete descriptor_heap_proxy; // Delete instead of release to keep reference count untouched
 			}
 		}
 #endif
@@ -1174,18 +1175,9 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreatePipelineLibrary(const void *pLibrar
 			reshade::has_addon_event<reshade::addon_event::init_pipeline>() ||
 			reshade::has_addon_event<reshade::addon_event::destroy_pipeline>()))
 		{
-			const auto pipeline_library_proxy = new D3D12PipelineLibrary(this, static_cast<ID3D12PipelineLibrary *>(*ppPipelineLibrary));
-
-			// Upgrade to the actual interface version requested here
-			if (pipeline_library_proxy->check_and_upgrade_interface(riid))
+			if (const auto pipeline_library_proxy = D3D12PipelineLibrary::wrap(this, static_cast<IUnknown *>(*ppPipelineLibrary), riid))
 			{
 				*ppPipelineLibrary = pipeline_library_proxy;
-			}
-			else // Do not hook object if we do not support the requested interface
-			{
-				reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device1::CreatePipelineLibrary.", reshade::log::iid_to_string(riid).c_str());
-
-				delete pipeline_library_proxy; // Delete instead of release to keep reference count untouched
 			}
 		}
 #endif
@@ -1293,7 +1285,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandList1(UINT nodeMask, D3D12_C
 		// Ignore video command lists ('ID3D12VideoProcessCommandList', 'ID3D12VideoProcessCommandList', ...) in case they are created with the base 'ID3D12CommandList' interface
 		if (type >= D3D12_COMMAND_LIST_TYPE_DIRECT && type <= D3D12_COMMAND_LIST_TYPE_COPY)
 		{
-			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<ID3D12GraphicsCommandList *>(*ppCommandList), riid))
+			if (const auto command_list_proxy = D3D12GraphicsCommandList::wrap(this, static_cast<IUnknown *>(*ppCommandList), riid))
 			{
 				*ppCommandList = command_list_proxy;
 			}
@@ -1721,7 +1713,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommandQueue1(const D3D12_COMMAND_Q
 	{
 		assert(ppCommandQueue != nullptr);
 
-		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<ID3D12CommandQueue *>(*ppCommandQueue), riid))
+		if (const auto command_queue_proxy = D3D12CommandQueue::wrap(this, static_cast<IUnknown *>(*ppCommandQueue), riid))
 		{
 #if RESHADE_VERBOSE_LOG
 			reshade::log::message(reshade::log::level::debug, "Returning ID3D12CommandQueue object %p (%p).", command_queue_proxy, command_queue_proxy->_orig);
@@ -2325,14 +2317,14 @@ HRESULT STDMETHODCALLTYPE D3D12Device::GetTextureLayouts(const D3D12_TEXTURE_LAY
 
 	return static_cast<ID3D12Device16 *>(_orig)->GetTextureLayouts(pFilter, NumGuids, pGuids);
 }
-HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource4(const D3D12_HEAP_PROPERTIES *pHeapProperties, D3D12_HEAP_FLAGS HeapFlags, const D3D12_RESOURCE_DESC2 *pResourceDesc, D3D12_BARRIER_LAYOUT InitialLayout, const D3D12_CLEAR_VALUE *pOptimizedClearValue, ID3D12ProtectedResourceSession *pProtectedSession, UINT32 NumCastableFormats, const DXGI_FORMAT *pCastableFormats, REFIID riidResource, void **ppvResource)
+HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource4(const D3D12_HEAP_PROPERTIES *pHeapProperties, D3D12_HEAP_FLAGS HeapFlags, const D3D12_RESOURCE_DESC2 *pResourceDesc, D3D12_BARRIER_LAYOUT InitialLayout, const D3D12_CLEAR_VALUE *pOptimizedClearValue, ID3D12ProtectedResourceSession *pProtectedSession, UINT32 NumCastableFormats, const DXGI_FORMAT *pCastableFormats, REFIID riid, void **ppvResource)
 {
 	assert(_interface_version >= 16);
 
 	if (pHeapProperties == nullptr || pResourceDesc == nullptr)
 		return E_INVALIDARG;
 	if (ppvResource == nullptr) // This can happen when application only wants to validate input parameters
-		return static_cast<ID3D12Device16 *>(_orig)->CreateCommittedResource4(pHeapProperties, HeapFlags, pResourceDesc, InitialLayout, pOptimizedClearValue, pProtectedSession, NumCastableFormats, pCastableFormats, riidResource, ppvResource);
+		return static_cast<ID3D12Device16 *>(_orig)->CreateCommittedResource4(pHeapProperties, HeapFlags, pResourceDesc, InitialLayout, pOptimizedClearValue, pProtectedSession, NumCastableFormats, pCastableFormats, riid, ppvResource);
 
 #if RESHADE_ADDON
 	auto heap_props = *pHeapProperties;
@@ -2351,13 +2343,13 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource4(const D3D12_HEAP
 	}
 #endif
 
-	const HRESULT hr = static_cast<ID3D12Device16 *>(_orig)->CreateCommittedResource4(pHeapProperties, HeapFlags, pResourceDesc, InitialLayout, pOptimizedClearValue, pProtectedSession, NumCastableFormats, pCastableFormats, riidResource, ppvResource);
+	const HRESULT hr = static_cast<ID3D12Device16 *>(_orig)->CreateCommittedResource4(pHeapProperties, HeapFlags, pResourceDesc, InitialLayout, pOptimizedClearValue, pProtectedSession, NumCastableFormats, pCastableFormats, riid, ppvResource);
 	if (SUCCEEDED(hr))
 	{
-		if (riidResource == __uuidof(ID3D12Resource) ||
-			riidResource == __uuidof(ID3D12Resource1) ||
-			riidResource == __uuidof(ID3D12Resource2) ||
-			riidResource == __uuidof(ID3D12Resource3))
+		if (riid == __uuidof(ID3D12Resource) ||
+			riid == __uuidof(ID3D12Resource1) ||
+			riid == __uuidof(ID3D12Resource2) ||
+			riid == __uuidof(ID3D12Resource3))
 		{
 			const auto resource = static_cast<ID3D12Resource *>(*ppvResource);
 
@@ -2370,7 +2362,7 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource4(const D3D12_HEAP
 #if RESHADE_VERBOSE_LOG
 		else
 		{
-			reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device16::CreateCommittedResource4.", reshade::log::iid_to_string(riidResource).c_str());
+			reshade::log::message(reshade::log::level::warning, "Unknown interface %s in ID3D12Device16::CreateCommittedResource4.", reshade::log::iid_to_string(riid).c_str());
 		}
 #endif
 	}
