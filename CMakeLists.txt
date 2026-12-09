@@ -55,8 +55,8 @@ set(RESHADE_SOURCE
   source/runtime.cpp
   source/runtime.hpp
   source/runtime_api.cpp
+  source/runtime_effect.hpp
   source/runtime_gui.cpp
-  source/runtime_internal.hpp
   source/runtime_manager.cpp
   source/runtime_manager.hpp
   source/state_block.cpp

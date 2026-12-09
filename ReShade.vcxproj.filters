@@ -746,7 +746,7 @@
     <ClInclude Include="source\runtime.hpp">
       <Filter>core\runtime</Filter>
     </ClInclude>
-    <ClInclude Include="source\runtime_internal.hpp">
+    <ClInclude Include="source\runtime_effect.hpp">
       <Filter>core\runtime</Filter>
     </ClInclude>
     <ClInclude Include="source\runtime_manager.hpp">

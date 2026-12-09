@@ -776,7 +776,7 @@
     <ClInclude Include="source\platform_utils.hpp" />
     <ClInclude Include="source\reshade_api_object_impl.hpp" />
     <ClInclude Include="source\runtime.hpp" />
-    <ClInclude Include="source\runtime_internal.hpp" />
+    <ClInclude Include="source\runtime_effect.hpp" />
     <ClInclude Include="source\runtime_manager.hpp" />
     <ClInclude Include="source\state_block.hpp" />
     <ClInclude Include="source\vulkan\vulkan_hooks.hpp" />
