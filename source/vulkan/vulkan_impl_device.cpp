@@ -1969,193 +1969,264 @@ bool reshade::vulkan::device_impl::create_pipeline(api::pipeline_layout layout, 
 			dynamic_states.push_back(VK_DYNAMIC_STATE_SCISSOR);
 			dynamic_states.push_back(VK_DYNAMIC_STATE_VIEWPORT);
 		}
+		else if (orig_create_info->pDynamicState != nullptr)
+		{
+			// Preserve dynamic states from the original pipeline that have no representation in the ReShade API
+			for (uint32_t i = 0; i < orig_create_info->pDynamicState->dynamicStateCount; ++i)
+			{
+				const VkDynamicState state = orig_create_info->pDynamicState->pDynamicStates[i];
+				VkPipelineDynamicStateCreateInfo single_state_info { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+				single_state_info.dynamicStateCount = 1;
+				single_state_info.pDynamicStates = &state;
+				if (convert_dynamic_states(&single_state_info).empty())
+					dynamic_states.push_back(state);
+			}
+		}
 		convert_dynamic_states(dynamic_states_subobject.count, static_cast<const api::dynamic_state *>(dynamic_states_subobject.data), dynamic_states);
 
-		VkPipelineDynamicStateCreateInfo dynamic_state_info = create_info.pDynamicState != nullptr ? *create_info.pDynamicState : VkPipelineDynamicStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-		create_info.pDynamicState = &dynamic_state_info;
-		dynamic_state_info.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
-		dynamic_state_info.pDynamicStates = dynamic_states.data();
+		VkPipelineDynamicStateCreateInfo dynamic_state_info;
+		if (orig_create_info == nullptr || create_info.pDynamicState != nullptr || !dynamic_states.empty())
+		{
+			dynamic_state_info = create_info.pDynamicState != nullptr ? *create_info.pDynamicState : VkPipelineDynamicStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+			create_info.pDynamicState = &dynamic_state_info;
+			dynamic_state_info.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
+			dynamic_state_info.pDynamicStates = dynamic_states.data();
+		}
+
+#if VK_KHR_pipeline_library
+		VkGraphicsPipelineLibraryFlagsEXT library_flags = (flags & api::pipeline_flags::library) == 0 ? VK_GRAPHICS_PIPELINE_LIBRARY_FLAG_BITS_MAX_ENUM_EXT : 0;
+
+		if (!libraries.empty())
+			library_flags = 0;
+
+		if (const auto library_flags_info = find_in_structure_chain<VkGraphicsPipelineLibraryCreateInfoEXT>(
+				create_info.pNext, VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT))
+		{
+			library_flags = library_flags_info->flags;
+		}
+#endif
 
 		std::vector<VkVertexInputBindingDescription> vertex_bindings;
 		std::vector<VkVertexInputAttributeDescription> vertex_attributes;
 		std::vector<VkVertexInputBindingDivisorDescription> vertex_binding_divisors;
-
-		convert_input_layout_desc(input_layout_desc.count, static_cast<const api::input_element *>(input_layout_desc.data), vertex_bindings, vertex_attributes, vertex_binding_divisors);
-
 		VkPipelineVertexInputDivisorStateCreateInfo vertex_input_divisor_state_info;
-
-		VkPipelineVertexInputStateCreateInfo vertex_input_state_info = create_info.pVertexInputState != nullptr ? *create_info.pVertexInputState : VkPipelineVertexInputStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-		create_info.pVertexInputState = &vertex_input_state_info;
-		if (!vertex_binding_divisors.empty())
+		VkPipelineVertexInputStateCreateInfo vertex_input_state_info;
+		VkPipelineInputAssemblyStateCreateInfo input_assembly_state_info;
+#if VK_KHR_pipeline_library
+		if ((library_flags & VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) != 0)
+#endif
 		{
-			replace_or_append_structure_chain_node(vertex_input_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO, vertex_input_divisor_state_info, pnext_restore_links);
-			vertex_input_divisor_state_info.vertexBindingDivisorCount = static_cast<uint32_t>(vertex_binding_divisors.size());
-			vertex_input_divisor_state_info.pVertexBindingDivisors = vertex_binding_divisors.data();
+			convert_input_layout_desc(input_layout_desc.count, static_cast<const api::input_element *>(input_layout_desc.data), vertex_bindings, vertex_attributes, vertex_binding_divisors);
+
+			vertex_input_state_info = create_info.pVertexInputState != nullptr ? *create_info.pVertexInputState : VkPipelineVertexInputStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+			create_info.pVertexInputState = &vertex_input_state_info;
+			if (!vertex_binding_divisors.empty())
+			{
+				replace_or_append_structure_chain_node(vertex_input_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO, vertex_input_divisor_state_info, pnext_restore_links);
+				vertex_input_divisor_state_info.vertexBindingDivisorCount = static_cast<uint32_t>(vertex_binding_divisors.size());
+				vertex_input_divisor_state_info.pVertexBindingDivisors = vertex_binding_divisors.data();
+			}
+			vertex_input_state_info.vertexBindingDescriptionCount = static_cast<uint32_t>(vertex_bindings.size());
+			vertex_input_state_info.pVertexBindingDescriptions = vertex_bindings.data();
+			vertex_input_state_info.vertexAttributeDescriptionCount = static_cast<uint32_t>(vertex_attributes.size());
+			vertex_input_state_info.pVertexAttributeDescriptions = vertex_attributes.data();
+
+			input_assembly_state_info = create_info.pInputAssemblyState != nullptr ? *create_info.pInputAssemblyState : VkPipelineInputAssemblyStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+			create_info.pInputAssemblyState = &input_assembly_state_info;
+			if (topology != api::primitive_topology::undefined)
+				input_assembly_state_info.topology = convert_primitive_topology(topology);
 		}
-		vertex_input_state_info.vertexBindingDescriptionCount = static_cast<uint32_t>(vertex_bindings.size());
-		vertex_input_state_info.pVertexBindingDescriptions = vertex_bindings.data();
-		vertex_input_state_info.vertexAttributeDescriptionCount = static_cast<uint32_t>(vertex_attributes.size());
-		vertex_input_state_info.pVertexAttributeDescriptions = vertex_attributes.data();
 
-		VkPipelineInputAssemblyStateCreateInfo input_assembly_state_info = create_info.pInputAssemblyState != nullptr ? *create_info.pInputAssemblyState : VkPipelineInputAssemblyStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-		create_info.pInputAssemblyState = &input_assembly_state_info;
-		input_assembly_state_info.topology = convert_primitive_topology(topology);
-
-		VkPipelineTessellationStateCreateInfo tessellation_state_info = create_info.pTessellationState != nullptr ? *create_info.pTessellationState : VkPipelineTessellationStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO };
-		create_info.pTessellationState = &tessellation_state_info;
-		if (input_assembly_state_info.topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST)
-			tessellation_state_info.patchControlPoints = static_cast<uint32_t>(topology) - static_cast<uint32_t>(api::primitive_topology::patch_list_01_cp) + 1;
-
-		VkPipelineViewportStateCreateInfo viewport_state_info = create_info.pViewportState != nullptr ? *create_info.pViewportState : VkPipelineViewportStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-		create_info.pViewportState = &viewport_state_info;
-		// Counts have to be zero if they are dynamic too
-		viewport_state_info.scissorCount = std::find(dynamic_states.begin(), dynamic_states.end(), VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT) == dynamic_states.end() ? viewport_count : 0;
-		viewport_state_info.viewportCount = std::find(dynamic_states.begin(), dynamic_states.end(), VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT) == dynamic_states.end() ? viewport_count : 0;
-
+		VkPipelineTessellationStateCreateInfo tessellation_state_info;
+		VkPipelineViewportStateCreateInfo viewport_state_info;
 		VkPipelineRasterizationStateCreateInfo rasterization_state_info;
-		{
-			rasterization_state_info = create_info.pRasterizationState != nullptr ? *create_info.pRasterizationState : VkPipelineRasterizationStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-			create_info.pRasterizationState = &rasterization_state_info;
-		}
-
 #if VK_EXT_conservative_rasterization
 		VkPipelineRasterizationConservativeStateCreateInfoEXT conservative_rasterization_info;
-		if (rasterizer_desc.conservative_rasterization != 0 || find_in_structure_chain<VkPipelineRasterizationConservativeStateCreateInfoEXT>(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT) != nullptr)
-		{
-			if (rasterizer_desc.conservative_rasterization != 0 && !vk.EXT_conservative_rasterization)
-				goto exit_failure;
-
-			replace_or_append_structure_chain_node(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT, conservative_rasterization_info, pnext_restore_links);
-		}
 #endif
-
-		convert_rasterizer_desc(rasterizer_desc, rasterization_state_info);
-		rasterization_state_info.lineWidth = 1.0f;
-
 #if VK_EXT_transform_feedback
 		VkPipelineRasterizationStateStreamCreateInfoEXT stream_rasterization_info;
-		if (stream_output_desc.rasterized_stream != 0)
+#endif
+#if VK_KHR_pipeline_library
+		if ((library_flags & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) != 0)
+#endif
 		{
-			replace_or_append_structure_chain_node(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_STREAM_CREATE_INFO_EXT, stream_rasterization_info, pnext_restore_links);
+			if (orig_create_info == nullptr || create_info.pTessellationState != nullptr || hs_desc.code_size != 0 || ds_desc.code_size != 0)
+			{
+				tessellation_state_info = create_info.pTessellationState != nullptr ? *create_info.pTessellationState : VkPipelineTessellationStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO };
+				create_info.pTessellationState = &tessellation_state_info;
+				if (topology >= api::primitive_topology::patch_list_01_cp && topology <= api::primitive_topology::patch_list_32_cp)
+					tessellation_state_info.patchControlPoints = static_cast<uint32_t>(topology) - static_cast<uint32_t>(api::primitive_topology::patch_list_01_cp) + 1;
+			}
 
-			convert_stream_output_desc(stream_output_desc, rasterization_state_info);
-		}
+			if (orig_create_info == nullptr || create_info.pViewportState != nullptr)
+			{
+				viewport_state_info = create_info.pViewportState != nullptr ? *create_info.pViewportState : VkPipelineViewportStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+				create_info.pViewportState = &viewport_state_info;
+				// Counts have to be zero if they are dynamic too
+				viewport_state_info.scissorCount = std::find(dynamic_states.begin(), dynamic_states.end(), VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT) == dynamic_states.end() ? viewport_count : 0;
+				viewport_state_info.viewportCount = std::find(dynamic_states.begin(), dynamic_states.end(), VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT) == dynamic_states.end() ? viewport_count : 0;
+			}
+
+			rasterization_state_info = create_info.pRasterizationState != nullptr ? *create_info.pRasterizationState : VkPipelineRasterizationStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+			create_info.pRasterizationState = &rasterization_state_info;
+
+#if VK_EXT_conservative_rasterization
+			if (rasterizer_desc.conservative_rasterization != 0 || find_in_structure_chain<VkPipelineRasterizationConservativeStateCreateInfoEXT>(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT) != nullptr)
+			{
+				if (rasterizer_desc.conservative_rasterization != 0 && !vk.EXT_conservative_rasterization)
+					goto exit_failure;
+
+				replace_or_append_structure_chain_node(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT, conservative_rasterization_info, pnext_restore_links);
+			}
 #endif
 
-		VkPipelineMultisampleStateCreateInfo multisample_state_info = create_info.pMultisampleState != nullptr ? *create_info.pMultisampleState : VkPipelineMultisampleStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-		create_info.pMultisampleState = &multisample_state_info;
-		multisample_state_info.rasterizationSamples = sample_count != 0 ? static_cast<VkSampleCountFlagBits>(sample_count) : VK_SAMPLE_COUNT_1_BIT;
-		multisample_state_info.pSampleMask = &sample_mask;
+			convert_rasterizer_desc(rasterizer_desc, rasterization_state_info);
+			rasterization_state_info.lineWidth = 1.0f;
 
-		VkPipelineDepthStencilStateCreateInfo depth_stencil_state_info = create_info.pDepthStencilState != nullptr ? *create_info.pDepthStencilState : VkPipelineDepthStencilStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-		create_info.pDepthStencilState = &depth_stencil_state_info;
-		convert_depth_stencil_desc(depth_stencil_desc, depth_stencil_state_info);
-		depth_stencil_state_info.depthBoundsTestEnable = VK_FALSE;
-		depth_stencil_state_info.minDepthBounds = 0.0f;
-		depth_stencil_state_info.maxDepthBounds = 1.0f;
+#if VK_EXT_transform_feedback
+			if (stream_output_desc.rasterized_stream != 0)
+			{
+				replace_or_append_structure_chain_node(rasterization_state_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_STREAM_CREATE_INFO_EXT, stream_rasterization_info, pnext_restore_links);
 
-		VkPipelineColorBlendStateCreateInfo color_blend_state_info = create_info.pColorBlendState != nullptr ? *create_info.pColorBlendState : VkPipelineColorBlendStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-		create_info.pColorBlendState = &color_blend_state_info;
-		color_blend_state_info.attachmentCount = 8;
-		temp_mem<VkPipelineColorBlendAttachmentState, 8> attachment_info(color_blend_state_info.attachmentCount);
-		color_blend_state_info.pAttachments = attachment_info.p;
-		convert_blend_desc(blend_desc, color_blend_state_info, multisample_state_info);
+				convert_stream_output_desc(stream_output_desc, rasterization_state_info);
+			}
+#endif
+		}
 
+		VkPipelineDepthStencilStateCreateInfo depth_stencil_state_info;
+#if VK_KHR_pipeline_library
+		if ((library_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)
+#endif
+		{
+			if (orig_create_info == nullptr || create_info.pDepthStencilState != nullptr)
+			{
+				depth_stencil_state_info = create_info.pDepthStencilState != nullptr ? *create_info.pDepthStencilState : VkPipelineDepthStencilStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+				create_info.pDepthStencilState = &depth_stencil_state_info;
+				convert_depth_stencil_desc(depth_stencil_desc, depth_stencil_state_info);
+				if (orig_create_info == nullptr)
+				{
+					depth_stencil_state_info.depthBoundsTestEnable = VK_FALSE;
+					depth_stencil_state_info.minDepthBounds = 0.0f;
+					depth_stencil_state_info.maxDepthBounds = 1.0f;
+				}
+			}
+		}
+
+		VkPipelineMultisampleStateCreateInfo multisample_state_info;
+		VkPipelineColorBlendStateCreateInfo color_blend_state_info;
+		temp_mem<VkPipelineColorBlendAttachmentState, 8> attachment_info(8);
 		temp_mem<VkFormat, 8> attachment_formats(render_target_formats.count);
-		color_blend_state_info.attachmentCount = 0;
-		for (uint32_t i = 0; i < render_target_formats.count; ++i, ++color_blend_state_info.attachmentCount)
-			attachment_formats[i] = convert_format(static_cast<const api::format *>(render_target_formats.data)[i]);
-
 #if VK_KHR_dynamic_rendering
 		VkPipelineRenderingCreateInfo dynamic_rendering_info;
-		if (create_info.renderPass == VK_NULL_HANDLE && vk.KHR_dynamic_rendering)
-		{
-			replace_or_append_structure_chain_node(create_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, dynamic_rendering_info, pnext_restore_links);
-
-			dynamic_rendering_info.colorAttachmentCount = color_blend_state_info.attachmentCount;
-			dynamic_rendering_info.pColorAttachmentFormats = attachment_formats.p;
-
-			const VkFormat depth_stencil_format_vk = convert_format(depth_stencil_format);
-			dynamic_rendering_info.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
-			dynamic_rendering_info.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
-			if (aspect_flags_from_format(depth_stencil_format_vk) & VK_IMAGE_ASPECT_DEPTH_BIT)
-				dynamic_rendering_info.depthAttachmentFormat = depth_stencil_format_vk;
-			if (aspect_flags_from_format(depth_stencil_format_vk) & VK_IMAGE_ASPECT_STENCIL_BIT)
-				dynamic_rendering_info.stencilAttachmentFormat = depth_stencil_format_vk;
-
-		}
-		else
 #endif
-		if (create_info.renderPass == VK_NULL_HANDLE)
+#if VK_KHR_pipeline_library
+		if ((library_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) != 0)
+#endif
 		{
-			const uint32_t max_attachments = color_blend_state_info.attachmentCount + 1;
+			multisample_state_info = create_info.pMultisampleState != nullptr ? *create_info.pMultisampleState : VkPipelineMultisampleStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+			create_info.pMultisampleState = &multisample_state_info;
+			multisample_state_info.rasterizationSamples = sample_count != 0 ? static_cast<VkSampleCountFlagBits>(sample_count) : VK_SAMPLE_COUNT_1_BIT;
+			multisample_state_info.pSampleMask = &sample_mask;
 
-			temp_mem<VkAttachmentReference, 9> attach_refs(max_attachments);
-			temp_mem<VkAttachmentDescription, 9> attach_descs(max_attachments);
+			color_blend_state_info = create_info.pColorBlendState != nullptr ? *create_info.pColorBlendState : VkPipelineColorBlendStateCreateInfo { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+			create_info.pColorBlendState = &color_blend_state_info;
+			color_blend_state_info.attachmentCount = 8;
+			color_blend_state_info.pAttachments = attachment_info.p;
+			convert_blend_desc(blend_desc, color_blend_state_info, multisample_state_info);
 
-			VkSubpassDependency subdep = {};
-			subdep.srcSubpass = VK_SUBPASS_EXTERNAL;
-			subdep.dstSubpass = 0;
-			subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-			subdep.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-			subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-			subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			color_blend_state_info.attachmentCount = 0;
+			for (uint32_t i = 0; i < render_target_formats.count; ++i, ++color_blend_state_info.attachmentCount)
+				attachment_formats[i] = convert_format(static_cast<const api::format *>(render_target_formats.data)[i]);
 
-			VkSubpassDescription subpass = {};
-			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-			subpass.colorAttachmentCount = color_blend_state_info.attachmentCount;
-			subpass.pColorAttachments = attach_refs.p;
-			subpass.pDepthStencilAttachment = (depth_stencil_format != api::format::unknown) ? &attach_refs[color_blend_state_info.attachmentCount] : nullptr;
-
-			VkRenderPassCreateInfo render_pass_create_info { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
-			render_pass_create_info.attachmentCount = subpass.colorAttachmentCount + (subpass.pDepthStencilAttachment != nullptr ? 1 : 0);
-			render_pass_create_info.pAttachments = attach_descs.p;
-			render_pass_create_info.subpassCount = 1;
-			render_pass_create_info.pSubpasses = &subpass;
-			render_pass_create_info.dependencyCount = 1;
-			render_pass_create_info.pDependencies = &subdep;
-
-			for (uint32_t i = 0; i < subpass.colorAttachmentCount; ++i)
+#if VK_KHR_dynamic_rendering
+			if (create_info.renderPass == VK_NULL_HANDLE && vk.KHR_dynamic_rendering)
 			{
-				VkAttachmentReference &attach_ref = attach_refs[i];
-				attach_ref.attachment = i;
-				attach_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				replace_or_append_structure_chain_node(create_info.pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, dynamic_rendering_info, pnext_restore_links);
 
-				VkAttachmentDescription &attach_desc = attach_descs[i];
-				attach_desc.flags = 0;
-				attach_desc.format = attachment_formats[i];
-				attach_desc.samples = multisample_state_info.rasterizationSamples;
-				attach_desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-				attach_desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-				attach_desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-				attach_desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-				attach_desc.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-				attach_desc.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				dynamic_rendering_info.colorAttachmentCount = color_blend_state_info.attachmentCount;
+				dynamic_rendering_info.pColorAttachmentFormats = attachment_formats.p;
+
+				const VkFormat depth_stencil_format_vk = convert_format(depth_stencil_format);
+				dynamic_rendering_info.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+				dynamic_rendering_info.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+				if (aspect_flags_from_format(depth_stencil_format_vk) & VK_IMAGE_ASPECT_DEPTH_BIT)
+					dynamic_rendering_info.depthAttachmentFormat = depth_stencil_format_vk;
+				if (aspect_flags_from_format(depth_stencil_format_vk) & VK_IMAGE_ASPECT_STENCIL_BIT)
+					dynamic_rendering_info.stencilAttachmentFormat = depth_stencil_format_vk;
 			}
-
-			if (subpass.pDepthStencilAttachment != nullptr)
+			else
+#endif
+			if (create_info.renderPass == VK_NULL_HANDLE)
 			{
-				VkAttachmentReference &attach_ref = attach_refs[subpass.colorAttachmentCount];
-				attach_ref.attachment = subpass.colorAttachmentCount;
-				attach_ref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+				const uint32_t max_attachments = color_blend_state_info.attachmentCount + 1;
 
-				VkAttachmentDescription &attach_desc = attach_descs[subpass.colorAttachmentCount];
-				attach_desc.flags = 0;
-				attach_desc.format = convert_format(depth_stencil_format);
-				attach_desc.samples = multisample_state_info.rasterizationSamples;
-				attach_desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-				attach_desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-				attach_desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-				attach_desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
-				attach_desc.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				attach_desc.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+				temp_mem<VkAttachmentReference, 9> attach_refs(max_attachments);
+				temp_mem<VkAttachmentDescription, 9> attach_descs(max_attachments);
+
+				VkSubpassDependency subdep = {};
+				subdep.srcSubpass = VK_SUBPASS_EXTERNAL;
+				subdep.dstSubpass = 0;
+				subdep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+				subdep.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+				subdep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+				subdep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+				VkSubpassDescription subpass = {};
+				subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+				subpass.colorAttachmentCount = color_blend_state_info.attachmentCount;
+				subpass.pColorAttachments = attach_refs.p;
+				subpass.pDepthStencilAttachment = (depth_stencil_format != api::format::unknown) ? &attach_refs[color_blend_state_info.attachmentCount] : nullptr;
+
+				VkRenderPassCreateInfo render_pass_create_info { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
+				render_pass_create_info.attachmentCount = subpass.colorAttachmentCount + (subpass.pDepthStencilAttachment != nullptr ? 1 : 0);
+				render_pass_create_info.pAttachments = attach_descs.p;
+				render_pass_create_info.subpassCount = 1;
+				render_pass_create_info.pSubpasses = &subpass;
+				render_pass_create_info.dependencyCount = 1;
+				render_pass_create_info.pDependencies = &subdep;
+
+				for (uint32_t i = 0; i < subpass.colorAttachmentCount; ++i)
+				{
+					VkAttachmentReference &attach_ref = attach_refs[i];
+					attach_ref.attachment = i;
+					attach_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+					VkAttachmentDescription &attach_desc = attach_descs[i];
+					attach_desc.flags = 0;
+					attach_desc.format = attachment_formats[i];
+					attach_desc.samples = multisample_state_info.rasterizationSamples;
+					attach_desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+					attach_desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+					attach_desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+					attach_desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+					attach_desc.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+					attach_desc.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				}
+
+				if (subpass.pDepthStencilAttachment != nullptr)
+				{
+					VkAttachmentReference &attach_ref = attach_refs[subpass.colorAttachmentCount];
+					attach_ref.attachment = subpass.colorAttachmentCount;
+					attach_ref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+					VkAttachmentDescription &attach_desc = attach_descs[subpass.colorAttachmentCount];
+					attach_desc.flags = 0;
+					attach_desc.format = convert_format(depth_stencil_format);
+					attach_desc.samples = multisample_state_info.rasterizationSamples;
+					attach_desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+					attach_desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+					attach_desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+					attach_desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+					attach_desc.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+					attach_desc.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+				}
+
+				if (vk.CreateRenderPass(_orig, &render_pass_create_info, nullptr, &render_pass) != VK_SUCCESS)
+					goto exit_failure;
+
+				create_info.renderPass = render_pass;
+				create_info.subpass = 0;
 			}
-
-			if (vk.CreateRenderPass(_orig, &render_pass_create_info, nullptr, &render_pass) != VK_SUCCESS)
-				goto exit_failure;
-
-			create_info.renderPass = render_pass;
-			create_info.subpass = 0;
 		}
 
 #if VK_KHR_pipeline_library
