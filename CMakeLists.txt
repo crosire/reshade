@@ -49,8 +49,6 @@ set(RESHADE_SOURCE
   res/version.h
   source/ini_file.cpp
   source/ini_file.hpp
-  source/input.cpp
-  source/input.hpp
   source/platform_utils.hpp
   source/runtime.cpp
   source/runtime.hpp
@@ -112,11 +110,11 @@ set(RESHADE_SOURCE_WINDOWS
   source/hook.hpp
   source/hook_manager.cpp
   source/hook_manager.hpp
-  source/input_windows.cpp
   source/platform_utils_windows.cpp
   source/windows/dinput.cpp
   source/windows/dinput8.cpp
   source/windows/user32.cpp
+  source/windows/user32_input.cpp
   source/windows/ws2_32.cpp
   source/windows/xinput.cpp
 )

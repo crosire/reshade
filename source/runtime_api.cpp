@@ -7,54 +7,124 @@
 #include "runtime_effect.hpp"
 #include "ini_file.hpp"
 #include "addon_manager.hpp"
-#include "input.hpp"
-#include <algorithm> // std::all_of, std::find, std::find_if, std::for_each, std::remove_if
+#include <cassert>
+#include <algorithm> // std::all_of, std::copy_n, std::find, std::find_if, std::for_each, std::remove_if
 
 extern bool resolve_path(std::filesystem::path &path, std::error_code &ec, const std::filesystem::path &base = g_reshade_base_path);
 extern bool resolve_preset_path(std::filesystem::path &path, std::error_code &ec);
 
 bool reshade::runtime::is_key_down(uint32_t keycode) const
 {
-	return _input != nullptr && _input->is_key_down(keycode);
+	assert(keycode < std::size(_keys));
+	return keycode < std::size(_keys) && (_keys[keycode] & 0x80) == 0x80;
 }
 bool reshade::runtime::is_key_pressed(uint32_t keycode) const
 {
-	return _input != nullptr && _input->is_key_pressed(keycode);
+	assert(keycode < std::size(_keys));
+	return keycode > 0 && keycode < std::size(_keys) && (_keys[keycode] & 0x88) == 0x88 && !is_key_repeated(keycode);
+}
+bool reshade::runtime::is_key_pressed(uint32_t keycode, bool ctrl, bool shift, bool alt) const
+{
+	if (keycode == 0)
+		return false;
+
+	const bool key_down = is_key_pressed(keycode), ctrl_down = is_key_down(0x11), shift_down = is_key_down(0x10), alt_down = is_key_down(0x12);
+	if (_force_shortcut_modifiers) // Modifier state is required to match
+		return key_down && (ctrl == ctrl_down && shift == shift_down && alt == alt_down);
+	else // Modifier state is optional and only has to match when down
+		return key_down && (!ctrl || ctrl_down) && (!shift || shift_down) && (!alt || alt_down);
 }
 bool reshade::runtime::is_key_released(uint32_t keycode) const
 {
-	return _input != nullptr && _input->is_key_released(keycode);
+	assert(keycode < std::size(_keys));
+	return keycode > 0 && keycode < std::size(_keys) && (_keys[keycode] & 0x88) == 0x08;
 }
-bool reshade::runtime::is_mouse_button_down(uint32_t button) const
+bool reshade::runtime::is_key_repeated(uint32_t keycode) const
 {
-	return _input != nullptr && _input->is_mouse_button_down(button);
-}
-bool reshade::runtime::is_mouse_button_pressed(uint32_t button) const
-{
-	return _input != nullptr && _input->is_mouse_button_pressed(button);
-}
-bool reshade::runtime::is_mouse_button_released(uint32_t button) const
-{
-	return _input != nullptr && _input->is_mouse_button_released(button);
+	assert(keycode < std::size(_keys));
+	return keycode < std::size(_keys) && (_last_keys[keycode] & 0x80) == 0x80 && (_keys[keycode] & 0x80) == 0x80;
 }
 
 uint32_t reshade::runtime::last_key_pressed() const
 {
-	return _input != nullptr ? _input->last_key_pressed() : 0u;
+	for (uint32_t i = 0x04; i < std::size(_keys); i++)
+		if (is_key_pressed(i))
+			return i;
+	return 0;
 }
 uint32_t reshade::runtime::last_key_released() const
 {
-	return _input != nullptr ? _input->last_key_released() : 0u;
+	for (uint32_t i = 0x04; i < std::size(_keys); i++)
+		if (is_key_released(i))
+			return i;
+	return 0;
+}
+
+static uint32_t mouse_button_to_keycode(uint32_t button)
+{
+	assert(button < 5);
+	// Mouse buttons map to virtual key codes 0x01 (left), 0x02 (right), 0x04 (middle), 0x05 (X1) and 0x06 (X2), skipping 0x03 (VK_CANCEL)
+	return 0x01 + button + (button < 2 ? 0 : 1);
+}
+
+bool reshade::runtime::is_mouse_button_down(uint32_t button) const
+{
+	return is_key_down(mouse_button_to_keycode(button));
+}
+bool reshade::runtime::is_mouse_button_pressed(uint32_t button) const
+{
+	return is_key_pressed(mouse_button_to_keycode(button));
+}
+bool reshade::runtime::is_mouse_button_released(uint32_t button) const
+{
+	return is_key_released(mouse_button_to_keycode(button));
 }
 
 void reshade::runtime::get_mouse_cursor_position(uint32_t *out_x, uint32_t *out_y, int16_t *out_wheel_delta) const
 {
 	if (out_x != nullptr)
-		*out_x = (_input != nullptr) ? _input->mouse_position_x() : 0;
+		*out_x = _mouse_position[0];
 	if (out_y != nullptr)
-		*out_y = (_input != nullptr) ? _input->mouse_position_y() : 0;
+		*out_y = _mouse_position[1];
 	if (out_wheel_delta != nullptr)
-		*out_wheel_delta = (_input != nullptr) ? _input->mouse_wheel_delta() : 0;
+		*out_wheel_delta = _mouse_wheel_delta;
+}
+
+void reshade::runtime::set_key_down(uint32_t keycode, unsigned int time)
+{
+	assert(keycode < std::size(_keys));
+	// Remember whether the key down event was blocked, so that the matching key up event can be blocked too (and is passed on otherwise, so that the key does not get stuck for the application)
+	_keys[keycode] = _block_keyboard ? 0x8C : 0x88;
+	_keys_time[keycode] = time;
+}
+void reshade::runtime::set_key_up(uint32_t keycode, unsigned int time)
+{
+	assert(keycode < std::size(_keys));
+	_keys[keycode] = 0x08;
+	_keys_time[keycode] = time;
+}
+void reshade::runtime::add_text_input(wchar_t c)
+{
+	_text_input += c;
+}
+
+void reshade::runtime::set_mouse_button_down(uint32_t button)
+{
+	_keys[mouse_button_to_keycode(button)] = 0x88;
+}
+void reshade::runtime::set_mouse_button_up(uint32_t button)
+{
+	_keys[mouse_button_to_keycode(button)] = 0x08;
+}
+
+void reshade::runtime::set_mouse_cursor_position(uint32_t x, uint32_t y)
+{
+	_mouse_position[0] = x;
+	_mouse_position[1] = y;
+}
+void reshade::runtime::add_mouse_wheel_delta(int16_t delta)
+{
+	_mouse_wheel_delta += delta;
 }
 
 void reshade::runtime::block_input_next_frame()

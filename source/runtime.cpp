@@ -13,7 +13,6 @@
 #include "dll_resources.hpp"
 #include "ini_file.hpp"
 #include "addon_manager.hpp"
-#include "input.hpp"
 #include "platform_utils.hpp"
 #include "reshade_api_object_impl.hpp"
 #include <set>
@@ -364,6 +363,11 @@ reshade::runtime::~runtime()
 
 	deinit_gui();
 #endif
+
+	// Ensure this effect runtime no longer contributes to input blocking after it was destroyed
+	block_mouse_input(false);
+	block_keyboard_input(false);
+	block_mouse_cursor_warping(false);
 }
 
 bool reshade::runtime::on_init()
@@ -551,16 +555,6 @@ bool reshade::runtime::on_init()
 		goto exit_failure;
 #endif
 
-	{
-		const input::window_handle window = get_hwnd();
-		if (window != nullptr && !_is_vr)
-			_input = input::register_window(window);
-		else
-			_input.reset();
-
-		_primary_input_handler = _input.use_count() == 1 || (_input == nullptr && _input_gamepad != nullptr);
-	}
-
 	// Reset frame count to zero so effects are loaded in 'update_effects'
 	_frame_count = 0;
 
@@ -721,9 +715,7 @@ void reshade::runtime::on_present()
 	}
 
 	// Lock input so it cannot be modified by other threads while we are reading it here
-	std::unique_lock<std::recursive_mutex> input_lock;
-	if (_input != nullptr)
-		input_lock = _input->lock();
+	const std::unique_lock<std::recursive_mutex> input_lock = lock_input();
 
 	update_effects();
 
@@ -770,9 +762,9 @@ void reshade::runtime::on_present()
 	_should_save_screenshot = false;
 
 	// Handle keyboard shortcuts
-	if (!_ignore_shortcuts && _input != nullptr)
+	if (!_ignore_shortcuts)
 	{
-		if (_input->is_key_pressed(_effects_key_data, _force_shortcut_modifiers))
+		if (is_key_pressed(_effects_key_data))
 		{
 #if RESHADE_ADDON
 			if (!invoke_addon_event<addon_event::reshade_set_effects_state>(this, !_effects_enabled))
@@ -780,7 +772,7 @@ void reshade::runtime::on_present()
 				_effects_enabled = !_effects_enabled;
 		}
 
-		if (_input->is_key_pressed(_screenshot_key_data, _force_shortcut_modifiers))
+		if (is_key_pressed(_screenshot_key_data))
 		{
 			_screenshot_count++;
 			_should_save_screenshot = true; // Remember that we want to save a screenshot next frame
@@ -798,7 +790,7 @@ void reshade::runtime::on_present()
 
 					for (uniform &variable : effect.uniforms)
 					{
-						if (_input->is_key_pressed(variable.toggle_key_data, _force_shortcut_modifiers))
+						if (is_key_pressed(variable.toggle_key_data))
 						{
 							assert(variable.supports_toggle_key());
 
@@ -839,7 +831,7 @@ void reshade::runtime::on_present()
 
 				for (technique &tech : _techniques)
 				{
-					if (_input->is_key_pressed(tech.toggle_key_data, _force_shortcut_modifiers))
+					if (is_key_pressed(tech.toggle_key_data))
 					{
 						if (!tech.enabled)
 							enable_technique(tech);
@@ -856,11 +848,11 @@ void reshade::runtime::on_present()
 				}
 			}
 
-			if (_input->is_key_pressed(_reload_key_data, _force_shortcut_modifiers))
+			if (is_key_pressed(_reload_key_data))
 				reload_effects();
 
-			if (const bool reversed = _input->is_key_pressed(_prev_preset_key_data, _force_shortcut_modifiers);
-				reversed || _input->is_key_pressed(_next_preset_key_data, _force_shortcut_modifiers))
+			if (const bool reversed = is_key_pressed(_prev_preset_key_data);
+				reversed || is_key_pressed(_next_preset_key_data))
 			{
 				// The preset shortcut key was pressed down, so start the transition
 				if (switch_to_next_preset(_current_preset_path.parent_path(), reversed))
@@ -870,7 +862,7 @@ void reshade::runtime::on_present()
 			{
 				for (const preset_shortcut &shortcut : _preset_shortcuts)
 				{
-					if (_input->is_key_pressed(shortcut.key_data, _force_shortcut_modifiers))
+					if (is_key_pressed(shortcut.key_data))
 					{
 						if (switch_to_next_preset(shortcut.preset_path))
 							save_config();
@@ -937,11 +929,19 @@ void reshade::runtime::on_present()
 #endif
 	_effects_rendered_this_frame = false;
 
+	// Backup key states from the last processed frame so that state transitions can be identified
+	std::copy_n(_keys, std::size(_keys), _last_keys);
+
 	// Update input status
-	if (_primary_input_handler && _input != nullptr)
-		_input->next_frame();
-	if (_primary_input_handler && _input_gamepad != nullptr)
-		_input_gamepad->next_frame();
+	for (uint8_t &state : _keys)
+		state &= ~0x08;
+
+	_text_input.clear();
+	_mouse_wheel_delta = 0;
+	_last_mouse_position[0] = _mouse_position[0];
+	_last_mouse_position[1] = _mouse_position[1];
+
+	next_input_frame();
 
 	// Save modified INI files
 	if (!ini_file::flush_cache())
@@ -987,11 +987,6 @@ void reshade::runtime::load_config()
 {
 	const ini_file &config = ini_file::load_cache(_config_path);
 
-	if (config.get("INPUT", "GamepadNavigation"))
-		_input_gamepad = input_gamepad::load();
-	else
-		_input_gamepad.reset();
-
 	const auto config_get = [&config](const std::string &section, const std::string &key, auto &values) {
 		if (config.get(section, key, values))
 			return true;
@@ -999,6 +994,7 @@ void reshade::runtime::load_config()
 		return global_config().get(section, key, values);
 	};
 
+	config_get("INPUT", "GamepadNavigation", _gamepad_navigation);
 	config_get("INPUT", "ForceShortcutModifiers", _force_shortcut_modifiers);
 	config_get("INPUT", "KeyScreenshot", _screenshot_key_data);
 	config_get("INPUT", "KeyEffects", _effects_key_data);
@@ -3815,12 +3811,10 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 
 	// Lock input so it cannot be modified by other threads while we are reading it here
 	std::unique_lock<std::recursive_mutex> input_lock;
-	if (_input != nullptr
 #if RESHADE_ADDON
-		&& !_is_in_present_call
+	if (!_is_in_present_call)
 #endif
-		)
-		input_lock = _input->lock();
+		input_lock = lock_input();
 
 	// Update special uniform variables
 	for (effect &effect : _effects)
@@ -3899,7 +3893,6 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 				}
 				break;
 			case special_uniform::key:
-				if (_input != nullptr)
 				{
 					const int keycode = variable.annotation_as_int("keycode");
 					if (keycode <= 7 || keycode >= 256)
@@ -3910,25 +3903,22 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 					{
 						bool current_value = false;
 						get_uniform_value(variable, &current_value);
-						if (_input->is_key_pressed(keycode))
+						if (is_key_pressed(keycode))
 							set_uniform_value(variable, !current_value);
 					}
 					else if (mode == "press")
-						set_uniform_value(variable, _input->is_key_pressed(keycode));
+						set_uniform_value(variable, is_key_pressed(keycode));
 					else
-						set_uniform_value(variable, _input->is_key_down(keycode));
+						set_uniform_value(variable, is_key_down(keycode));
 				}
 				break;
 			case special_uniform::mouse_point:
-				if (_input != nullptr)
-					set_uniform_value(variable, _input->mouse_position_x(), _input->mouse_position_y());
+				set_uniform_value(variable, _mouse_position[0], _mouse_position[1]);
 				break;
 			case special_uniform::mouse_delta:
-				if (_input != nullptr)
-					set_uniform_value(variable, _input->mouse_movement_delta_x(), _input->mouse_movement_delta_y());
+				set_uniform_value(variable, static_cast<int>(_mouse_position[0] - _last_mouse_position[0]), static_cast<int>(_mouse_position[1] - _last_mouse_position[1]));
 				break;
 			case special_uniform::mouse_button:
-				if (_input != nullptr)
 				{
 					const int keycode = variable.annotation_as_int("keycode");
 					if (keycode < 0 || keycode >= 5)
@@ -3939,17 +3929,16 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 					{
 						bool current_value = false;
 						get_uniform_value(variable, &current_value);
-						if (_input->is_mouse_button_pressed(keycode))
+						if (is_mouse_button_pressed(keycode))
 							set_uniform_value(variable, !current_value);
 					}
 					else if (mode == "press")
-						set_uniform_value(variable, _input->is_mouse_button_pressed(keycode));
+						set_uniform_value(variable, is_mouse_button_pressed(keycode));
 					else
-						set_uniform_value(variable, _input->is_mouse_button_down(keycode));
+						set_uniform_value(variable, is_mouse_button_down(keycode));
 				}
 				break;
 			case special_uniform::mouse_wheel:
-				if (_input != nullptr)
 				{
 					const float min = variable.annotation_as_float("min");
 					const float max = variable.annotation_as_float("max");
@@ -3959,7 +3948,7 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 
 					float value[2] = { 0, 0 };
 					get_uniform_value(variable, value, 2);
-					value[1] = _input->mouse_wheel_delta();
+					value[1] = _mouse_wheel_delta;
 					value[0] = value[0] + value[1] * step;
 					if (min != max)
 					{

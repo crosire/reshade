@@ -23,4 +23,9 @@ namespace reshade::utils
 	/// Plays the specified audio file asynchronously.
 	/// </summary>
 	void play_sound_async(const std::filesystem::path &audio_file);
+
+	/// <summary>
+	/// Checks whether the current keyboard layout is German.
+	/// </summary>
+	bool is_keyboard_layout_german();
 }

@@ -12,7 +12,6 @@
 #include "dll_resources.hpp"
 #include "ini_file.hpp"
 #include "addon_manager.hpp"
-#include "input.hpp"
 #include "imgui_widgets.hpp"
 #include "localization.hpp"
 #include "platform_utils.hpp"
@@ -283,10 +282,10 @@ void reshade::runtime::build_font_atlas()
 
 void reshade::runtime::load_config_gui(const ini_file &config)
 {
-	if (_input_gamepad != nullptr)
+	if (_gamepad_navigation)
 		_imgui_context->IO.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
 	else
-		_imgui_context->IO.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+		_imgui_context->IO.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad, _imgui_context->IO.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
 
 	const auto config_get = [&config](const std::string &section, const std::string &key, auto &values) {
 		if (config.get(section, key, values))
@@ -772,38 +771,31 @@ void reshade::runtime::draw_gui()
 	bool show_overlay = _show_overlay;
 	api::input_source show_overlay_source = _imgui_context->NavInputSource == ImGuiInputSource_Mouse ? api::input_source::mouse : api::input_source::keyboard;
 
-	if (_input != nullptr)
-	{
-		if (_show_overlay && !_ignore_shortcuts && _input->is_key_pressed(input::key_escape) &&
-			(_input_processing_mode == 2 || (_input_processing_mode == 1 && (_imgui_context->IO.WantCaptureMouse || _imgui_context->IO.WantCaptureKeyboard))) && !_imgui_context->IO.NavVisible)
-			show_overlay = false; // Close when pressing the escape button, input focus is on the overlay and not currently navigating with the keyboard
-		else if (!_ignore_shortcuts && _input->is_key_pressed(_overlay_key_data, _force_shortcut_modifiers) && _imgui_context->ActiveId == 0)
-			show_overlay = !_show_overlay;
+	if (_show_overlay && !_ignore_shortcuts && is_key_pressed(0x1B /* VK_ESCAPE */) &&
+		(_input_processing_mode == 2 || (_input_processing_mode == 1 && (_imgui_context->IO.WantCaptureMouse || _imgui_context->IO.WantCaptureKeyboard))) && !_imgui_context->IO.NavVisible)
+		show_overlay = false; // Close when pressing the escape button, input focus is on the overlay and not currently navigating with the keyboard
+	else if (!_ignore_shortcuts && is_key_pressed(_overlay_key_data) && _imgui_context->ActiveId == 0)
+		show_overlay = !_show_overlay;
 
-		if (!_ignore_shortcuts)
-		{
-			if (_input->is_key_pressed(_fps_key_data, _force_shortcut_modifiers))
-				_show_fps = _show_fps ? 0 : 1;
-			if (_input->is_key_pressed(_frametime_key_data, _force_shortcut_modifiers))
-				_show_frametime = _show_frametime ? 0 : 1;
-		}
+	if (!_ignore_shortcuts)
+	{
+		if (is_key_pressed(_fps_key_data))
+			_show_fps = _show_fps ? 0 : 1;
+		if (is_key_pressed(_frametime_key_data))
+			_show_frametime = _show_frametime ? 0 : 1;
 	}
 
-	if (_input_gamepad != nullptr)
+	// Gamepad state is passed on to ImGui every frame (even if no GUI elements are drawn), so that the button combination to open the overlay is detected
+	if (_gamepad_navigation && update_gamepad_input())
 	{
-		if (_input_gamepad->is_button_down(input_gamepad::button_left_shoulder) &&
-			_input_gamepad->is_button_down(input_gamepad::button_right_shoulder) &&
-			_input_gamepad->is_button_pressed(input_gamepad::button_start))
-		{
-			show_overlay = !_show_overlay;
-			show_overlay_source = api::input_source::gamepad;
-		}
+		show_overlay = !_show_overlay;
+		show_overlay_source = api::input_source::gamepad;
 	}
 
 	if (show_overlay != _show_overlay)
 		open_overlay(show_overlay, show_overlay_source);
 
-	const bool show_splash_window = _show_splash && (is_loading() || (_reload_count <= 1 && (_last_present_time - _last_reload_time) < std::chrono::seconds(5)) || (!_show_overlay && _tutorial_index == 0 && _input != nullptr));
+	const bool show_splash_window = _show_splash && (is_loading() || (_reload_count <= 1 && (_last_present_time - _last_reload_time) < std::chrono::seconds(5)) || (!_show_overlay && _tutorial_index == 0 && get_hwnd() != nullptr));
 
 	// Do not show this message in the same frame the screenshot is taken (so that it won't show up on the GUI screenshot)
 	const bool show_screenshot_message = (_show_screenshot_message || !_last_screenshot_save_successful) && !_should_save_screenshot && (_last_present_time - _last_screenshot_time) < std::chrono::seconds(_last_screenshot_save_successful ? 3 : 5);
@@ -839,12 +831,13 @@ void reshade::runtime::draw_gui()
 #endif
 		)
 	{
-		if (_primary_input_handler && _input != nullptr)
-		{
-			_input->block_mouse_input(_block_input_next_frame);
-			_input->block_keyboard_input(_block_input_next_frame);
-			_input->block_mouse_cursor_warping(_block_input_next_frame);
-		}
+		block_mouse_input(_block_input_next_frame);
+		block_keyboard_input(_block_input_next_frame);
+		block_mouse_cursor_warping(_block_input_next_frame);
+
+		// Discard any input events that were queued (e.g. gamepad state), since they are not processed without a new ImGui frame and would otherwise pile up
+		// This is fine, since all input is passed on as state rather than as transitions, so the next frame will queue events for anything that changed in the meantime
+		_imgui_context->InputEventsQueue.resize(0);
 		return; // Early-out to avoid costly ImGui calls when no GUI elements are on the screen
 	}
 
@@ -857,183 +850,143 @@ void reshade::runtime::draw_gui()
 	imgui_io.DeltaTime = _last_frame_duration.count() * 1e-9f;
 	imgui_io.DisplaySize.x = static_cast<float>(_width);
 	imgui_io.DisplaySize.y = static_cast<float>(_height);
+	imgui_io.MouseDrawCursor = _show_overlay && (!_should_save_screenshot || !_screenshot_save_gui);
 
-	if (_input != nullptr)
-	{
-		imgui_io.MouseDrawCursor = _show_overlay && (!_should_save_screenshot || !_screenshot_save_gui);
-
-		// Scale mouse position in case render resolution does not match the window size
-		unsigned int max_position[2];
-		_input->max_mouse_position(max_position);
+	// Scale mouse position in case render resolution does not match the window size
+	if (_max_mouse_position[0] != 0 && _max_mouse_position[1] != 0)
 		imgui_io.AddMousePosEvent(
-			_input->mouse_position_x() * (imgui_io.DisplaySize.x / max_position[0]),
-			_input->mouse_position_y() * (imgui_io.DisplaySize.y / max_position[1]));
+			_mouse_position[0] * (imgui_io.DisplaySize.x / _max_mouse_position[0]),
+			_mouse_position[1] * (imgui_io.DisplaySize.y / _max_mouse_position[1]));
+	else
+		imgui_io.AddMousePosEvent(
+			static_cast<float>(_mouse_position[0]),
+			static_cast<float>(_mouse_position[1]));
 
-		// Add wheel delta to the current absolute mouse wheel position
-		imgui_io.AddMouseWheelEvent(0.0f, _input->mouse_wheel_delta());
+	// Add wheel delta to the current absolute mouse wheel position
+	imgui_io.AddMouseWheelEvent(0.0f, _mouse_wheel_delta);
 
-		// Update all the button states
-		constexpr std::pair<ImGuiKey, unsigned int> key_mappings[] = {
-			{ ImGuiKey_Tab, input::key_tab },
-			{ ImGuiKey_LeftArrow, input::key_left },
-			{ ImGuiKey_RightArrow, input::key_right },
-			{ ImGuiKey_UpArrow, input::key_up },
-			{ ImGuiKey_DownArrow, input::key_down },
-			{ ImGuiKey_PageUp, input::key_page_up },
-			{ ImGuiKey_PageDown, input::key_page_down },
-			{ ImGuiKey_End, input::key_end },
-			{ ImGuiKey_Home, input::key_home },
-			{ ImGuiKey_Insert, input::key_insert },
-			{ ImGuiKey_Delete, input::key_delete },
-			{ ImGuiKey_Backspace, input::key_backspace },
-			{ ImGuiKey_Space, input::key_space },
-			{ ImGuiKey_Enter, input::key_return },
-			{ ImGuiKey_Escape, input::key_escape },
-			{ ImGuiKey_LeftCtrl, input::key_left_ctrl },
-			{ ImGuiKey_LeftShift, input::key_left_shift },
-			{ ImGuiKey_LeftAlt, input::key_left_alt },
-			{ ImGuiKey_LeftSuper, input::key_left_windows },
-			{ ImGuiKey_RightCtrl, input::key_right_ctrl },
-			{ ImGuiKey_RightShift, input::key_right_shift },
-			{ ImGuiKey_RightAlt, input::key_right_alt },
-			{ ImGuiKey_RightSuper, input::key_right_windows },
-			{ ImGuiKey_Menu, input::key_application },
-			{ ImGuiKey_0, '0' },
-			{ ImGuiKey_1, '1' },
-			{ ImGuiKey_2, '2' },
-			{ ImGuiKey_3, '3' },
-			{ ImGuiKey_4, '4' },
-			{ ImGuiKey_5, '5' },
-			{ ImGuiKey_6, '6' },
-			{ ImGuiKey_7, '7' },
-			{ ImGuiKey_8, '8' },
-			{ ImGuiKey_9, '9' },
-			{ ImGuiKey_A, 'A' },
-			{ ImGuiKey_B, 'B' },
-			{ ImGuiKey_C, 'C' },
-			{ ImGuiKey_D, 'D' },
-			{ ImGuiKey_E, 'E' },
-			{ ImGuiKey_F, 'F' },
-			{ ImGuiKey_G, 'G' },
-			{ ImGuiKey_H, 'H' },
-			{ ImGuiKey_I, 'I' },
-			{ ImGuiKey_J, 'J' },
-			{ ImGuiKey_K, 'K' },
-			{ ImGuiKey_L, 'L' },
-			{ ImGuiKey_M, 'M' },
-			{ ImGuiKey_N, 'N' },
-			{ ImGuiKey_O, 'O' },
-			{ ImGuiKey_P, 'P' },
-			{ ImGuiKey_Q, 'Q' },
-			{ ImGuiKey_R, 'R' },
-			{ ImGuiKey_S, 'S' },
-			{ ImGuiKey_T, 'T' },
-			{ ImGuiKey_U, 'U' },
-			{ ImGuiKey_V, 'V' },
-			{ ImGuiKey_W, 'W' },
-			{ ImGuiKey_X, 'X' },
-			{ ImGuiKey_Y, 'Y' },
-			{ ImGuiKey_Z, 'Z' },
-			{ ImGuiKey_F1, input::key_f1 },
-			{ ImGuiKey_F2, input::key_f2 },
-			{ ImGuiKey_F3, input::key_f3 },
-			{ ImGuiKey_F4, input::key_f4 },
-			{ ImGuiKey_F5, input::key_f5 },
-			{ ImGuiKey_F6, input::key_f6 },
-			{ ImGuiKey_F7, input::key_f7 },
-			{ ImGuiKey_F8, input::key_f8 },
-			{ ImGuiKey_F9, input::key_f9 },
-			{ ImGuiKey_F10, input::key_f10 },
-			{ ImGuiKey_F11, input::key_f11 },
-			{ ImGuiKey_F12, input::key_f12 },
-			{ ImGuiKey_Apostrophe, input::key_apostrophe },
-			{ ImGuiKey_Comma, input::key_comma },
-			{ ImGuiKey_Minus, input::key_minus },
-			{ ImGuiKey_Period, input::key_period },
-			{ ImGuiKey_Slash, input::key_slash },
-			{ ImGuiKey_Semicolon, input::key_semicolon },
-			{ ImGuiKey_Equal, input::key_plus },
-			{ ImGuiKey_LeftBracket, input::key_left_bracket },
-			{ ImGuiKey_Backslash, input::key_backslash },
-			{ ImGuiKey_RightBracket, input::key_right_bracket },
-			{ ImGuiKey_GraveAccent, input::key_grave_accent },
-			{ ImGuiKey_CapsLock, input::key_caps_lock },
-			{ ImGuiKey_ScrollLock, input::key_scroll_lock },
-			{ ImGuiKey_NumLock, input::key_num_lock },
-			{ ImGuiKey_PrintScreen, input::key_print_screen },
-			{ ImGuiKey_Pause, input::key_pause },
-			{ ImGuiKey_Keypad0, input::key_numpad_0 },
-			{ ImGuiKey_Keypad1, input::key_numpad_1 },
-			{ ImGuiKey_Keypad2, input::key_numpad_2 },
-			{ ImGuiKey_Keypad3, input::key_numpad_3 },
-			{ ImGuiKey_Keypad4, input::key_numpad_4 },
-			{ ImGuiKey_Keypad5, input::key_numpad_5 },
-			{ ImGuiKey_Keypad6, input::key_numpad_6 },
-			{ ImGuiKey_Keypad7, input::key_numpad_7 },
-			{ ImGuiKey_Keypad8, input::key_numpad_8 },
-			{ ImGuiKey_Keypad9, input::key_numpad_9 },
-			{ ImGuiKey_KeypadDecimal, input::key_numpad_decimal },
-			{ ImGuiKey_KeypadDivide, input::key_numpad_divide },
-			{ ImGuiKey_KeypadMultiply, input::key_numpad_multiply },
-			{ ImGuiKey_KeypadSubtract, input::key_numpad_subtract },
-			{ ImGuiKey_KeypadAdd, input::key_numpad_add },
-			{ ImGuiMod_Ctrl, input::key_ctrl },
-			{ ImGuiMod_Shift, input::key_shift },
-			{ ImGuiMod_Alt, input::key_alt },
-			{ ImGuiMod_Super, input::key_application },
-		};
+	// Update all the button states
+	constexpr std::pair<ImGuiKey, unsigned int> key_mappings[] = {
+		{ ImGuiKey_Tab, 0x09 }, // VK_TAB
+		{ ImGuiKey_LeftArrow, 0x25 }, // VK_LEFT
+		{ ImGuiKey_RightArrow, 0x27 }, // VK_RIGHT
+		{ ImGuiKey_UpArrow, 0x26 }, // VK_UP
+		{ ImGuiKey_DownArrow, 0x28 }, // VK_DOWN
+		{ ImGuiKey_PageUp, 0x21 }, // VK_PRIOR
+		{ ImGuiKey_PageDown, 0x22 }, // VK_NEXT
+		{ ImGuiKey_End, 0x23 }, // VK_END
+		{ ImGuiKey_Home, 0x24 }, // VK_HOME
+		{ ImGuiKey_Insert, 0x2D }, // VK_INSERT
+		{ ImGuiKey_Delete, 0x2E }, // VK_DELETE
+		{ ImGuiKey_Backspace, 0x08 }, // VK_BACK
+		{ ImGuiKey_Space, 0x20 }, // VK_SPACE
+		{ ImGuiKey_Enter, 0x0D }, // VK_RETURN
+		{ ImGuiKey_Escape, 0x1B }, // VK_ESCAPE
+		{ ImGuiKey_LeftCtrl, 0xA2 }, // VK_LCONTROL
+		{ ImGuiKey_LeftShift, 0xA0 }, // VK_LSHIFT
+		{ ImGuiKey_LeftAlt, 0xA4 }, // VK_LMENU
+		{ ImGuiKey_LeftSuper, 0x5B }, // VK_LWIN
+		{ ImGuiKey_RightCtrl, 0xA3 }, // VK_RCONTROL
+		{ ImGuiKey_RightShift, 0xA1 }, // VK_RSHIFT
+		{ ImGuiKey_RightAlt, 0xA5 }, // VK_RMENU
+		{ ImGuiKey_RightSuper, 0x5C }, // VK_RWIN
+		{ ImGuiKey_Menu, 0x5D }, // VK_APPS
+		{ ImGuiKey_0, '0' },
+		{ ImGuiKey_1, '1' },
+		{ ImGuiKey_2, '2' },
+		{ ImGuiKey_3, '3' },
+		{ ImGuiKey_4, '4' },
+		{ ImGuiKey_5, '5' },
+		{ ImGuiKey_6, '6' },
+		{ ImGuiKey_7, '7' },
+		{ ImGuiKey_8, '8' },
+		{ ImGuiKey_9, '9' },
+		{ ImGuiKey_A, 'A' },
+		{ ImGuiKey_B, 'B' },
+		{ ImGuiKey_C, 'C' },
+		{ ImGuiKey_D, 'D' },
+		{ ImGuiKey_E, 'E' },
+		{ ImGuiKey_F, 'F' },
+		{ ImGuiKey_G, 'G' },
+		{ ImGuiKey_H, 'H' },
+		{ ImGuiKey_I, 'I' },
+		{ ImGuiKey_J, 'J' },
+		{ ImGuiKey_K, 'K' },
+		{ ImGuiKey_L, 'L' },
+		{ ImGuiKey_M, 'M' },
+		{ ImGuiKey_N, 'N' },
+		{ ImGuiKey_O, 'O' },
+		{ ImGuiKey_P, 'P' },
+		{ ImGuiKey_Q, 'Q' },
+		{ ImGuiKey_R, 'R' },
+		{ ImGuiKey_S, 'S' },
+		{ ImGuiKey_T, 'T' },
+		{ ImGuiKey_U, 'U' },
+		{ ImGuiKey_V, 'V' },
+		{ ImGuiKey_W, 'W' },
+		{ ImGuiKey_X, 'X' },
+		{ ImGuiKey_Y, 'Y' },
+		{ ImGuiKey_Z, 'Z' },
+		{ ImGuiKey_F1, 0x70 }, // VK_F1
+		{ ImGuiKey_F2, 0x71 }, // VK_F2
+		{ ImGuiKey_F3, 0x72 }, // VK_F3
+		{ ImGuiKey_F4, 0x73 }, // VK_F4
+		{ ImGuiKey_F5, 0x74 }, // VK_F5
+		{ ImGuiKey_F6, 0x75 }, // VK_F6
+		{ ImGuiKey_F7, 0x76 }, // VK_F7
+		{ ImGuiKey_F8, 0x77 }, // VK_F8
+		{ ImGuiKey_F9, 0x78 }, // VK_F9
+		{ ImGuiKey_F10, 0x79 }, // VK_F10
+		{ ImGuiKey_F11, 0x7A }, // VK_F11
+		{ ImGuiKey_F12, 0x7B }, // VK_F12
+		{ ImGuiKey_Apostrophe, 0xDE }, // VK_OEM_7
+		{ ImGuiKey_Comma, 0xBC }, // VK_OEM_COMMA
+		{ ImGuiKey_Minus, 0xBD }, // VK_OEM_MINUS
+		{ ImGuiKey_Period, 0xBE }, // VK_OEM_PERIOD
+		{ ImGuiKey_Slash, 0xBF }, // VK_OEM_2
+		{ ImGuiKey_Semicolon, 0xBA }, // VK_OEM_1
+		{ ImGuiKey_Equal, 0xBB }, // VK_OEM_PLUS
+		{ ImGuiKey_LeftBracket, 0xDB }, // VK_OEM_4
+		{ ImGuiKey_Backslash, 0xDC }, // VK_OEM_5
+		{ ImGuiKey_RightBracket, 0xDD }, // VK_OEM_6
+		{ ImGuiKey_GraveAccent, 0xC0 }, // VK_OEM_3
+		{ ImGuiKey_CapsLock, 0x14 }, // VK_CAPITAL
+		{ ImGuiKey_ScrollLock, 0x91 }, // VK_SCROLL
+		{ ImGuiKey_NumLock, 0x90 }, // VK_NUMLOCK
+		{ ImGuiKey_PrintScreen, 0x2C }, // VK_SNAPSHOT
+		{ ImGuiKey_Pause, 0x13 }, // VK_PAUSE
+		{ ImGuiKey_Keypad0, 0x60 }, // VK_NUMPAD0
+		{ ImGuiKey_Keypad1, 0x61 }, // VK_NUMPAD1
+		{ ImGuiKey_Keypad2, 0x62 }, // VK_NUMPAD2
+		{ ImGuiKey_Keypad3, 0x63 }, // VK_NUMPAD3
+		{ ImGuiKey_Keypad4, 0x64 }, // VK_NUMPAD4
+		{ ImGuiKey_Keypad5, 0x65 }, // VK_NUMPAD5
+		{ ImGuiKey_Keypad6, 0x66 }, // VK_NUMPAD6
+		{ ImGuiKey_Keypad7, 0x67 }, // VK_NUMPAD7
+		{ ImGuiKey_Keypad8, 0x68 }, // VK_NUMPAD8
+		{ ImGuiKey_Keypad9, 0x69 }, // VK_NUMPAD9
+		{ ImGuiKey_KeypadDecimal, 0x6E }, // VK_DECIMAL
+		{ ImGuiKey_KeypadDivide, 0x6F }, // VK_DIVIDE
+		{ ImGuiKey_KeypadMultiply, 0x6A }, // VK_MULTIPLY
+		{ ImGuiKey_KeypadSubtract, 0x6D }, // VK_SUBTRACT
+		{ ImGuiKey_KeypadAdd, 0x6B }, // VK_ADD
+		{ ImGuiMod_Ctrl, 0x11 }, // VK_CONTROL
+		{ ImGuiMod_Shift, 0x10 }, // VK_SHIFT
+		{ ImGuiMod_Alt, 0x12 }, // VK_MENU
+		{ ImGuiMod_Super, 0x5D }, // VK_APPS
+	};
 
-		for (const std::pair<ImGuiKey, unsigned int> &mapping : key_mappings)
-			imgui_io.AddKeyEvent(mapping.first, _input->is_key_down(mapping.second));
-		for (ImGuiMouseButton i = 0; i < ImGuiMouseButton_COUNT; i++)
-			imgui_io.AddMouseButtonEvent(i, _input->is_mouse_button_down(i));
-		for (ImWchar16 c : _input->text_input())
-			imgui_io.AddInputCharacterUTF16(c);
-	}
-
-	if (_input_gamepad != nullptr)
-	{
-		if (_input_gamepad->is_connected())
-		{
-			imgui_io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-
-			constexpr std::pair<ImGuiKey, input_gamepad::button> button_mappings[] = {
-				{ ImGuiKey_GamepadStart, input_gamepad::button_start },
-				{ ImGuiKey_GamepadBack, input_gamepad::button_back },
-				{ ImGuiKey_GamepadFaceLeft, input_gamepad::button_x },
-				{ ImGuiKey_GamepadFaceRight, input_gamepad::button_b },
-				{ ImGuiKey_GamepadFaceUp, input_gamepad::button_y },
-				{ ImGuiKey_GamepadFaceDown, input_gamepad::button_a },
-				{ ImGuiKey_GamepadDpadLeft, input_gamepad::button_dpad_left },
-				{ ImGuiKey_GamepadDpadRight, input_gamepad::button_dpad_right },
-				{ ImGuiKey_GamepadDpadUp, input_gamepad::button_dpad_up },
-				{ ImGuiKey_GamepadDpadDown, input_gamepad::button_dpad_down },
-				{ ImGuiKey_GamepadL1, input_gamepad::button_left_shoulder },
-				{ ImGuiKey_GamepadR1, input_gamepad::button_right_shoulder },
-				{ ImGuiKey_GamepadL3, input_gamepad::button_left_thumb },
-				{ ImGuiKey_GamepadR3, input_gamepad::button_right_thumb },
-			};
-
-			for (const std::pair<ImGuiKey, input_gamepad::button> &mapping : button_mappings)
-				imgui_io.AddKeyEvent(mapping.first, _input_gamepad->is_button_down(mapping.second));
-
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, _input_gamepad->left_trigger_position() != 0.0f, _input_gamepad->left_trigger_position());
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadR2, _input_gamepad->right_trigger_position() != 0.0f, _input_gamepad->right_trigger_position());
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, _input_gamepad->left_thumb_axis_x() < 0.0f, -std::min(_input_gamepad->left_thumb_axis_x(), 0.0f));
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, _input_gamepad->left_thumb_axis_x() > 0.0f, std::max(_input_gamepad->left_thumb_axis_x(), 0.0f));
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, _input_gamepad->left_thumb_axis_y() > 0.0f, std::max(_input_gamepad->left_thumb_axis_y(), 0.0f));
-			imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, _input_gamepad->left_thumb_axis_y() < 0.0f, -std::min(_input_gamepad->left_thumb_axis_y(), 0.0f));
-		}
-		else
-		{
-			imgui_io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
-		}
-	}
+	for (const std::pair<ImGuiKey, unsigned int> &mapping : key_mappings)
+		imgui_io.AddKeyEvent(mapping.first, is_key_down(mapping.second));
+	for (ImGuiMouseButton i = 0; i < ImGuiMouseButton_COUNT; i++)
+		imgui_io.AddMouseButtonEvent(i, is_mouse_button_down(i));
+	for (const wchar_t c : _text_input)
+		imgui_io.AddInputCharacterUTF16(c);
 
 	ImGui::NewFrame();
 
 	// Reset input source to mouse when the cursor is moved
-	if (_input != nullptr && (_input->mouse_movement_delta_x() != 0 || _input->mouse_movement_delta_y() != 0))
+	if (_mouse_position[0] != _last_mouse_position[0] || _mouse_position[1] != _last_mouse_position[1])
 		_imgui_context->NavInputSource = ImGuiInputSource_Mouse;
 
 #if RESHADE_LOCALIZATION
@@ -1086,10 +1039,10 @@ void reshade::runtime::draw_gui()
 				ImGui::ProgressBar(0.0f, ImVec2(ImGui::GetContentRegionAvail().x, 0), "");
 				ImGui::SameLine(15);
 
-				if (_input == nullptr)
+				if (_mouse_position[0] == 0 && _mouse_position[1] == 0)
 				{
 					ImGui::TextColored(COLOR_YELLOW, _("No keyboard or mouse input available."));
-					if (_input_gamepad != nullptr)
+					if (_gamepad_navigation)
 					{
 						ImGui::SameLine();
 						ImGui::TextColored(COLOR_YELLOW, _("Use gamepad instead: Press 'left + right shoulder + start button' to open the configuration overlay."));
@@ -1103,7 +1056,7 @@ void reshade::runtime::draw_gui()
 					ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
 					ImGui::SameLine(0.0f, 0.0f);
 					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-					ImGui::TextUnformatted(input::key_name(_overlay_key_data).c_str());
+					ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
 					ImGui::PopStyleColor();
 					ImGui::SameLine(0.0f, 0.0f);
 					ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
@@ -1116,7 +1069,7 @@ void reshade::runtime::draw_gui()
 					ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
 					ImGui::SameLine(0.0f, 0.0f);
 					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-					ImGui::TextUnformatted(input::key_name(_overlay_key_data).c_str());
+					ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
 					ImGui::PopStyleColor();
 					ImGui::SameLine(0.0f, 0.0f);
 					ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
@@ -1485,16 +1438,10 @@ void reshade::runtime::draw_gui()
 	// Render ImGui widgets and windows
 	ImGui::Render();
 
-	if (_primary_input_handler && _input != nullptr)
-	{
-		const bool block_input = _input_processing_mode != 0 && (_show_overlay || _block_input_next_frame);
-		const bool block_mouse_input = block_input && (imgui_io.WantCaptureMouse || _input_processing_mode == 2);
-		const bool block_keyboard_input = block_input && (imgui_io.WantCaptureKeyboard || _input_processing_mode == 2);
-
-		_input->block_mouse_input(block_mouse_input);
-		_input->block_keyboard_input(block_keyboard_input);
-		_input->block_mouse_cursor_warping(_show_overlay || _block_input_next_frame || block_mouse_input);
-	}
+	const bool block_input = _input_processing_mode != 0 && (_show_overlay || _block_input_next_frame);
+	block_mouse_input(block_input && (imgui_io.WantCaptureMouse || _input_processing_mode == 2));
+	block_keyboard_input(block_input && (imgui_io.WantCaptureKeyboard || _input_processing_mode == 2));
+	block_mouse_cursor_warping(_show_overlay || _block_input_next_frame || _block_mouse);
 
 	if (ImDrawData *const draw_data = ImGui::GetDrawData();
 		draw_data != nullptr && draw_data->CmdLists.Size != 0 && draw_data->TotalVtxCount != 0)
@@ -1580,8 +1527,7 @@ void reshade::runtime::draw_gui_home()
 
 		ImGui::PopStyleVar();
 
-		if (_input != nullptr &&
-			ImGui::BeginPopupContextItem())
+		if (ImGui::BeginPopupContextItem())
 		{
 			auto preset_shortcut_it = std::find_if(_preset_shortcuts.begin(), _preset_shortcuts.end(),
 				[this](const preset_shortcut &shortcut) { return shortcut.preset_path == _current_preset_path; });
@@ -1593,7 +1539,7 @@ void reshade::runtime::draw_gui_home()
 				shortcut.preset_path = _current_preset_path;
 
 			ImGui::SetNextItemWidth(18.0f * ImGui::GetFontSize());
-			if (imgui::key_input_box("##toggle_key", shortcut.key_data, *_input))
+			if (imgui::key_input_box("##toggle_key", shortcut.key_data, *this))
 			{
 				if (preset_shortcut_it != _preset_shortcuts.end())
 					*preset_shortcut_it = std::move(shortcut);
@@ -1892,7 +1838,7 @@ void reshade::runtime::draw_gui_home()
 
 		if (!_effects_enabled)
 		{
-			ImGui::Text(_("Effects are disabled. Press '%s' to enable them again."), input::key_name(_effects_key_data).c_str());
+			ImGui::Text(_("Effects are disabled. Press '%s' to enable them again."), imgui::key_name(_effects_key_data).c_str());
 			ImGui::Spacing();
 		}
 
@@ -2055,31 +2001,28 @@ void reshade::runtime::draw_gui_settings()
 
 	if (ImGui::CollapsingHeader(_("General"), ImGuiTreeNodeFlags_DefaultOpen))
 	{
-		if (_input != nullptr)
-		{
-			std::string input_processing_mode_items = _(
-				"Pass on all input\n"
-				"Block input when cursor is on overlay\n"
-				"Block all input when overlay is visible\n");
-			std::replace(input_processing_mode_items.begin(), input_processing_mode_items.end(), '\n', '\0');
-			modified |= ImGui::Combo(_("Input processing"), reinterpret_cast<int *>(&_input_processing_mode), input_processing_mode_items.c_str());
+		std::string input_processing_mode_items = _(
+			"Pass on all input\n"
+			"Block input when cursor is on overlay\n"
+			"Block all input when overlay is visible\n");
+		std::replace(input_processing_mode_items.begin(), input_processing_mode_items.end(), '\n', '\0');
+		modified |= ImGui::Combo(_("Input processing"), reinterpret_cast<int *>(&_input_processing_mode), input_processing_mode_items.c_str());
 
-			modified |= imgui::key_input_box(_("Overlay key"), _overlay_key_data, *_input);
+		modified |= imgui::key_input_box(_("Overlay key"), _overlay_key_data, *this);
 
-			modified |= imgui::key_input_box(_("Effect toggle key"), _effects_key_data, *_input);
-			modified |= imgui::key_input_box(_("Effect reload key"), _reload_key_data, *_input);
+		modified |= imgui::key_input_box(_("Effect toggle key"), _effects_key_data, *this);
+		modified |= imgui::key_input_box(_("Effect reload key"), _reload_key_data, *this);
 
-			modified |= imgui::key_input_box(_("Previous preset key"), _prev_preset_key_data, *_input);
-			modified |= imgui::key_input_box(_("Next preset key"), _next_preset_key_data, *_input);
+		modified |= imgui::key_input_box(_("Previous preset key"), _prev_preset_key_data, *this);
+		modified |= imgui::key_input_box(_("Next preset key"), _next_preset_key_data, *this);
 
-			modified |= ImGui::SliderInt(_("Preset transition duration"), reinterpret_cast<int *>(&_preset_transition_duration), 0, 10 * 1000);
-			ImGui::SetItemTooltip(_(
-				"Make a smooth transition when switching presets, but only for floating point values.\n"
-				"Recommended for multiple presets that contain the same effects, otherwise set this to zero.\n"
-				"Values are in milliseconds."));
+		modified |= ImGui::SliderInt(_("Preset transition duration"), reinterpret_cast<int *>(&_preset_transition_duration), 0, 10 * 1000);
+		ImGui::SetItemTooltip(_(
+			"Make a smooth transition when switching presets, but only for floating point values.\n"
+			"Recommended for multiple presets that contain the same effects, otherwise set this to zero.\n"
+			"Values are in milliseconds."));
 
-			ImGui::Spacing();
-		}
+		ImGui::Spacing();
 
 		modified |= imgui::file_input_box(_("Start-up preset"), nullptr, _startup_preset_path, _file_selection_path, { L".ini", L".txt" });
 		ImGui::SetItemTooltip(_("When not empty, reset the current preset to this file during reloads."));
@@ -2106,10 +2049,7 @@ void reshade::runtime::draw_gui_settings()
 
 	if (ImGui::CollapsingHeader(_("Screenshots"), ImGuiTreeNodeFlags_DefaultOpen))
 	{
-		if (_input != nullptr)
-		{
-			modified |= imgui::key_input_box(_("Screenshot key"), _screenshot_key_data, *_input);
-		}
+		modified |= imgui::key_input_box(_("Screenshot key"), _screenshot_key_data, *this);
 
 		modified |= imgui::directory_input_box(_("Screenshot path"), _screenshot_path, _file_selection_path);
 
@@ -2466,11 +2406,8 @@ void reshade::runtime::draw_gui_settings()
 			ImGui::EndGroup();
 			ImGui::SetItemTooltip(_("Check to always show, fill out to only show while overlay is open."));
 
-			if (_input != nullptr)
-			{
-				modified |= imgui::key_input_box(_("FPS key"), _fps_key_data, *_input);
-				modified |= imgui::key_input_box(_("Frame time key"), _frametime_key_data, *_input);
-			}
+			modified |= imgui::key_input_box(_("FPS key"), _fps_key_data, *this);
+			modified |= imgui::key_input_box(_("Frame time key"), _frametime_key_data, *this);
 
 			if (_show_clock)
 				modified |= ImGui::Combo(_("Clock format"), reinterpret_cast<int *>(&_clock_format), "HH:mm\0HH:mm:ss\0yyyy-MM-dd HH:mm:ss\0");
@@ -3903,8 +3840,7 @@ void reshade::runtime::draw_variable_editor()
 			{
 				ImGui::SetNextItemWidth(18.0f * ImGui::GetFontSize());
 				if (variable.supports_toggle_key() &&
-					_input != nullptr &&
-					imgui::key_input_box("##toggle_key", variable.toggle_key_data, *_input))
+					imgui::key_input_box("##toggle_key", variable.toggle_key_data, *this))
 					modified = true;
 
 				if (ImGui::Button(ICON_FK_UNDO " " + _("Reset to default"), ImVec2(18.0f * ImGui::GetFontSize(), 0)))
@@ -3930,7 +3866,7 @@ void reshade::runtime::draw_variable_editor()
 			if (variable.toggle_key_data[0] != 0)
 			{
 				ImGui::SameLine(ImGui::GetContentRegionAvail().x - 120);
-				ImGui::TextDisabled("%s", input::key_name(variable.toggle_key_data).c_str());
+				ImGui::TextDisabled("%s", imgui::key_name(variable.toggle_key_data).c_str());
 			}
 
 			ImGui::PopID();
@@ -4350,8 +4286,8 @@ void reshade::runtime::draw_technique_editor()
 				ImGui::Separator();
 
 				ImGui::SetNextItemWidth(18.0f * ImGui::GetFontSize());
-				if (_input != nullptr && !force_enabled &&
-					imgui::key_input_box("##toggle_key", tech.toggle_key_data, *_input))
+				if (!force_enabled &&
+					imgui::key_input_box("##toggle_key", tech.toggle_key_data, *this))
 				{
 					if (_auto_save_preset)
 						save_current_preset();
@@ -4391,7 +4327,7 @@ void reshade::runtime::draw_technique_editor()
 					ImGui::CloseCurrentPopup();
 				}
 
-				if (is_not_top || is_not_bottom || (_input != nullptr && !force_enabled))
+				if (is_not_top || is_not_bottom || !force_enabled)
 					ImGui::Separator();
 
 				if (ImGui::Button(ICON_FK_FOLDER " " + _("Open folder in explorer"), ImVec2(18.0f * ImGui::GetFontSize(), 0)))
@@ -4469,7 +4405,7 @@ void reshade::runtime::draw_technique_editor()
 			if (tech.toggle_key_data[0] != 0)
 			{
 				ImGui::SameLine(ImGui::GetContentRegionAvail().x - 10.0f * ImGui::GetFontSize());
-				ImGui::TextDisabled("%s", input::key_name(tech.toggle_key_data).c_str());
+				ImGui::TextDisabled("%s", imgui::key_name(tech.toggle_key_data).c_str());
 			}
 
 			if (draw_border)
@@ -4637,7 +4573,7 @@ void reshade::runtime::draw_code_editor(editor_instance &instance)
 {
 	if (!instance.generated &&
 		(ImGui::Button(ICON_FK_FLOPPY " " + _("Save"), ImVec2(ImGui::GetContentRegionAvail().x, 0)) ||
-			(_input != nullptr && _input->is_key_pressed('S', true, false, false))))
+			(is_key_pressed('S', true, false, false))))
 	{
 		// Write current editor text to file
 		if (FILE *const file = _wfsopen(instance.file_path.c_str(), L"wb", SH_DENYWR))

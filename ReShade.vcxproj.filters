@@ -339,12 +339,6 @@
     <ClCompile Include="source\ini_file.cpp">
       <Filter>core</Filter>
     </ClCompile>
-    <ClCompile Include="source\input.cpp">
-      <Filter>core\runtime</Filter>
-    </ClCompile>
-    <ClCompile Include="source\input_windows.cpp">
-      <Filter>core\runtime</Filter>
-    </ClCompile>
     <ClCompile Include="source\opengl\opengl.cpp">
       <Filter>hooks\opengl</Filter>
     </ClCompile>
@@ -453,11 +447,14 @@
     <ClCompile Include="source\windows\user32.cpp">
       <Filter>hooks\windows</Filter>
     </ClCompile>
+    <ClCompile Include="source\windows\user32_input.cpp">
+      <Filter>hooks\windows</Filter>
+    </ClCompile>
     <ClCompile Include="source\windows\ws2_32.cpp">
       <Filter>hooks\windows</Filter>
     </ClCompile>
     <ClCompile Include="source\windows\xinput.cpp">
-      <Filter>core\runtime</Filter>
+      <Filter>hooks\windows</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -647,6 +644,9 @@
     <ClInclude Include="source\dll_resources.hpp">
       <Filter>core</Filter>
     </ClInclude>
+    <ClInclude Include="source\dxgi\dxgi_adapter.hpp">
+      <Filter>hooks\dxgi</Filter>
+    </ClInclude>
     <ClInclude Include="source\dxgi\dxgi_device.hpp">
       <Filter>hooks\dxgi</Filter>
     </ClInclude>
@@ -697,9 +697,6 @@
     </ClInclude>
     <ClInclude Include="source\ini_file.hpp">
       <Filter>core</Filter>
-    </ClInclude>
-    <ClInclude Include="source\input.hpp">
-      <Filter>core\runtime</Filter>
     </ClInclude>
     <ClInclude Include="source\localization.hpp">
       <Filter>core\utils</Filter>
@@ -775,9 +772,6 @@
     </ClInclude>
     <ClInclude Include="source\vulkan\vulkan_impl_type_convert.hpp">
       <Filter>api\vulkan</Filter>
-    </ClInclude>
-    <ClInclude Include="source\dxgi\dxgi_adapter.hpp">
-      <Filter>hooks\dxgi</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

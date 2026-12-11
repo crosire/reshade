@@ -9,8 +9,10 @@
 #include <dinput.h>
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "hook_manager.hpp"
-#include "input.hpp"
 #include "lockfree_linear_map.hpp"
+
+extern bool is_blocking_any_mouse_input(HWND target = nullptr);
+extern bool is_blocking_any_keyboard_input(HWND target = nullptr);
 
 lockfree_linear_map<IUnknown *, BYTE, 64> g_dinput_device_type;
 
@@ -23,12 +25,12 @@ lockfree_linear_map<IUnknown *, BYTE, 64> g_dinput_device_type;
 			switch (g_dinput_device_type.at(pDevice)) \
 			{ \
 			case DI8DEVTYPE_MOUSE: \
-				if (reshade::input::is_blocking_any_mouse_input() && (cbData == sizeof(DIMOUSESTATE) || cbData == sizeof(DIMOUSESTATE2))) \
+				if (is_blocking_any_mouse_input() && (cbData == sizeof(DIMOUSESTATE) || cbData == sizeof(DIMOUSESTATE2))) \
 					/* Only clear button state, to prevent camera resetting when overlay is opened in RoadCraft */ \
 					std::memset(static_cast<LPBYTE>(lpvData) + offsetof(DIMOUSESTATE, rgbButtons), 0, cbData - offsetof(DIMOUSESTATE, rgbButtons)); \
 				break; \
 			case DI8DEVTYPE_KEYBOARD: \
-				if (reshade::input::is_blocking_any_keyboard_input()) \
+				if (is_blocking_any_keyboard_input()) \
 					std::memset(lpvData, 0, cbData); \
 				break; \
 			} \
@@ -52,14 +54,14 @@ IDirectInputDevice8_GetDeviceState_Impl(9, W)
 			switch (g_dinput_device_type.at(pDevice)) \
 			{ \
 			case DI8DEVTYPE_MOUSE: \
-				if (reshade::input::is_blocking_any_mouse_input()) \
+				if (is_blocking_any_mouse_input()) \
 				{ \
 					*pdwInOut = 0; \
 					hr = DI_OK; /* Overwrite potential 'DI_BUFFEROVERFLOW' */ \
 				} \
 				break; \
 			case DI8DEVTYPE_KEYBOARD: \
-				if (reshade::input::is_blocking_any_keyboard_input()) \
+				if (is_blocking_any_keyboard_input()) \
 				{ \
 					*pdwInOut = 0; \
 					hr = DI_OK; \

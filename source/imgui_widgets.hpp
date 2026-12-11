@@ -11,9 +11,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-namespace reshade
+namespace reshade::api
 {
-	class input;
+	struct effect_runtime;
 }
 
 namespace reshade::imgui
@@ -34,12 +34,23 @@ namespace reshade::imgui
 	bool file_dialog(const char *name, std::filesystem::path &path, float width, const std::vector<std::wstring> &extensions, const std::vector<std::filesystem::path> &hidden_paths = {});
 
 	/// <summary>
+	/// Generates a human-friendly text representation of the specified <paramref name="keycode"/>.
+	/// </summary>
+	/// <param name="keycode">Virtual key code to use.</param>
+	auto key_name(unsigned int keycode) -> std::string;
+	/// <summary>
+	/// Generates a human-friendly text representation of the specified <paramref name="key"/> shortcut.
+	/// </summary>
+	/// <param name="key">Shortcut, consisting of the [virtual key code, Ctrl, Shift, Alt].</param>
+	auto key_name(const unsigned int key[4]) -> std::string;
+
+	/// <summary>
 	/// Adds a keyboard shortcut widget.
 	/// </summary>
 	/// <param name="label">Label text describing this widget.</param>
 	/// <param name="key">Shortcut, consisting of the [virtual key code, Ctrl, Shift, Alt].</param>
-	/// <param name="input">Reference to the input state.</param>
-	bool key_input_box(const char *label, unsigned int key[4], const reshade::input &input);
+	/// <param name="runtime">Effect runtime to query the input state from.</param>
+	bool key_input_box(const char *label, unsigned int key[4], const reshade::api::effect_runtime &runtime);
 
 	/// <summary>
 	/// Adds a TTF font file selection widget.

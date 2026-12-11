@@ -3,70 +3,73 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "input.hpp"
+#if RESHADE_GUI
+
+#include "runtime.hpp"
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <Xinput.h>
 
-static_assert(
-	reshade::input_gamepad::button_dpad_up == XINPUT_GAMEPAD_DPAD_UP ||
-	reshade::input_gamepad::button_dpad_down == XINPUT_GAMEPAD_DPAD_DOWN ||
-	reshade::input_gamepad::button_dpad_left == XINPUT_GAMEPAD_DPAD_LEFT ||
-	reshade::input_gamepad::button_dpad_right == XINPUT_GAMEPAD_DPAD_RIGHT ||
-	reshade::input_gamepad::button_start == XINPUT_GAMEPAD_START ||
-	reshade::input_gamepad::button_back == XINPUT_GAMEPAD_BACK ||
-	reshade::input_gamepad::button_left_thumb == XINPUT_GAMEPAD_LEFT_THUMB ||
-	reshade::input_gamepad::button_right_thumb == XINPUT_GAMEPAD_RIGHT_THUMB ||
-	reshade::input_gamepad::button_left_shoulder == XINPUT_GAMEPAD_LEFT_SHOULDER ||
-	reshade::input_gamepad::button_right_shoulder == XINPUT_GAMEPAD_RIGHT_SHOULDER ||
-	reshade::input_gamepad::button_a == XINPUT_GAMEPAD_A ||
-	reshade::input_gamepad::button_b == XINPUT_GAMEPAD_B ||
-	reshade::input_gamepad::button_x == XINPUT_GAMEPAD_X ||
-	reshade::input_gamepad::button_y == XINPUT_GAMEPAD_Y);
-
-std::shared_ptr<reshade::input_gamepad> reshade::input_gamepad::load()
+bool reshade::runtime::update_gamepad_input()
 {
-	static std::shared_ptr<reshade::input_gamepad> s_instance = std::make_shared<input_gamepad>();
-	return s_instance;
-}
+	ImGuiIO &imgui_io = _imgui_context->IO;
 
-void reshade::input_gamepad::next_frame()
-{
 	XINPUT_STATE xstate;
 	if (XInputGetState(0, &xstate))
 	{
-		_buttons = 0;
-		_last_buttons = 0;
-		_left_trigger = 0.0f;
-		_right_trigger = 0.0f;
-		_left_thumb_axis_x = 0.0f;
-		_left_thumb_axis_y = 0.0f;
-		_right_thumb_axis_x = 0.0f;
-		_right_thumb_axis_y = 0.0f;
-		_last_packet_num = 0;
-		return;
+		imgui_io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+		_last_gamepad_buttons = 0;
+		return false;
 	}
 
-	_last_buttons = _buttons;
+	imgui_io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
 
-	if (xstate.dwPacketNumber == _last_packet_num)
-		return; // Nothing changed, so can skip the update
+	const WORD buttons = xstate.Gamepad.wButtons;
 
-	_buttons = xstate.Gamepad.wButtons;
+	constexpr std::pair<ImGuiKey, unsigned int> button_mappings[] = {
+		{ ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START },
+		{ ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK },
+		{ ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X },
+		{ ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B },
+		{ ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y },
+		{ ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A },
+		{ ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT },
+		{ ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT },
+		{ ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP },
+		{ ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN },
+		{ ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER },
+		{ ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER },
+		{ ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB },
+		{ ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB },
+	};
 
-	_left_trigger = (xstate.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) ? xstate.Gamepad.bLeftTrigger / 255.0f : 0.0f;
-	_right_trigger = (xstate.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) ? xstate.Gamepad.bRightTrigger / 255.0f : 0.0f;
+	for (const std::pair<ImGuiKey, unsigned int> &mapping : button_mappings)
+		imgui_io.AddKeyEvent(mapping.first, (buttons & mapping.second) != 0);
 
-	_left_thumb_axis_x =
+	const bool left_trigger = xstate.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, left_trigger, left_trigger ? xstate.Gamepad.bLeftTrigger / 255.0f : 0.0f);
+	const bool right_trigger = xstate.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadR2, right_trigger, right_trigger ? xstate.Gamepad.bRightTrigger / 255.0f : 0.0f);
+
+	const auto left_thumb_x_axis =
 		(xstate.Gamepad.sThumbLX < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbLX / 32768.0f :
 		(xstate.Gamepad.sThumbLX > +XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbLX / 32767.0f : 0.0f;
-	_left_thumb_axis_y =
+	const auto left_thumb_y_axis =
 		(xstate.Gamepad.sThumbLY < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbLY / 32768.0f :
 		(xstate.Gamepad.sThumbLY > +XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbLY / 32767.0f : 0.0f;
-	_right_thumb_axis_x =
-		(xstate.Gamepad.sThumbRX < -XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbRX / 32768.0f :
-		(xstate.Gamepad.sThumbRX > +XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbRX / 32767.0f : 0.0f;
-	_right_thumb_axis_y =
-		(xstate.Gamepad.sThumbRY < -XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbRY / 32768.0f :
-		(xstate.Gamepad.sThumbRY > +XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) ? xstate.Gamepad.sThumbRY / 32767.0f : 0.0f;
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, left_thumb_x_axis < 0.0f, left_thumb_x_axis < 0.0f ? -left_thumb_x_axis : 0.0f);
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, left_thumb_x_axis > 0.0f, left_thumb_x_axis > 0.0f ? +left_thumb_x_axis : 0.0f);
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, left_thumb_y_axis > 0.0f, left_thumb_y_axis > 0.0f ? +left_thumb_y_axis : 0.0f);
+	imgui_io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, left_thumb_y_axis < 0.0f, left_thumb_y_axis < 0.0f ? -left_thumb_y_axis : 0.0f);
 
-	_last_packet_num = xstate.dwPacketNumber;
+	// The overlay is toggled by pressing the start button while holding both shoulder buttons
+	const bool toggle_overlay =
+		(buttons & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER)) == (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER) &&
+		(buttons & (XINPUT_GAMEPAD_START)) != 0 && (_last_gamepad_buttons & XINPUT_GAMEPAD_START) == 0;
+
+	_last_gamepad_buttons = buttons;
+
+	return toggle_overlay;
 }
+
+#endif

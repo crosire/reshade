@@ -122,3 +122,8 @@ void reshade::utils::play_sound_async(const std::filesystem::path &audio_file)
 		return;
 	PlaySoundW(normalized_audio_file_path.c_str(), nullptr, SND_ASYNC | SND_NOSTOP | SND_FILENAME);
 }
+
+bool reshade::utils::is_keyboard_layout_german()
+{
+	return LOBYTE(GetKeyboardLayout(0)) == LANG_GERMAN;
+}

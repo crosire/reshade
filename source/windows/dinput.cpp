@@ -9,8 +9,10 @@
 #include <dinput.h>
 #include "dll_log.hpp" // Include late to get 'hr_to_string' helper function
 #include "hook_manager.hpp"
-#include "input.hpp"
 #include "lockfree_linear_map.hpp"
+
+extern bool is_blocking_any_mouse_input(HWND target = nullptr);
+extern bool is_blocking_any_keyboard_input(HWND target = nullptr);
 
 extern lockfree_linear_map<IUnknown *, BYTE, 64> g_dinput_device_type;
 
@@ -24,11 +26,11 @@ extern lockfree_linear_map<IUnknown *, BYTE, 64> g_dinput_device_type;
 			switch (g_dinput_device_type.at(pDevice)) \
 			{ \
 			case DIDEVTYPE_MOUSE: \
-				if (reshade::input::is_blocking_any_mouse_input()) \
+				if (is_blocking_any_mouse_input()) \
 					std::memset(lpvData, 0, cbData); \
 				break; \
 			case DIDEVTYPE_KEYBOARD: \
-				if (reshade::input::is_blocking_any_keyboard_input()) \
+				if (is_blocking_any_keyboard_input()) \
 					std::memset(lpvData, 0, cbData); \
 				break; \
 			} \
@@ -54,14 +56,14 @@ IDirectInputDevice_GetDeviceState_Impl(9, 7, W)
 			switch (g_dinput_device_type.at(pDevice)) \
 			{ \
 			case DIDEVTYPE_MOUSE: \
-				if (reshade::input::is_blocking_any_mouse_input()) \
+				if (is_blocking_any_mouse_input()) \
 				{ \
 					*pdwInOut = 0; \
 					hr = DI_OK; /* Overwrite potential 'DI_BUFFEROVERFLOW' */ \
 				} \
 				break; \
 			case DIDEVTYPE_KEYBOARD: \
-				if (reshade::input::is_blocking_any_keyboard_input()) \
+				if (is_blocking_any_keyboard_input()) \
 				{ \
 					*pdwInOut = 0; \
 					hr = DI_OK; \
