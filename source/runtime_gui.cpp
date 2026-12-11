@@ -995,7 +995,7 @@ void reshade::runtime::draw_gui()
 #endif
 
 	ImVec2 viewport_offset = ImVec2(0, 0);
-	const bool show_spinner = _reload_count > 1 && _tutorial_index != 0;
+	const bool show_spinner = (_reload_count > 1 && _tutorial_index != 0) || _tutorial_index >= 5;
 
 	// Create ImGui widgets and windows
 	if (show_splash_window && !(show_spinner && show_overlay))
@@ -1014,83 +1014,83 @@ void reshade::runtime::draw_gui()
 			ImGuiWindowFlags_NoDocking |
 			ImGuiWindowFlags_NoFocusOnAppearing);
 
-		if (show_spinner)
-		{
-			imgui::spinner((_effects.size() - _reload_remaining_effects) / float(_effects.size()), 16.0f * ImGui::GetFontSize() / 13, 10.0f * ImGui::GetFontSize() / 13);
-		}
-		else
-		{
-			ImGui::TextUnformatted("ReShade " VERSION_STRING_PRODUCT);
-			ImGui::Text(_("Visit %s for news, updates, effects and discussion."), "https://reshade.me");
+		ImGui::BeginTable("###layout", 2);
+		ImGui::TableSetupColumn("###spinner", ImGuiTableColumnFlags_WidthFixed);
+		ImGui::TableNextColumn();
 
+		imgui::spinner((_effects.size() - _reload_remaining_effects) / float(_effects.size()), 16.0f * ImGui::GetFontSize() / 13, 10.0f * ImGui::GetFontSize() / 13);
+
+		if (!show_spinner)
+		{
+			ImGui::TableNextColumn();
+			ImGui::SameLine(15.0f);
+			ImGui::BeginGroup();
 			ImGui::Spacing();
+
+			ImGui::TextUnformatted("ReShade " VERSION_STRING_PRODUCT);
+			ImGui::Separator();
 
 			if (_reload_remaining_effects != 0 && _reload_remaining_effects != std::numeric_limits<size_t>::max())
 			{
-				ImGui::ProgressBar((_effects.size() - _reload_remaining_effects) / float(_effects.size()), ImVec2(ImGui::GetContentRegionAvail().x, 0), "");
-				ImGui::SameLine(15);
 				ImGui::Text(_(
 					"Compiling (%zu effects remaining) ... "
 					"This might take a while. The application could become unresponsive for some time."),
 					_reload_remaining_effects.load());
 			}
+#if RESHADE_ADDON
+			else if (!addon_all_loaded)
+			{
+				ImGui::TextColored(COLOR_RED, _("There were errors loading some add-ons."));
+				ImGui::SameLine();
+				ImGui::TextColored(COLOR_RED, _("Check the log for more details."));
+			}
+#endif
+			else if (!_last_reload_successful)
+			{
+				ImGui::TextColored(COLOR_RED, _("There were errors loading some effects."));
+				ImGui::SameLine();
+				ImGui::TextColored(COLOR_RED, _("Check the log for more details."));
+			}
+			else if (_mouse_position[0] == 0 && _mouse_position[1] == 0)
+			{
+				ImGui::TextColored(COLOR_YELLOW, _("No keyboard or mouse input available."));
+				if (_gamepad_navigation)
+				{
+					ImGui::SameLine();
+					ImGui::TextColored(COLOR_YELLOW, _("Use gamepad instead: Press 'left + right shoulder + start button' to open the configuration overlay."));
+				}
+			}
+			else if (_tutorial_index == 0)
+			{
+				const std::string label = _("ReShade is now installed successfully! Press '%s' to start the tutorial.");
+				const size_t key_offset = label.find("%s");
+
+				ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
+				ImGui::SameLine(0.0f, 0.0f);
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+				ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
+				ImGui::PopStyleColor();
+				ImGui::SameLine(0.0f, 0.0f);
+				ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
+			}
 			else
 			{
-				ImGui::ProgressBar(0.0f, ImVec2(ImGui::GetContentRegionAvail().x, 0), "");
-				ImGui::SameLine(15);
+				const std::string label = _("Press '%s' to open the configuration overlay.");
+				const size_t key_offset = label.find("%s");
 
-				if (_mouse_position[0] == 0 && _mouse_position[1] == 0)
-				{
-					ImGui::TextColored(COLOR_YELLOW, _("No keyboard or mouse input available."));
-					if (_gamepad_navigation)
-					{
-						ImGui::SameLine();
-						ImGui::TextColored(COLOR_YELLOW, _("Use gamepad instead: Press 'left + right shoulder + start button' to open the configuration overlay."));
-					}
-				}
-				else if (_tutorial_index == 0)
-				{
-					const std::string label = _("ReShade is now installed successfully! Press '%s' to start the tutorial.");
-					const size_t key_offset = label.find("%s");
-
-					ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
-					ImGui::SameLine(0.0f, 0.0f);
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-					ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
-					ImGui::PopStyleColor();
-					ImGui::SameLine(0.0f, 0.0f);
-					ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
-				}
-				else
-				{
-					const std::string label = _("Press '%s' to open the configuration overlay.");
-					const size_t key_offset = label.find("%s");
-
-					ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
-					ImGui::SameLine(0.0f, 0.0f);
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-					ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
-					ImGui::PopStyleColor();
-					ImGui::SameLine(0.0f, 0.0f);
-					ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
-				}
+				ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
+				ImGui::SameLine(0.0f, 0.0f);
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+				ImGui::TextUnformatted(imgui::key_name(_overlay_key_data).c_str());
+				ImGui::PopStyleColor();
+				ImGui::SameLine(0.0f, 0.0f);
+				ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
 			}
 
-			std::string error_message;
-#if RESHADE_ADDON
-			if (!addon_all_loaded)
-				error_message += static_cast<std::string &&>(_("There were errors loading some add-ons.") + " ");
-#endif
-			if (!_last_reload_successful)
-				error_message += static_cast<std::string &&>(_("There were errors loading some effects.") + " ");
-
-			if (!error_message.empty())
-			{
-				error_message += static_cast<std::string &&>(_("Check the log for more details."));
-				ImGui::Spacing();
-				ImGui::TextColored(COLOR_RED, error_message.c_str());
-			}
+			ImGui::EndGroup();
 		}
+
+		ImGui::EndTable();
 
 		viewport_offset.y += ImGui::GetWindowHeight() + _imgui_context->Style.WindowPadding.x; // Add small space between windows
 
@@ -3059,14 +3059,24 @@ void reshade::runtime::draw_gui_about()
 {
 	ImGui::TextUnformatted("ReShade " VERSION_STRING_PRODUCT);
 
-	ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("https://reshade.me").x, ImGui::GetStyle().ItemSpacing.x);
-	ImGui::TextLinkOpenURL("https://reshade.me");
-
 	ImGui::Separator();
 
 	ImGui::PushTextWrapPos();
 
 	ImGui::TextUnformatted(_("Developed and maintained by crosire."));
+
+	{
+		const std::string label = _("Visit %s for news, updates, effects and discussion.");
+		const size_t key_offset = label.find("%s");
+		ImGui::TextUnformatted(label.c_str(), label.c_str() + key_offset);
+		ImGui::SameLine(0.0f, 0.0f);
+		ImGui::TextLinkOpenURL("https://reshade.me");
+		ImGui::SameLine(0.0f, 0.0f);
+		ImGui::TextUnformatted(label.c_str() + key_offset + 2, label.c_str() + label.size());
+	}
+
+	ImGui::Spacing();
+
 	ImGui::TextUnformatted(_("This project makes use of several open source libraries, licenses of which are listed below:"));
 
 	if (ImGui::CollapsingHeader("ReShade", ImGuiTreeNodeFlags_DefaultOpen))
