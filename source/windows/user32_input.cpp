@@ -121,25 +121,25 @@ static bool handle_window_message(MSG details)
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
 				runtime->set_mouse_button_down(0);
-			else if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP)
+			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP)
 				runtime->set_mouse_button_up(0);
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN)
 				runtime->set_mouse_button_down(1);
-			else if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_UP)
+			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_UP)
 				runtime->set_mouse_button_up(1);
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_DOWN)
 				runtime->set_mouse_button_down(2);
-			else if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_UP)
+			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_UP)
 				runtime->set_mouse_button_up(2);
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_4_DOWN)
 				runtime->set_mouse_button_down(3);
-			else if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_4_UP)
+			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_4_UP)
 				runtime->set_mouse_button_up(3);
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_5_DOWN)
 				runtime->set_mouse_button_down(4);
-			else if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_5_UP)
+			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_BUTTON_5_UP)
 				runtime->set_mouse_button_up(4);
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_WHEEL)
@@ -247,7 +247,7 @@ void reshade::runtime::next_input_frame()
 			(_keys[i] = 0x08);
 
 	// Update caps lock state
-	_keys[VK_CAPITAL] |= GetKeyState_trampoline(VK_CAPITAL) & 0x1;
+	_keys[VK_CAPITAL] = (_keys[VK_CAPITAL] & ~0x1) | (GetKeyState_trampoline(VK_CAPITAL) & 0x1);
 
 	// Update modifier key state
 	if ((_keys[VK_MENU] & 0x88) != 0 &&
@@ -585,10 +585,8 @@ extern "C" BOOL WINAPI HookSetCursorPosition(int X, int Y)
 }
 extern "C" BOOL WINAPI HookGetCursorPosition(LPPOINT lpPoint)
 {
-	if (is_blocking_any_mouse_input())
+	if (is_blocking_any_mouse_input() && lpPoint != nullptr)
 	{
-		assert(lpPoint != nullptr);
-
 		*lpPoint = s_last_cursor_position;
 
 		return TRUE;
