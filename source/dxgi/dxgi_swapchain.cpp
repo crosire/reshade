@@ -783,6 +783,16 @@ HRESULT STDMETHODCALLTYPE DXGISwapChain::ResizeBuffers1(UINT BufferCount, UINT W
 		}
 		pCreationNodeMask = creation_node_masks.p;
 	}
+#else
+	{
+		if (0 == BufferCount)
+		{
+			DXGI_SWAP_CHAIN_DESC desc = {};
+			GetDesc(&desc);
+
+			BufferCount = desc.BufferCount;
+		}
+	}
 #endif
 
 	// Need to extract the original command queue object from the proxies passed in
