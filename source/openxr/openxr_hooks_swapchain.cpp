@@ -32,9 +32,8 @@ struct openxr_session
 	const XrGeneratedDispatchTable *dispatch_table = nullptr;
 	reshade::openxr::swapchain_impl *swapchain_impl = nullptr;
 };
-struct openxr_swapchain
+struct openxr_swapchain : openxr_session
 {
-	const XrGeneratedDispatchTable *dispatch_table = nullptr;
 	XrSwapchainCreateFlags create_flags = 0;
 	std::vector<reshade::api::resource> surface_images;
 	std::deque<uint32_t> acquired_index;
@@ -259,7 +258,7 @@ XrResult XRAPI_CALL xrCreateSwapchain(XrSession session, const XrSwapchainCreate
 		}
 	}
 
-	s_openxr_swapchains.emplace(*pSwapchain, openxr_swapchain { data.dispatch_table, create_info.createFlags, std::move(images) });
+	s_openxr_swapchains.emplace(*pSwapchain, openxr_swapchain { data, create_info.createFlags, std::move(images) });
 
 #if RESHADE_VERBOSE_LOG
 	reshade::log::message(reshade::log::level::debug, "Returning OpenXR swap chain %" PRIx64 ".", *pSwapchain);
@@ -273,6 +272,10 @@ XrResult XRAPI_CALL xrDestroySwapchain(XrSwapchain swapchain)
 
 	const openxr_swapchain &data = s_openxr_swapchains.at(swapchain);
 	RESHADE_OPENXR_GET_DISPATCH_PTR_FROM(DestroySwapchain, data.dispatch_table);
+
+	// Reset the effect runtime if it is using the images of this swap chain as back buffers, so that it does not keep referencing them after destruction
+	if (data.swapchain_impl != nullptr)
+		data.swapchain_impl->on_reset(&data.surface_images);
 
 	s_openxr_swapchains.erase(swapchain);
 
@@ -299,7 +302,7 @@ XrResult XRAPI_CALL xrReleaseSwapchainImage(XrSwapchain swapchain, const XrSwapc
 	RESHADE_OPENXR_GET_DISPATCH_PTR_FROM(ReleaseSwapchainImage, data.dispatch_table);
 
 	const XrResult result = trampoline(swapchain, pReleaseInfo);
-	if (XR_FAILED(result))
+	if (XR_FAILED(result) || data.acquired_index.empty())
 		return result;
 
 	// 'xrReleaseSwapchainImage' releases the last image from 'xrWaitSwapchainImage', which will implicitly wait on the oldest acquired swapchain image which has not yet been successfully waited on
@@ -335,6 +338,7 @@ XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInfo *frameEnd
 					XrSwapchainSubImage const &sub_image = layer->views[view_count].subImage;
 
 					const openxr_swapchain &swapchain = s_openxr_swapchains.at(sub_image.swapchain);
+					assert(swapchain.swapchain_impl == data.swapchain_impl);
 
 					if ((swapchain.create_flags & XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT) != 0)
 						break; // Cannot apply effects to a static image, since it would just stack on top of the previous result every frame
@@ -353,14 +357,20 @@ XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInfo *frameEnd
 
 					view_layers[view_count] = sub_image.imageArrayIndex;
 
-					swapchain_images = &swapchain.surface_images;
-					if (view_textures[view_count] != view_textures[0] || view_layers[view_count] != view_layers[0])
+					// Can only use the swap chain images directly if all views are referencing the same image and layer
+					if (view_count == 0)
+						swapchain_images = &swapchain.surface_images;
+					else if (view_textures[view_count] != view_textures[0] || view_layers[view_count] != view_layers[0])
 						swapchain_images = nullptr;
 					swap_index = swapchain.last_released_index;
 				}
 
 				if (view_count == layer->viewCount)
 				{
+					// The swap chain images can only be used as back buffers directly when the views are in the first array layer, since effects only operate on that
+					if (view_layers[0] != 0)
+						swapchain_images = nullptr;
+
 					data.swapchain_impl->on_present(view_count, view_textures.p, view_boxes.p, view_layers.p, swapchain_images, swap_index);
 					break;
 				}

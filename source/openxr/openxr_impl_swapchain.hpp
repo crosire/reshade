@@ -34,6 +34,7 @@ namespace reshade::openxr
 
 		void on_init();
 		void on_reset();
+		void on_reset(const std::vector<api::resource> *swapchain_images);
 
 		void on_present(uint32_t view_count, const api::resource *view_textures, const api::subresource_box *view_boxes, const uint32_t *view_layers, const std::vector<api::resource> *swapchain_images, uint32_t swap_index);
 

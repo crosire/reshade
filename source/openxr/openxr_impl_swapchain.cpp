@@ -97,6 +97,11 @@ void reshade::openxr::swapchain_impl::on_reset()
 	_swapchain_images = nullptr;
 	_swap_index = 0;
 }
+void reshade::openxr::swapchain_impl::on_reset(const std::vector<api::resource> *swapchain_images)
+{
+	if (_swapchain_images != nullptr && swapchain_images == _swapchain_images)
+		on_reset();
+}
 
 void reshade::openxr::swapchain_impl::on_present(uint32_t view_count, const api::resource *view_textures, const api::subresource_box *view_boxes, const uint32_t *view_layers, const std::vector<api::resource> *swapchain_images, uint32_t swap_index)
 {
