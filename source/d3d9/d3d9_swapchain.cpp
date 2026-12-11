@@ -113,14 +113,13 @@ ULONG   STDMETHODCALLTYPE Direct3DSwapChain9::Release()
 		return ref;
 	}
 
-	const auto device = static_cast<Direct3DDevice9 *>(_device);
+	auto device = static_cast<Direct3DDevice9 *>(_device);
 
 	if (const auto it = std::find(device->_additional_swapchains.begin(), device->_additional_swapchains.end(), this);
 		it != device->_additional_swapchains.end())
-	{
 		device->_additional_swapchains.erase(it);
-		device->Release(); // Remove the reference that was added in 'Direct3DDevice9::CreateAdditionalSwapChain'
-	}
+	else
+		device = nullptr;
 
 	const auto orig = _orig;
 	const bool extended_interface = _extended_interface;
@@ -135,6 +134,11 @@ ULONG   STDMETHODCALLTYPE Direct3DSwapChain9::Release()
 		reshade::log::message(reshade::log::level::warning, "Reference count for IDirect3DSwapChain9%s object %p (%p) is inconsistent (%lu).", extended_interface ? "Ex" : "", this, orig, ref_orig);
 
 	operator delete(this, sizeof(Direct3DSwapChain9));
+
+	// Remove the reference that was added in 'Direct3DDevice9::CreateAdditionalSwapChain' (after the effect runtime was destroyed above, since that still accesses the device)
+	if (device)
+		device->Release();
+
 	return 0;
 }
 
