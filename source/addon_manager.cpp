@@ -191,8 +191,7 @@ void reshade::load_addons()
 #endif
 
 	// Initialize any add-ons that were registered externally
-	const std::vector<addon_info> loaded_info_copy = addon_loaded_info;
-	for (const addon_info &info : loaded_info_copy)
+	for (const addon_info &info : std::vector<addon_info>(addon_loaded_info))
 	{
 		if (info.handle == nullptr || info.handle == g_module_handle)
 			continue; // Skip disabled and built-in add-ons
@@ -342,8 +341,7 @@ void reshade::unload_addons()
 	// There are no add-ons to unload ...
 #else
 	// Create copy of add-on list before unloading, since add-ons call 'ReShadeUnregisterAddon' during 'FreeLibrary', which modifies the list
-	const std::vector<addon_info> loaded_info_copy = addon_loaded_info;
-	for (const addon_info &info : loaded_info_copy)
+	for (const addon_info &info : std::vector<addon_info>(addon_loaded_info))
 	{
 		if (info.handle == nullptr || info.handle == g_module_handle)
 			continue; // Skip disabled and built-in add-ons
@@ -533,19 +531,17 @@ void ReShadeUnregisterAddon(void *module)
 		return;
 
 	// Unregister all event callbacks registered by this add-on
-	while (!info->event_callbacks.empty())
-	{
-		const auto &last_event_callback = info->event_callbacks.back();
-		ReShadeUnregisterEvent(static_cast<reshade::addon_event>(last_event_callback.first), last_event_callback.second);
-	}
+	// Pass the add-on handle explicitly, since callbacks may not be located in the add-on module (if they were registered with 'ReShadeRegisterEventForAddon')
+	// Iterate over a copy, so that this cannot loop indefinitely if an entry is not removed for some reason
+	for (const std::pair<uint32_t, void *> event_callback : std::vector<std::pair<uint32_t, void *>>(info->event_callbacks))
+		ReShadeUnregisterEventForAddon(info->handle, static_cast<reshade::addon_event>(event_callback.first), event_callback.second);
+	info->event_callbacks.clear();
 
 #if RESHADE_GUI
 	// Unregister all overlay callbacks associated with this add-on
-	while (!info->overlay_callbacks.empty())
-	{
-		const auto &last_overlay_callback = info->overlay_callbacks.back();
-		ReShadeUnregisterOverlay(last_overlay_callback.title.c_str(), last_overlay_callback.callback);
-	}
+	for (const reshade::addon_info::overlay_callback overlay_callback : std::vector<reshade::addon_info::overlay_callback>(info->overlay_callbacks))
+		ReShadeUnregisterOverlayForAddon(info->handle, overlay_callback.title.c_str(), overlay_callback.callback);
+	info->overlay_callbacks.clear();
 #endif
 
 	reshade::log::message(reshade::log::level::info, "Unregistered add-on \"%s\".", info->name.c_str());
