@@ -189,7 +189,7 @@ void reshade::openxr::swapchain_impl::on_present(uint32_t view_count, const api:
 			cmd_list->barrier(view_textures[i], before_state, api::resource_usage::copy_source);
 
 			const api::subresource_box dest_box = get_view_subresource_box(i, view_count);
-			cmd_list->copy_texture_region(view_textures[i], view_layers[i], &view_boxes[i], _side_by_side_texture, 0, &dest_box, api::filter_mode::min_mag_mip_point);
+			cmd_list->copy_texture_region(view_textures[i], view_layers[i] * source_desc.texture.levels, &view_boxes[i], _side_by_side_texture, 0, &dest_box, api::filter_mode::min_mag_mip_point);
 		}
 
 		cmd_list->barrier(_side_by_side_texture, api::resource_usage::copy_dest, api::resource_usage::present);
@@ -207,7 +207,7 @@ void reshade::openxr::swapchain_impl::on_present(uint32_t view_count, const api:
 			cmd_list->barrier(view_textures[i], api::resource_usage::copy_source, api::resource_usage::copy_dest);
 
 			const api::subresource_box dest_box = get_view_subresource_box(i, view_count);
-			cmd_list->copy_texture_region(_side_by_side_texture, 0, &dest_box, view_textures[i], view_layers[i], &view_boxes[i], api::filter_mode::min_mag_mip_point);
+			cmd_list->copy_texture_region(_side_by_side_texture, 0, &dest_box, view_textures[i], view_layers[i] * source_desc.texture.levels, &view_boxes[i], api::filter_mode::min_mag_mip_point);
 
 			cmd_list->barrier(view_textures[i], api::resource_usage::copy_dest, before_state);
 		}
