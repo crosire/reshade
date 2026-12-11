@@ -1525,7 +1525,7 @@ reshade::api::resource_view reshade::opengl::device_impl::get_framebuffer_attach
 	}
 
 	GLenum target = GL_NONE, object = 0;
-	if (gl.VERSION_4_5)
+	if (gl.VERSION_4_5 || gl.ARB_direct_state_access)
 	{
 		gl.GetNamedFramebufferAttachmentParameteriv(fbo, attachment, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, reinterpret_cast<GLint *>(&target));
 

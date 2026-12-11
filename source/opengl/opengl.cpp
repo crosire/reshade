@@ -252,8 +252,8 @@ public:
 	{
 		// Default parent target to the same target as the new texture view
 		GLenum orig_texture_target = target;
-		// 'glTextureView' is available since OpenGL 4.3, so no guarantee that 'glGetTextureParameteriv' exists, since it was introduced in OpenGL 4.5
-		if (gl.VERSION_4_5)
+		// 'glTextureView' is available since OpenGL 4.3, so no guarantee that 'glGetTextureParameteriv' exists, since it was introduced in OpenGL 4.5 (or the 'GL_ARB_direct_state_access' extension)
+		if (gl.VERSION_4_5 || gl.ARB_direct_state_access)
 			gl.GetTextureParameteriv(orig_texture, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&orig_texture_target));
 
 		if (object == 0)
@@ -324,7 +324,7 @@ static void destroy_resource_or_view(GLenum target, GLuint object)
 	if (target != GL_BUFFER)
 	{
 		// Get actual texture target from the texture object
-		if (target == GL_TEXTURE && gl.VERSION_4_5)
+		if (target == GL_TEXTURE && (gl.VERSION_4_5 || gl.ARB_direct_state_access))
 			gl.GetTextureParameteriv(object, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&target));
 
 		reshade::invoke_addon_event<reshade::addon_event::destroy_resource_view>(device, reshade::opengl::make_resource_view_handle(target, object));
@@ -422,7 +422,7 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 	}
 	else
 	{
-		if (src_target == GL_TEXTURE && gl.VERSION_4_5)
+		if (src_target == GL_TEXTURE && (gl.VERSION_4_5 || gl.ARB_direct_state_access))
 			gl.GetTextureParameteriv(src_object, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&src_target));
 	}
 
@@ -436,7 +436,7 @@ static bool copy_texture_region(GLenum src_target, GLuint src_object, GLint src_
 	}
 	else
 	{
-		if (dst_target == GL_TEXTURE && gl.VERSION_4_5)
+		if (dst_target == GL_TEXTURE && (gl.VERSION_4_5 || gl.ARB_direct_state_access))
 			gl.GetTextureParameteriv(dst_object, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&dst_target));
 	}
 
@@ -517,7 +517,7 @@ static bool update_texture_region(GLenum target, GLuint object, GLint level, GLi
 	const auto device = static_cast<reshade::opengl::device_impl *>(g_opengl_context->get_device());
 
 	// Get actual texture target from the texture object
-	if (target == GL_TEXTURE && gl.VERSION_4_5)
+	if (target == GL_TEXTURE && (gl.VERSION_4_5 || gl.ARB_direct_state_access))
 		gl.GetTextureParameteriv(object, GL_TEXTURE_TARGET, reinterpret_cast<GLint *>(&target));
 
 	// Get object from current binding in case it was not specified
