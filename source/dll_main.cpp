@@ -99,7 +99,7 @@ std::filesystem::path get_module_path(HMODULE module)
 static PVOID s_exception_handler_handle = nullptr;
 #endif
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID)
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 {
 	switch (fdwReason)
 	{
@@ -390,8 +390,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID)
 			// Hooks were already uninstalled now, so after returning from any existing 'GetMessage' hook call, application will call the real one next and things continue to work
 			if (g_exit_event != nullptr)
 			{
-				SetEvent(g_exit_event);
-				Sleep(1000);
+				// When the process is terminating, all other threads were already stopped
+				if (lpReserved == nullptr)
+				{
+					SetEvent(g_exit_event);
+					Sleep(1000);
+				}
+
 				CloseHandle(g_exit_event);
 			}
 
