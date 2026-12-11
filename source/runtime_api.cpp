@@ -1117,16 +1117,14 @@ void reshade::runtime::set_preprocessor_definition_for_effect(const char *effect
 				}
 			};
 
-		if (const auto effect_definitions_it = _preset_preprocessor_definitions.find(effect_name);
-			scope_mask == EFFECT_SCOPE_FLAG && effect_definitions_it != _preset_preprocessor_definitions.end())
+		if (scope_mask == EFFECT_SCOPE_FLAG)
 		{
-			update_definition(effect_definitions_it->second, EFFECT_SCOPE_FLAG);
+			update_definition(_preset_preprocessor_definitions[effect_name], EFFECT_SCOPE_FLAG);
 		}
 		else
-		if (const auto preset_definitions_it = _preset_preprocessor_definitions.find({});
-			scope_mask == PRESET_SCOPE_FLAG && preset_definitions_it != _preset_preprocessor_definitions.end())
+		if (scope_mask == PRESET_SCOPE_FLAG)
 		{
-			update_definition(preset_definitions_it->second, PRESET_SCOPE_FLAG);
+			update_definition(_preset_preprocessor_definitions[{}], PRESET_SCOPE_FLAG);
 		}
 		else
 		if (scope_mask == GLOBAL_SCOPE_FLAG)
@@ -1138,13 +1136,21 @@ void reshade::runtime::set_preprocessor_definition_for_effect(const char *effect
 			std::vector<std::pair<std::string, std::string>> *definition_scope = nullptr;
 			std::vector<std::pair<std::string, std::string>>::iterator definition_it;
 
-			if (get_preprocessor_definition(effect_name, name, scope_mask, definition_scope, definition_it) &&
-				definition_scope != &_global_preprocessor_definitions && (effect_name.empty() || definition_scope != &_preset_preprocessor_definitions[{}]))
-				definition_it->second = value;
-			else
-				_preset_preprocessor_definitions[effect_name].emplace_back(name, value);
+			std::vector<std::pair<std::string, std::string>> &preset_definitions = _preset_preprocessor_definitions[{}];
 
-			scope_mask_updated = PRESET_SCOPE_FLAG;
+			if (get_preprocessor_definition(effect_name, name, scope_mask, definition_scope, definition_it) &&
+				definition_scope != &_global_preprocessor_definitions && (effect_name.empty() || definition_scope != &preset_definitions))
+			{
+				definition_it->second = value;
+				// Save the scope the definition was found in
+				scope_mask_updated = definition_scope == &preset_definitions ? PRESET_SCOPE_FLAG : EFFECT_SCOPE_FLAG;
+			}
+			else
+			{
+				_preset_preprocessor_definitions[effect_name].emplace_back(name, value);
+				// Definitions without an effect name are stored in the preset scope (which shares the empty key with the effect scope)
+				scope_mask_updated = effect_name.empty() ? PRESET_SCOPE_FLAG : EFFECT_SCOPE_FLAG;
+			}
 		}
 	}
 
