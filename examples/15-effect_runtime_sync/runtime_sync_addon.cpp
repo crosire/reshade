@@ -64,17 +64,15 @@ static bool on_reshade_set_uniform_value(effect_runtime *runtime, effect_uniform
 
 		switch (base_type)
 		{
-		case format::r32_typeless:
-			synced_runtime->set_uniform_value_bool(synced_variable, static_cast<const bool *>(new_value), new_value_size / sizeof(bool));
-			break;
-		case format::r32_float:
-			synced_runtime->set_uniform_value_float(synced_variable, static_cast<const float *>(new_value), new_value_size / sizeof(float));
-			break;
 		case format::r32_sint:
 			synced_runtime->set_uniform_value_int(synced_variable, static_cast<const int32_t *>(new_value), new_value_size / sizeof(int32_t));
 			break;
+		case format::r32_typeless:
 		case format::r32_uint:
 			synced_runtime->set_uniform_value_uint(synced_variable, static_cast<const uint32_t *>(new_value), new_value_size / sizeof(uint32_t));
+			break;
+		case format::r32_float:
+			synced_runtime->set_uniform_value_float(synced_variable, static_cast<const float *>(new_value), new_value_size / sizeof(float));
 			break;
 		}
 	}
@@ -199,7 +197,13 @@ static void draw_settings_overlay(effect_runtime *runtime)
 	}
 
 	if (ImGui::Button("Apply preset of this effect runtime to all other instances", ImVec2(-1, 0)))
+	{
+		// Disable synchronization while applying the preset, since it calls the uniform value/technique state events, which would deadlock attempting to lock 's_mutex' again
+		const bool sync = s_sync;
+		s_sync = false;
 		apply_preset_to_all(runtime);
+		s_sync = sync;
+	}
 
 	if (bool sync = s_sync;
 		ImGui::Checkbox("Synchronize effect runtimes", &sync))
