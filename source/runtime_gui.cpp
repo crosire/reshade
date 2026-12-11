@@ -2779,8 +2779,7 @@ void reshade::runtime::draw_gui_statistics()
 			ImGui::BeginGroup();
 
 			size_t memory_size = 0;
-
-			for (uint32_t level = 0, width = tex.width, height = tex.height, depth = tex.depth; level < tex.levels; ++level, width /= 2, height /= 2, depth /= 2)
+			for (uint32_t level = 0, width = tex.width, height = tex.height, depth = tex.depth; level < tex.levels; ++level, width = std::max(width / 2, 1u), height = std::max(height / 2, 1u), depth = std::max(depth / 2, 1u))
 				memory_size += static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth) * texture_format_info(tex.format).bytes_per_pixel;
 
 			post_processing_memory_size += memory_size;

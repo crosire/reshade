@@ -1189,7 +1189,7 @@ void reshade::runtime::load_current_preset()
 				}) == _techniques.end())
 		{
 			if (_reload_remaining_effects == 0)
-				log::message(log::level::warning, "Preset '%s' uses unknown technique '%*s'.", _current_preset_path.u8string().c_str(), technique_name.size(), technique_name.data());
+				log::message(log::level::warning, "Preset '%s' uses unknown technique '%.*s'.", _current_preset_path.u8string().c_str(), static_cast<int>(technique_name.size()), technique_name.data());
 			_preset_is_incomplete = true;
 		}
 	}
@@ -3227,7 +3227,7 @@ bool reshade::runtime::create_texture(texture &tex)
 	{
 		zero_data.resize(static_cast<size_t>(tex.width) * static_cast<size_t>(tex.height) * static_cast<size_t>(tex.depth) * 16);
 		initial_data.resize(tex.levels);
-		for (uint32_t level = 0, width = tex.width, height = tex.height; level < tex.levels; ++level, width /= 2, height /= 2)
+		for (uint32_t level = 0, width = tex.width, height = tex.height; level < tex.levels; ++level, width = std::max(width / 2, 1u), height = std::max(height / 2, 1u))
 		{
 			initial_data[level].data = zero_data.data();
 			initial_data[level].row_pitch = width * 16;
