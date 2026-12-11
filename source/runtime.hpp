@@ -487,6 +487,8 @@ namespace reshade
 		int _imgui_num_vertices[8] = {};
 		api::resource _imgui_vertices[8] = {};
 
+		uint64_t _vr_overlay_handle = 0;
+		uint64_t _vr_thumbnail_handle = 0;
 		api::resource _vr_overlay_tex = {};
 		api::resource_view _vr_overlay_target = {};
 		#pragma endregion

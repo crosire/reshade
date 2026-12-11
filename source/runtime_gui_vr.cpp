@@ -16,15 +16,14 @@
 #include <openvr.h>
 #include <stb_image.h>
 
-static vr::VROverlayHandle_t s_vr_overlay_handle = vr::k_ulOverlayHandleInvalid;
-static vr::VROverlayHandle_t s_vr_thumbnail_handle = vr::k_ulOverlayHandleInvalid;
+static_assert(sizeof(vr::VROverlayHandle_t) == sizeof(uint64_t) && vr::k_ulOverlayHandleInvalid == 0);
 
 constexpr uint32_t VR_OVERLAY_WIDTH = 500;
 constexpr uint32_t VR_OVERLAY_HEIGHT = 500;
 
 bool reshade::runtime::init_gui_vr()
 {
-	if (s_vr_overlay_handle != vr::k_ulOverlayHandleInvalid)
+	if (_vr_overlay_handle != vr::k_ulOverlayHandleInvalid)
 		return true;
 
 	// OpenComposite aborts because it does not recognize the "IVROverlay_028" interface, so detect it via an export not present in the real OpenVR library
@@ -42,30 +41,33 @@ bool reshade::runtime::init_gui_vr()
 		return true; // Do not prevent effect runtime from initializing
 	}
 
-	const vr::EVROverlayError overlay_e = vr::VROverlay()->CreateDashboardOverlay("reshade", "ReShade " VERSION_STRING_PRODUCT, &s_vr_overlay_handle, &s_vr_thumbnail_handle);
+	// Each effect runtime gets its own dashboard overlay, so make the overlay key unique in case there are multiple VR effect runtimes
+	const std::string overlay_key = "reshade." + std::to_string(reinterpret_cast<uintptr_t>(this));
+
+	const vr::EVROverlayError overlay_e = vr::VROverlay()->CreateDashboardOverlay(overlay_key.c_str(), "ReShade " VERSION_STRING_PRODUCT, &_vr_overlay_handle, &_vr_thumbnail_handle);
 	if (overlay_e != vr::VROverlayError_None)
 	{
 		log::message(log::level::error, "Failed to create VR dashboard overlay with error code %d!", static_cast<int>(overlay_e));
-		return false;
+		return true; // Do not prevent effect runtime from initializing
 	}
 
-	if (s_vr_thumbnail_handle != vr::k_ulOverlayHandleInvalid)
+	if (_vr_thumbnail_handle != vr::k_ulOverlayHandleInvalid)
 	{
 		const resources::data_resource icon = resources::load_data_resource(IDB_MAIN_ICON);
 
 		int width = 0, height = 0, channels = 0;
 		stbi_uc *const icon_data = stbi_load_from_memory(static_cast<const stbi_uc *>(icon.data), static_cast<int>(icon.data_size), &width, &height, &channels, 0);
-		vr::VROverlay()->SetOverlayRaw(s_vr_thumbnail_handle, icon_data, width, height, channels);
+		vr::VROverlay()->SetOverlayRaw(_vr_thumbnail_handle, icon_data, width, height, channels);
 		stbi_image_free(icon_data);
 	}
 
 	const vr::HmdVector2_t window_size = { static_cast<float>(VR_OVERLAY_WIDTH), static_cast<float>(VR_OVERLAY_HEIGHT) };
-	vr::VROverlay()->SetOverlayMouseScale(s_vr_overlay_handle, &window_size);
-	vr::VROverlay()->SetOverlayInputMethod(s_vr_overlay_handle, vr::VROverlayInputMethod_Mouse);
+	vr::VROverlay()->SetOverlayMouseScale(_vr_overlay_handle, &window_size);
+	vr::VROverlay()->SetOverlayInputMethod(_vr_overlay_handle, vr::VROverlayInputMethod_Mouse);
 
-	vr::VROverlay()->SetOverlayFlag(s_vr_overlay_handle, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);
+	vr::VROverlay()->SetOverlayFlag(_vr_overlay_handle, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);
 
-	vr::VROverlay()->SetOverlayWidthInMeters(s_vr_overlay_handle, 1.5f);
+	vr::VROverlay()->SetOverlayWidthInMeters(_vr_overlay_handle, 1.5f);
 
 	if (!_device->create_resource(api::resource_desc(VR_OVERLAY_WIDTH, VR_OVERLAY_HEIGHT, 1, 1, api::format::r8g8b8a8_unorm, 1, api::memory_heap::default_, api::resource_usage::render_target | api::resource_usage::copy_source), nullptr, api::resource_usage::copy_source, &_vr_overlay_tex))
 	{
@@ -83,7 +85,7 @@ bool reshade::runtime::init_gui_vr()
 
 void reshade::runtime::deinit_gui_vr()
 {
-	if (s_vr_overlay_handle == vr::k_ulOverlayHandleInvalid)
+	if (_vr_overlay_handle == vr::k_ulOverlayHandleInvalid)
 		return;
 
 	_device->destroy_resource(_vr_overlay_tex);
@@ -91,17 +93,17 @@ void reshade::runtime::deinit_gui_vr()
 	_device->destroy_resource_view(_vr_overlay_target);
 	_vr_overlay_target = {};
 
-	vr::VROverlay()->DestroyOverlay(s_vr_overlay_handle);
-	s_vr_overlay_handle = vr::k_ulOverlayHandleInvalid;
-	vr::VROverlay()->DestroyOverlay(s_vr_thumbnail_handle);
-	s_vr_thumbnail_handle = vr::k_ulOverlayHandleInvalid;
+	vr::VROverlay()->DestroyOverlay(_vr_overlay_handle);
+	_vr_overlay_handle = vr::k_ulOverlayHandleInvalid;
+	vr::VROverlay()->DestroyOverlay(_vr_thumbnail_handle);
+	_vr_thumbnail_handle = vr::k_ulOverlayHandleInvalid;
 }
 
 void reshade::runtime::draw_gui_vr()
 {
 	_gather_gpu_statistics = false;
 
-	if (s_vr_overlay_handle == vr::k_ulOverlayHandleInvalid || !vr::VROverlay()->IsOverlayVisible(s_vr_overlay_handle))
+	if (_vr_overlay_handle == vr::k_ulOverlayHandleInvalid || !vr::VROverlay()->IsOverlayVisible(_vr_overlay_handle))
 		return;
 
 	build_font_atlas();
@@ -121,7 +123,7 @@ void reshade::runtime::draw_gui_vr()
 	bool keyboard_closed = false;
 
 	vr::VREvent_t ev;
-	while (vr::VROverlay()->PollNextOverlayEvent(s_vr_overlay_handle, &ev, sizeof(ev)))
+	while (vr::VROverlay()->PollNextOverlayEvent(_vr_overlay_handle, &ev, sizeof(ev)))
 	{
 		switch (ev.eventType)
 		{
@@ -179,13 +181,13 @@ void reshade::runtime::draw_gui_vr()
 
 	ImGui::NewFrame();
 
-	vr::VROverlay()->SetOverlayAlpha(s_vr_overlay_handle, ImGui::GetStyle().Alpha);
+	vr::VROverlay()->SetOverlayAlpha(_vr_overlay_handle, ImGui::GetStyle().Alpha);
 
 	if (imgui_io.WantTextInput && !keyboard_closed)
 	{
-		vr::VROverlay()->ShowKeyboardForOverlay(s_vr_overlay_handle, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine, vr::KeyboardFlag_Minimal, nullptr, 0, "", 0);
+		vr::VROverlay()->ShowKeyboardForOverlay(_vr_overlay_handle, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine, vr::KeyboardFlag_Minimal, nullptr, 0, "", 0);
 		// Avoid keyboard showing up behind dashboard overlay
-		vr::VROverlay()->SetKeyboardPositionForOverlay(s_vr_overlay_handle, vr::HmdRect2_t { { 0.0f, 1.0f }, { 1.0f, 0.0f } });
+		vr::VROverlay()->SetKeyboardPositionForOverlay(_vr_overlay_handle, vr::HmdRect2_t { { 0.0f, 1.0f }, { 1.0f, 0.0f } });
 	}
 
 #if RESHADE_LOCALIZATION
@@ -348,7 +350,7 @@ void reshade::runtime::draw_gui_vr()
 		break;
 	}
 
-	vr::VROverlay()->SetOverlayTexture(s_vr_overlay_handle, &texture);
+	vr::VROverlay()->SetOverlayTexture(_vr_overlay_handle, &texture);
 }
 
 #endif
