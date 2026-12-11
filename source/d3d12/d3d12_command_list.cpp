@@ -558,7 +558,19 @@ void STDMETHODCALLTYPE D3D12GraphicsCommandList::SetDescriptorHeaps(UINT NumDesc
 #if RESHADE_ADDON >= 2
 	temp_mem<ID3D12DescriptorHeap *, 2> heaps(NumDescriptorHeaps);
 	for (UINT i = 0; i < NumDescriptorHeaps; ++i)
-		heaps[i] = static_cast<D3D12DescriptorHeap *>(ppDescriptorHeaps[i])->_orig;
+	{
+		assert(ppDescriptorHeaps != nullptr && ppDescriptorHeaps[i] != nullptr);
+
+		if (com_ptr<D3D12DescriptorHeap> descriptor_heap_proxy;
+			SUCCEEDED(ppDescriptorHeaps[i]->QueryInterface(&descriptor_heap_proxy)))
+		{
+			heaps[i] = descriptor_heap_proxy->_orig;
+		}
+		else
+		{
+			heaps[i] = ppDescriptorHeaps[i];
+		}
+	}
 	ppDescriptorHeaps = heaps.p;
 #endif
 

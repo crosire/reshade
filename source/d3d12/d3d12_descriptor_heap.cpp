@@ -30,9 +30,7 @@ D3D12DescriptorHeap *D3D12DescriptorHeap::wrap(D3D12Device *device, IUnknown *or
 	unsigned short version;
 	if (!check_interface(riid, version))
 	{
-#if RESHADE_VERBOSE_LOG
 		reshade::log::message(reshade::log::level::warning, "Unknown interface %s for ID3D12DescriptorHeap object %p.", reshade::log::iid_to_string(riid).c_str(), original);
-#endif
 		return nullptr;
 	}
 
