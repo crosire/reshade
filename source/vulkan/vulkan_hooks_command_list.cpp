@@ -95,8 +95,11 @@ static bool invoke_begin_render_pass_event(const reshade::vulkan::device_impl *d
 					transition.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 					transition.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 					transition.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-					transition.image = (VkImage)device_impl->get_resource_from_view(rt.view).handle;
-					transition.subresourceRange = { reshade::vulkan::aspect_flags_from_format(desc.format), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS };
+
+					const auto view_data = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE_VIEW>((VkImageView)rt.view.handle);
+					transition.image = view_data->create_info.image;
+					transition.subresourceRange = view_data->create_info.subresourceRange;
+					transition.subresourceRange.aspectMask = reshade::vulkan::aspect_flags_from_format(desc.format);
 				}
 			}
 		}
@@ -143,8 +146,11 @@ static bool invoke_begin_render_pass_event(const reshade::vulkan::device_impl *d
 					transition.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 					transition.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 					transition.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-					transition.image = (VkImage)device_impl->get_resource_from_view(ds.view).handle;
-					transition.subresourceRange = { reshade::vulkan::aspect_flags_from_format(desc.format), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS };
+
+					const auto view_data = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_IMAGE_VIEW>((VkImageView)ds.view.handle);
+					transition.image = view_data->create_info.image;
+					transition.subresourceRange = view_data->create_info.subresourceRange;
+					transition.subresourceRange.aspectMask = reshade::vulkan::aspect_flags_from_format(desc.format);
 				}
 			}
 		}
