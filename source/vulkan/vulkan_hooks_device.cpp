@@ -2352,6 +2352,10 @@ VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice device, VkDescriptorPool desc
 
 	pool_data->next_set = 0;
 	pool_data->next_offset = 0;
+
+	// Resetting the pool implicitly frees all descriptor sets allocated from it, so mark all slots as free again
+	for (reshade::vulkan::object_data<VK_OBJECT_TYPE_DESCRIPTOR_SET> &set_data : pool_data->sets)
+		set_data.layout = VK_NULL_HANDLE;
 #endif
 
 	return trampoline(device, descriptorPool, flags);
@@ -2379,11 +2383,22 @@ VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const VkDescriptor
 	{
 		const auto layout_data = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT>(pAllocateInfo->pSetLayouts[i]);
 
-		reshade::vulkan::object_data<VK_OBJECT_TYPE_DESCRIPTOR_SET> *data = &pool_data->sets[pool_data->next_set++];
-		data->pool = pAllocateInfo->descriptorPool;
-		data->layout = pAllocateInfo->pSetLayouts[i];
+		// Find a slot that is not in use by a descriptor set that is still alive, starting at the next slot in order (falls back to that next slot if all are in use, which should not happen, since the pool cannot hold more than 'max_sets' sets)
+		for (uint32_t k = 0; k < pool_data->max_sets; ++k)
+		{
+			const uint32_t slot = (pool_data->next_set + k) % pool_data->max_sets;
+			if (pool_data->sets[slot].layout == VK_NULL_HANDLE)
+			{
+				pool_data->next_set = slot;
+				break;
+			}
+		}
 
-		data->offset = pool_data->next_offset;
+		reshade::vulkan::object_data<VK_OBJECT_TYPE_DESCRIPTOR_SET> *set_data = &pool_data->sets[pool_data->next_set++];
+		set_data->pool = pAllocateInfo->descriptorPool;
+		set_data->layout = pAllocateInfo->pSetLayouts[i];
+
+		set_data->offset = pool_data->next_offset;
 		pool_data->next_offset += layout_data->num_descriptors;
 
 		if (pool_data->next_set >= pool_data->max_sets)
@@ -2393,11 +2408,11 @@ VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const VkDescriptor
 		if (pool_data->next_offset > pool_data->max_descriptors)
 		{
 			// Out of pool memory, simply wrap around
-			data->offset = 0;
+			set_data->offset = 0;
 			pool_data->next_offset = layout_data->num_descriptors;
 		}
 
-		device_impl->register_object<VK_OBJECT_TYPE_DESCRIPTOR_SET>(pDescriptorSets[i], data);
+		device_impl->register_object<VK_OBJECT_TYPE_DESCRIPTOR_SET>(pDescriptorSets[i], set_data);
 	}
 #endif
 
@@ -2415,6 +2430,10 @@ VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescriptorPool descr
 	{
 		if (pDescriptorSets[i] == VK_NULL_HANDLE)
 			continue;
+
+		// Mark the slot in the pool as free again, so that it can be reused by the next allocation (see 'vkAllocateDescriptorSets')
+		if (const auto set_data = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_DESCRIPTOR_SET, true>(pDescriptorSets[i]))
+			set_data->layout = VK_NULL_HANDLE;
 
 		device_impl->unregister_object<VK_OBJECT_TYPE_DESCRIPTOR_SET, false>(pDescriptorSets[i]);
 	}
