@@ -76,7 +76,7 @@ static bool handle_window_message(MSG details)
 		if (s_raw_input_windows.find(details.hwnd) == s_raw_input_windows.end())
 			return false;
 
-		// Reroute this raw input message to the window with the most rendering
+		// Reroute this input message to the window with the most rendering
 		target_hwnd = nullptr;
 	}
 
@@ -107,7 +107,7 @@ static bool handle_window_message(MSG details)
 	case WM_INPUT:
 		RAWINPUT raw_data;
 		if (UINT raw_data_size = sizeof(raw_data);
-			GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUT || // Ignore all input sink messages (when window is not focused)
+			(GET_RAWINPUT_CODE_WPARAM(details.wParam) == RIM_INPUTSINK && target_hwnd != nullptr) || // Only accept input sink messages that were rerouted (e.g. RTX Remix bridge)
 			GetRawInputData(reinterpret_cast<HRAWINPUT>(details.lParam), RID_INPUT, &raw_data, &raw_data_size, sizeof(raw_data.header)) == UINT(-1))
 			break;
 		switch (raw_data.header.dwType)
@@ -116,7 +116,7 @@ static bool handle_window_message(MSG details)
 			is_mouse_message = true;
 
 			if (const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
-				raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x2) == 0)
+				raw_input_window == s_raw_input_windows.end() || ((raw_input_window->second & 0x2) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
 				break; // Input is already handled (since legacy mouse messages are enabled), so nothing to do here
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
@@ -155,7 +155,7 @@ static bool handle_window_message(MSG details)
 				is_keyboard_message = false;
 
 			if (const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
-				raw_input_window == s_raw_input_windows.end() || (raw_input_window->second & 0x1) == 0)
+				raw_input_window == s_raw_input_windows.end() || ((raw_input_window->second & 0x1) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
 				break; // Input is already handled by 'WM_KEYDOWN' and friends (since legacy keyboard messages are enabled), so nothing to do here
 
 			// Filter out prefix messages without a key code
