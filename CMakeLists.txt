@@ -113,12 +113,12 @@ set(RESHADE_SOURCE_WINDOWS
   source/hook_manager.cpp
   source/hook_manager.hpp
   source/input_windows.cpp
-  source/input_windows_xinput.cpp
   source/platform_utils_windows.cpp
   source/windows/dinput.cpp
   source/windows/dinput8.cpp
   source/windows/user32.cpp
   source/windows/ws2_32.cpp
+  source/windows/xinput.cpp
 )
 
 # Source files containing the DirectX hooks and backend
@@ -310,12 +310,12 @@ target_sources(
 )
 
 set_source_files_properties(
-  source/input_windows_xinput.cpp
+  source/windows/xinput.cpp
   PROPERTIES
     COMPILE_DEFINITIONS
-      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:_AMD64_>"
-      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>:_X86_>"
       "_WIN32_WINNT=_WIN32_WINNT_WIN7"
+      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>:_X86_>"
+      "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:_AMD64_>"
 )
 set_source_files_properties(
   source/vulkan/vulkan_impl_device.cpp
