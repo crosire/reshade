@@ -4398,8 +4398,8 @@ void reshade::runtime::save_texture(const texture &tex)
 						&encoded_data,
 						nullptr,
 						[](void *, void *opaque, void fun(void *, size_t), size_t count) {
-							const size_t num_splits = std::min(count, static_cast<size_t>(std::thread::hardware_concurrency()));
-							if (num_splits == 1)
+							const size_t num_splits = std::min(count, static_cast<size_t>(std::max(std::thread::hardware_concurrency(), 1u)));
+							if (num_splits <= 1)
 							{
 								for (size_t i = 0; i < count; ++i)
 									fun(opaque, i);
@@ -4776,7 +4776,7 @@ void reshade::runtime::save_screenshot(const char *postfix_in)
 	const unsigned int screenshot_count = _screenshot_count;
 	// Use PNG or JPEG XL for HDR (no tonemapping is implemented, so this is the only way to capture a screenshot in HDR)
 	const unsigned int screenshot_format =
-		(_back_buffer_format == api::format::r16g16b16a16_float || _back_buffer_color_space == api::color_space::hdr10_pq) ? (_screenshot_format == 3 ? 5 : 4) : _screenshot_format;
+		(_back_buffer_format == api::format::r16g16b16a16_float || _back_buffer_color_space == api::color_space::hdr10_pq || _back_buffer_color_space == api::color_space::hdr10_hlg) ? (_screenshot_format == 3 ? 5 : 4) : _screenshot_format;
 
 	std::string screenshot_name = expand_macro_string(_screenshot_name, {
 		{ "AppName", g_target_executable_path.stem().u8string() },
@@ -4982,8 +4982,8 @@ void reshade::runtime::save_screenshot(const char *postfix_in)
 						&encoded_data,
 						nullptr,
 						[](void *, void *opaque, void fun(void *, size_t), size_t count) {
-							const size_t num_splits = std::min(count, static_cast<size_t>(std::thread::hardware_concurrency()));
-							if (num_splits == 1)
+							const size_t num_splits = std::min(count, static_cast<size_t>(std::max(std::thread::hardware_concurrency(), 1u)));
+							if (num_splits <= 1)
 							{
 								for (size_t i = 0; i < count; ++i)
 									fun(opaque, i);

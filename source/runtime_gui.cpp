@@ -2088,7 +2088,7 @@ void reshade::runtime::draw_gui_settings()
 		}
 
 		// HDR screenshots have no alpha channel
-		if (_back_buffer_format == api::format::r16g16b16a16_float || _back_buffer_color_space == api::color_space::hdr10_pq)
+		if (_back_buffer_format == api::format::r16g16b16a16_float || _back_buffer_color_space == api::color_space::hdr10_pq || _back_buffer_color_space == api::color_space::hdr10_hlg)
 		{
 			int hdr_screenshot_format = _screenshot_format == 3 ? 1 : 0;
 			if (ImGui::Combo(_("Screenshot format"), reinterpret_cast<int *>(&hdr_screenshot_format), "Portable Network Graphics (*.png)\0JPEG XL Lossless (*.jxl)\0"))
