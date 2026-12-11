@@ -399,7 +399,7 @@ void reshade::runtime::save_config_gui(ini_file &config) const
 {
 	config.set("INPUT", "KeyOverlay", _overlay_key_data);
 	config.set("INPUT", "KeyFPS", _fps_key_data);
-	config.set("INPUT", "KeyFrametime", _frametime_key_data);
+	config.set("INPUT", "KeyFrameTime", _frametime_key_data);
 	config.set("INPUT", "InputProcessing", _input_processing_mode);
 
 #if RESHADE_LOCALIZATION
