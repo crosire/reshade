@@ -3897,7 +3897,7 @@ void reshade::runtime::draw_variable_editor()
 
 		// Draw preprocessor definition list after all uniforms of an effect file
 		std::vector<std::pair<std::string, std::string>> &effect_definitions = _preset_preprocessor_definitions[effect_name];
-		std::vector<std::pair<std::string, std::string>>::iterator modified_definition;
+		size_t modified_definition_index = std::numeric_limits<size_t>::max();
 
 		if (!effect.definitions.empty())
 		{
@@ -3939,12 +3939,12 @@ void reshade::runtime::draw_variable_editor()
 							if (definition_scope == &effect_definitions)
 							{
 								definition_it->second = value;
-								modified_definition = definition_it;
+								modified_definition_index = std::distance(effect_definitions.begin(), definition_it);
 							}
 							else
 							{
 								effect_definitions.emplace_back(definition.first, value);
-								modified_definition = effect_definitions.end() - 1;
+								modified_definition_index = effect_definitions.size() - 1;
 							}
 						}
 					}
@@ -4004,10 +4004,10 @@ void reshade::runtime::draw_variable_editor()
 			const bool reload_successful_before = _last_reload_successful;
 
 			// Reload current effect file
-			if (!reload_effect(effect_index) && modified_definition != std::vector<std::pair<std::string, std::string>>::iterator())
+			if (!reload_effect(effect_index) && modified_definition_index < effect_definitions.size())
 			{
 				// The preprocessor definition that was just modified caused the effect to not compile, so reset to default and try again
-				effect_definitions.erase(modified_definition);
+				effect_definitions.erase(effect_definitions.begin() + modified_definition_index);
 
 				if (reload_effect(effect_index))
 				{
