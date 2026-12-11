@@ -761,10 +761,10 @@ void reshade::runtime::update_texture_bindings(const char *semantic, api::resour
 		if (!effect_data.compiled)
 			continue;
 
-		num_bindings += effect_data.permutations[0].texture_semantic_to_binding.size();
+		// Count bindings of every permutation, since not all permutations may have been created and they may differ in the number of bindings
+		for (size_t permutation_index = 0; permutation_index < _effect_permutations.size() && permutation_index < effect_data.permutations.size(); ++permutation_index)
+			num_bindings += effect_data.permutations[permutation_index].texture_semantic_to_binding.size();
 	}
-
-	num_bindings *= _effect_permutations.size();
 
 	std::vector<api::descriptor_table_update> descriptor_writes;
 	descriptor_writes.reserve(num_bindings);
