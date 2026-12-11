@@ -1758,10 +1758,19 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource3(const D3D12_HEAP
 
 	if (reshade::invoke_addon_event<reshade::addon_event::create_resource>(this, desc, nullptr, initial_state))
 	{
+		const DXGI_FORMAT orig_format = internal_desc.Format;
+
 		reshade::d3d12::convert_resource_desc(desc, internal_desc, heap_props, HeapFlags);
 		pHeapProperties = &heap_props;
 		pDesc = &internal_desc;
+		// Resource format may have been altered, which would make the optimized clear value mismatch, so just unset it
 		pOptimizedClearValue = nullptr;
+		// All castable formats have to be compatible with the resource format, so remove them in case the format was changed by an add-on
+		if (internal_desc.Format != orig_format)
+		{
+			NumCastableFormats = 0;
+			pCastableFormats = nullptr;
+		}
 	}
 #endif
 
@@ -1815,10 +1824,16 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreatePlacedResource2(ID3D12Heap *pHeap, 
 
 	if (reshade::invoke_addon_event<reshade::addon_event::create_resource>(this, desc, nullptr, initial_state))
 	{
+		const DXGI_FORMAT orig_format = internal_desc.Format;
+
 		reshade::d3d12::convert_resource_desc(desc, internal_desc);
 		pDesc = &internal_desc;
-		// Resource format may have been altered, which would make the optimized clear value mismatch, so just unset it
 		pOptimizedClearValue = nullptr;
+		if (internal_desc.Format != orig_format)
+		{
+			NumCastableFormats = 0;
+			pCastableFormats = nullptr;
+		}
 	}
 #endif
 
@@ -1870,9 +1885,16 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateReservedResource2(const D3D12_RESOU
 
 	if (reshade::invoke_addon_event<reshade::addon_event::create_resource>(this, desc, nullptr, initial_state))
 	{
+		const DXGI_FORMAT orig_format = internal_desc.Format;
+
 		reshade::d3d12::convert_resource_desc(desc, internal_desc);
 		pDesc = &internal_desc;
 		pOptimizedClearValue = nullptr;
+		if (internal_desc.Format != orig_format)
+		{
+			NumCastableFormats = 0;
+			pCastableFormats = nullptr;
+		}
 	}
 #endif
 
@@ -2344,10 +2366,17 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateCommittedResource4(const D3D12_HEAP
 
 	if (reshade::invoke_addon_event<reshade::addon_event::create_resource>(this, desc, nullptr, initial_state))
 	{
+		const DXGI_FORMAT orig_format = internal_desc.Format;
+
 		reshade::d3d12::convert_resource_desc(desc, internal_desc, heap_props, HeapFlags);
 		pHeapProperties = &heap_props;
 		pResourceDesc = &internal_desc;
 		pOptimizedClearValue = nullptr;
+		if (internal_desc.Format != orig_format)
+		{
+			NumCastableFormats = 0;
+			pCastableFormats = nullptr;
+		}
 	}
 #endif
 
@@ -2402,9 +2431,16 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreatePlacedResource3(ID3D12Heap *pHeap, 
 
 	if (reshade::invoke_addon_event<reshade::addon_event::create_resource>(this, desc, nullptr, initial_state))
 	{
+		const DXGI_FORMAT orig_format = internal_desc.Format;
+
 		reshade::d3d12::convert_resource_desc(desc, internal_desc);
 		pResourceDesc = &internal_desc;
 		pOptimizedClearValue = nullptr;
+		if (internal_desc.Format != orig_format)
+		{
+			NumCastableFormats = 0;
+			pCastableFormats = nullptr;
+		}
 	}
 #endif
 
