@@ -684,7 +684,7 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 		enabled_features,
 		api_version);
 
-	if (!g_vulkan_devices.emplace(dispatch_key_from_handle(device.handle), device_impl))
+	if (!g_vulkan_devices.insert_or_assign(dispatch_key_from_handle(device.handle), device_impl))
 	{
 		reshade::log::message(reshade::log::level::warning, "Failed to register Vulkan device %p.", device.handle);
 	}

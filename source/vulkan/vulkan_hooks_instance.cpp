@@ -234,7 +234,7 @@ VkResult VKAPI_CALL vkCreateWin32SurfaceKHR(VkInstance instance, const VkWin32Su
 		return result;
 	}
 
-	g_vulkan_surfaces.emplace(*pSurface, pCreateInfo->hwnd);
+	g_vulkan_surfaces.insert_or_assign(*pSurface, pCreateInfo->hwnd);
 
 	return VK_SUCCESS;
 }

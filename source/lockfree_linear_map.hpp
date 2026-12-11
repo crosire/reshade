@@ -42,7 +42,7 @@ public:
 	}
 
 	/// <summary>
-	/// Adds the specified key-value pair to the table.
+	/// Adds the specified key-value pair to the table, replacing any value that was previously associated with the same key.
 	/// </summary>
 	/// <param name="key">Key to add.</param>
 	/// <param name="args">Constructor arguments to use for creation.</param>
@@ -51,10 +51,16 @@ public:
 	TValue &emplace(TKey key, Args &&... args)
 	{
 		// Create a pointer to the new value using copy construction
-		TValue *const new_value = new TValue(std::forward<Args>(args)...);
-		if (lockfree_linear_map<TKey, TValue *, MAX_ENTRIES>::emplace(key, new_value))
+		TValue *const new_value = new TValue(std::forward<Args>(args)...), *old_value;
+		if (lockfree_linear_map<TKey, TValue *, MAX_ENTRIES>::insert_or_assign(key, new_value, &old_value))
+		{
+			delete old_value;
 			return *new_value;
-		delete new_value;
+		}
+		else
+		{
+			delete new_value;
+		}
 
 		assert(false);
 		return default_value(); // Fall back if table is full
@@ -173,19 +179,41 @@ public:
 	}
 
 	/// <summary>
-	/// Adds the specified key-pointer pair to the table.
+	/// Adds the specified key-pointer pair to the table, replacing any value that was previously associated with the same key.
 	/// </summary>
 	/// <param name="key">Key to add.</param>
 	/// <param name="value">Pointer to add.</param>
+	/// <param name="old_value">Optional pointer to a variable that is set to the replaced pointer, or <see langword="nullptr"/> if the key did not exist yet.</param>
 	/// <returns><see langword="true"/> if the key-pointer pair was added successfully, or <see langword="false"/> if the table is full.</returns>
-	bool emplace(TKey key, TValuePtr value)
+	bool insert_or_assign(TKey key, TValuePtr value, TValuePtr *old_value = nullptr)
 	{
 		assert(key != no_value && key != update_value);
+
+		if (old_value != nullptr)
+			*old_value = nullptr;
 
 		size_t start_index = 0;
 		if constexpr (MAX_ENTRIES > 512)
 			start_index = std::hash<TKey>()(key) % (MAX_ENTRIES / 2);
 
+		// Replace the pointer of an existing entry with the same key first (searching the entire table, since there may be free entries before it)
+		for (size_t i = start_index; i < MAX_ENTRIES; ++i)
+		{
+			if (TKey test_key = _data[i].first.load(std::memory_order_relaxed);
+				test_key == key &&
+				_data[i].first.compare_exchange_strong(test_key, update_value, std::memory_order_acquire)) // Acquire, so that the read of the previous pointer below is ordered after its write by the thread that added it
+			{
+				if (old_value != nullptr)
+					*old_value = _data[i].second;
+				_data[i].second = value;
+
+				_data[i].first.store(key, std::memory_order_release);
+
+				return true;
+			}
+		}
+
+		// Otherwise add a new entry in the first free slot
 		for (size_t i = start_index; i < MAX_ENTRIES; ++i)
 		{
 			if (TKey test_key = _data[i].first.load(std::memory_order_relaxed);
