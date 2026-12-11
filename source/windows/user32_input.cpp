@@ -661,6 +661,8 @@ extern "C" UINT WINAPI HookGetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UIN
 {
 	static const auto trampoline = reshade::hooks::call(HookGetRawInputBuffer);
 	const UINT result = trampoline(pData, pcbSize, cbSizeHeader);
+
+#ifdef _WIN64
 	// This is a high throughput API (i.e. 8 kHz mouse polling), so need a fast path to exit
 	if (result == static_cast<UINT>(-1) || pData == nullptr || *pcbSize == 0 || !(is_blocking_any_mouse_input() || is_blocking_any_keyboard_input()))
 		return result;
@@ -699,6 +701,9 @@ extern "C" UINT WINAPI HookGetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UIN
 			break;
 		}
 	}
+#else
+	// The layout of the raw input structures does not match the 32-bit definitions when running under WOW64 (see https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getrawinputbuffer#remarks), so do not attempt to modify them in 32-bit builds
+#endif
 
 	return result;
 }
