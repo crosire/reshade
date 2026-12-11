@@ -54,7 +54,7 @@ static vr::EVRCompositorError on_vr_submit_d3d10(vr::IVRCompositor *compositor, 
 
 	const auto eye_texture = static_cast<ID3D10Texture2D *>(texture->handle);
 
-	if (!s_vr_swapchain->on_vr_submit(eye, { reinterpret_cast<uintptr_t>(eye_texture) }, texture->eColorSpace, bounds, eye))
+	if (!s_vr_swapchain->on_vr_submit(eye, { reinterpret_cast<uintptr_t>(eye_texture) }, texture->eColorSpace, bounds, layer))
 	{
 		// Failed to initialize effect runtime or copy the eye texture, so submit normally without applying effects
 #if RESHADE_VERBOSE_LOG
@@ -116,7 +116,7 @@ static vr::EVRCompositorError on_vr_submit_d3d11(vr::IVRCompositor *compositor, 
 	else if (s_vr_swapchain->get_device() != device_proxy)
 		return vr::VRCompositorError_TextureIsOnWrongDevice;
 
-	if (!s_vr_swapchain->on_vr_submit(eye, { reinterpret_cast<uintptr_t>(eye_texture) }, texture->eColorSpace, bounds, eye))
+	if (!s_vr_swapchain->on_vr_submit(eye, { reinterpret_cast<uintptr_t>(eye_texture) }, texture->eColorSpace, bounds, layer))
 	{
 		// Failed to initialize effect runtime or copy the eye texture, so submit normally without applying effects
 #if RESHADE_VERBOSE_LOG
