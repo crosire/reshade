@@ -2966,6 +2966,7 @@ void reshade::runtime::load_textures(size_t effect_index)
 				{
 					log::message(log::level::error, "Source '%s' for texture '%s' is a Cube LUT file, which can only be loaded into textures with a floating-point format!", source_path.u8string().c_str(), tex.unique_name.c_str());
 					_last_reload_successful = false;
+					fclose(file);
 					continue;
 				}
 
@@ -3045,6 +3046,8 @@ void reshade::runtime::load_textures(size_t effect_index)
 						static_cast<float *>(pixels)[index++] = 1.0f;
 					}
 				}
+
+				fclose(file);
 			}
 			else
 			{
