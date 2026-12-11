@@ -497,7 +497,7 @@ bool reshade::runtime::on_init()
 
 	// Create effect color and stencil resource
 	{
-		api::format stencil_format = api::format::unknown;
+		_stencil_format = api::format::unknown;
 
 		// Find a supported stencil format with the smallest footprint (since the depth component is not used)
 		constexpr api::format possible_stencil_formats[] = {
@@ -511,12 +511,12 @@ bool reshade::runtime::on_init()
 		{
 			if (_device->check_format_support(format, api::resource_usage::depth_stencil))
 			{
-				stencil_format = format;
+				_stencil_format = format;
 				break;
 			}
 		}
 
-		if (add_effect_permutation(_width, _height, _back_buffer_format, stencil_format, _back_buffer_color_space) != 0)
+		if (add_effect_permutation(_width, _height, _back_buffer_format, _back_buffer_color_space) != 0)
 			goto exit_failure;
 	}
 
@@ -2534,9 +2534,10 @@ bool reshade::runtime::create_effect(size_t effect_index, size_t permutation_ind
 				// Only need to attach stencil if stencil is actually used in this pass
 				if (pass.stencil_enable &&
 					pass.viewport_width == _effect_permutations[permutation_index].width &&
-					pass.viewport_height == _effect_permutations[permutation_index].height)
+					pass.viewport_height == _effect_permutations[permutation_index].height &&
+					_effect_permutations[permutation_index].stencil_dsv != 0)
 				{
-					subobjects.push_back({ api::pipeline_subobject_type::depth_stencil_format, 1, &_effect_permutations[permutation_index].stencil_format });
+					subobjects.push_back({ api::pipeline_subobject_type::depth_stencil_format, 1, &_stencil_format });
 				}
 
 				subobjects.push_back({ api::pipeline_subobject_type::max_vertex_count, 1, &pass.num_vertices });
@@ -3585,17 +3586,16 @@ void reshade::runtime::clear_effect_cache()
 		log::message(log::level::error, "Failed to clear effect cache directory with error code %d!", ec.value());
 }
 
-auto reshade::runtime::add_effect_permutation(uint32_t width, uint32_t height, api::format color_format, api::format stencil_format, api::color_space color_space) -> size_t
+auto reshade::runtime::add_effect_permutation(uint32_t width, uint32_t height, api::format color_format, api::color_space color_space) -> size_t
 {
-	assert(width != 0 && height != 0);
-	assert(color_format != api::format::unknown && stencil_format != api::format::unknown);
+	assert(width != 0 && height != 0 && color_format != api::format::unknown);
 
 	// Handle sRGB and non-sRGB format variants as the same permutation (and use non-sRGB as color format, so that "BUFFER_COLOR_FORMAT" matches 'reshadefx::texture_format' values)
 	color_format = api::format_to_default_typed(color_format, 0);
 
 	if (const auto it = std::find_if(_effect_permutations.begin(), _effect_permutations.end(),
-			[width, height, color_space, color_format, stencil_format](const effect_permutation &permutation) {
-				return permutation.width == width && permutation.height == height && permutation.color_space == color_space && permutation.color_format == color_format && permutation.stencil_format == stencil_format;
+			[width, height, color_space, color_format](const effect_permutation &permutation) {
+				return permutation.width == width && permutation.height == height && permutation.color_space == color_space && permutation.color_format == color_format;
 			});
 		it != _effect_permutations.end())
 		return std::distance(_effect_permutations.begin(), it);
@@ -3623,24 +3623,22 @@ auto reshade::runtime::add_effect_permutation(uint32_t width, uint32_t height, a
 		goto exit_failure;
 	}
 
-	if (stencil_format != api::format::unknown &&
+	if (_stencil_format != api::format::unknown &&
 		_device->create_resource(
-			api::resource_desc(width, height, 1, 1, stencil_format, 1, api::memory_heap::default_, api::resource_usage::depth_stencil),
+			api::resource_desc(width, height, 1, 1, _stencil_format, 1, api::memory_heap::default_, api::resource_usage::depth_stencil),
 			nullptr, api::resource_usage::depth_stencil_write, &permutation.stencil_tex))
 	{
-		permutation.stencil_format = stencil_format;
-
 		_device->set_resource_name(permutation.stencil_tex, "ReShade effect stencil");
 
-		if (!_device->create_resource_view(permutation.stencil_tex, api::resource_usage::depth_stencil, api::resource_view_desc(stencil_format), &permutation.stencil_dsv))
+		if (!_device->create_resource_view(permutation.stencil_tex, api::resource_usage::depth_stencil, api::resource_view_desc(_stencil_format), &permutation.stencil_dsv))
 		{
-			log::message(log::level::error, "Failed to create effect stencil resource view (format = %u)!", static_cast<uint32_t>(stencil_format));
+			log::message(log::level::error, "Failed to create effect stencil resource view (format = %u)!", static_cast<uint32_t>(_stencil_format));
 			goto exit_failure;
 		}
 	}
 	else
 	{
-		log::message(log::level::error, "Failed to create effect stencil resource (width = %u, height = %u, format = %u)!", width, height, static_cast<uint32_t>(stencil_format));
+		log::message(log::level::error, "Failed to create effect stencil resource (width = %u, height = %u, format = %u)!", width, height, static_cast<uint32_t>(_stencil_format));
 
 		// Ignore this error, since most effects can still be rendered without stencil
 	}
@@ -4002,7 +4000,7 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 
 		// Ensure dimensions and format of the effect color resource matches that of the input back buffer resource (so that the copy to the effect color resource succeeds)
 		// Changing dimensions or format can cause effects to be reloaded, in which case need to wait for that to finish before rendering
-		permutation_index = add_effect_permutation(back_buffer_desc.texture.width, back_buffer_desc.texture.height, color_format, _effect_permutations[0].stencil_format, api::color_space::unknown);
+		permutation_index = add_effect_permutation(back_buffer_desc.texture.width, back_buffer_desc.texture.height, color_format, api::color_space::unknown);
 		if (permutation_index == std::numeric_limits<size_t>::max())
 			return;
 	}
