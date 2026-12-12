@@ -138,6 +138,9 @@ void reshade::runtime::deinit_gui()
 void reshade::runtime::build_font_atlas()
 {
 	_imgui_context->Style.FontSizeBase = _font_size;
+	// Adjust default font size based on the vertical resolution
+	if (float &font_scale = _imgui_context->Style.FontScaleMain; font_scale == 0.0f)
+		font_scale = _height >= 2160 ? 2.0f : _height >= 1440 ? 1.5f : 1.0f;
 
 	if (!_rebuild_font_atlas)
 		return;
@@ -4464,10 +4467,6 @@ void reshade::runtime::draw_code_editor(editor_instance &instance)
 
 bool reshade::runtime::init_imgui_resources()
 {
-	// Adjust default font size based on the vertical resolution
-	if (float &font_scale = _imgui_context->Style.FontScaleMain; font_scale == 0.0f)
-		font_scale = _height >= 2160 ? 2.0f : _height >= 1440 ? 1.5f : 1.0f;
-
 	const bool has_combined_sampler_and_view = _device->check_capability(api::device_caps::sampler_with_resource_view);
 
 	if (_imgui_sampler_state == 0)
