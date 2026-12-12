@@ -259,7 +259,6 @@ namespace
 		old_clipper.ItemsHeight = new_clipper.ItemsHeight;
 		old_clipper.StartPosY = new_clipper.StartPosY;
 		old_clipper.StartSeekOffsetY = new_clipper.StartSeekOffsetY;
-		old_clipper.TempData = new_clipper.TempData;
 		old_clipper.Flags = new_clipper.Flags;
 	}
 	void convert(const imgui_list_clipper_19250 &old_clipper, imgui_list_clipper_19310 &new_clipper)
@@ -271,9 +270,30 @@ namespace
 		new_clipper.ItemsHeight = old_clipper.ItemsHeight;
 		new_clipper.StartPosY = old_clipper.StartPosY;
 		new_clipper.StartSeekOffsetY = old_clipper.StartSeekOffsetY;
-		new_clipper.TempData = old_clipper.TempData;
 		new_clipper.Flags = old_clipper.Flags;
 		new_clipper.UserIndex = {};
+	}
+
+	// ImGui keeps a pointer back to the clipper between 'Begin()' and 'End()' (in 'ImGuiListClipperData::ListClipper'), so the converted clipper has to keep the same address during that time.
+	// It is therefore allocated on the heap and stored in the 'TempData' member of the old clipper (which older function tables pass along unchanged), while it keeps the actual 'TempData' itself.
+	auto acquire_list_clipper(imgui_list_clipper_19250 &old_clipper) -> imgui_list_clipper_19310 *
+	{
+		const auto new_clipper = old_clipper.TempData ? static_cast<imgui_list_clipper_19310 *>(old_clipper.TempData) : new imgui_list_clipper_19310();
+		convert(old_clipper, *new_clipper);
+		return new_clipper;
+	}
+	void release_list_clipper(imgui_list_clipper_19310 *new_clipper, imgui_list_clipper_19250 &old_clipper)
+	{
+		convert(*new_clipper, old_clipper);
+		if (new_clipper->TempData)
+		{
+			old_clipper.TempData = new_clipper;
+		}
+		else
+		{
+			old_clipper.TempData = nullptr;
+			delete new_clipper;
+		}
 	}
 
 	// 1.93 encodes the mouse button in popup flags as '(button + 1) << 2' (with 0 meaning the right mouse button), whereas before the lower bits were the button index
@@ -771,52 +791,42 @@ const imgui_function_table_19250 init_imgui_function_table_19250() { return {
 	g_imgui_function_table_19310.ImGuiStorage_GetVoidPtrRef,
 	g_imgui_function_table_19310.ImGuiStorage_BuildSortByKey,
 	g_imgui_function_table_19310.ImGuiStorage_SetAllInt,
-	// The list clipper got a 'UserIndex' member and reordered others in 1.93, so its methods operate on a converted temporary copy.
-	// 'TempData' is cleared before the temporary goes out of scope, to prevent the 'ImGuiListClipper' destructor from calling 'End()' on it.
+	// The list clipper got a 'UserIndex' member and reordered others in 1.93, so its methods operate on a converted copy (see 'acquire_list_clipper' above)
 	[](imgui_list_clipper_19250 *_this) -> void {
 		new(_this) imgui_list_clipper_19250();
 		memset(_this, 0, sizeof(*_this));
 	},
 	[](imgui_list_clipper_19250 *_this) -> void {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		g_imgui_function_table_19310.ImGuiListClipper_End(&temp);
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		g_imgui_function_table_19310.ImGuiListClipper_End(clipper);
+		release_list_clipper(clipper, *_this);
 		_this->~imgui_list_clipper_19250();
 	},
 	[](imgui_list_clipper_19250 *_this, int items_count, float items_height) -> void {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		g_imgui_function_table_19310.ImGuiListClipper_Begin(&temp, items_count, items_height);
-		convert(temp, *_this);
-		temp.TempData = nullptr; // Prevent 'ImGuiListClipper' destructor from doing anything
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		g_imgui_function_table_19310.ImGuiListClipper_Begin(clipper, items_count, items_height);
+		release_list_clipper(clipper, *_this);
 	},
 	[](imgui_list_clipper_19250 *_this) -> void {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		g_imgui_function_table_19310.ImGuiListClipper_End(&temp);
-		convert(temp, *_this);
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		g_imgui_function_table_19310.ImGuiListClipper_End(clipper);
+		release_list_clipper(clipper, *_this);
 	},
 	[](imgui_list_clipper_19250 *_this) -> bool {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		const bool result = g_imgui_function_table_19310.ImGuiListClipper_Step(&temp);
-		convert(temp, *_this);
-		temp.TempData = nullptr;
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		const bool result = g_imgui_function_table_19310.ImGuiListClipper_Step(clipper);
+		release_list_clipper(clipper, *_this);
 		return result;
 	},
 	[](imgui_list_clipper_19250 *_this, int item_begin, int item_end) -> void {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		g_imgui_function_table_19310.ImGuiListClipper_IncludeItemsByIndex(&temp, item_begin, item_end);
-		convert(temp, *_this);
-		temp.TempData = nullptr;
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		g_imgui_function_table_19310.ImGuiListClipper_IncludeItemsByIndex(clipper, item_begin, item_end);
+		release_list_clipper(clipper, *_this);
 	},
 	[](imgui_list_clipper_19250 *_this, int item_index) -> void {
-		imgui_list_clipper_19310 temp;
-		convert(*_this, temp);
-		g_imgui_function_table_19310.ImGuiListClipper_SeekCursorForItem(&temp, item_index);
-		convert(temp, *_this);
-		temp.TempData = nullptr;
+		imgui_list_clipper_19310 *const clipper = acquire_list_clipper(*_this);
+		g_imgui_function_table_19310.ImGuiListClipper_SeekCursorForItem(clipper, item_index);
+		release_list_clipper(clipper, *_this);
 	},
 	g_imgui_function_table_19310.ConstructImDrawList,
 	g_imgui_function_table_19310.DestructImDrawList,
