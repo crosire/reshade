@@ -182,8 +182,6 @@ XrResult XRAPI_CALL xrCreateSwapchain(XrSession session, const XrSwapchainCreate
 	assert(pCreateInfo != nullptr && pSwapchain != nullptr);
 
 	XrSwapchainCreateInfo create_info = *pCreateInfo;
-	// Add required usage flags to create info
-	create_info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT;
 
 	// Dump swap chain description
 	{
@@ -201,6 +199,12 @@ XrResult XRAPI_CALL xrCreateSwapchain(XrSession session, const XrSwapchainCreate
 		reshade::log::message(reshade::log::level::info, "  | arraySize                               |"                                " %-39u |", create_info.arraySize);
 		reshade::log::message(reshade::log::level::info, "  | mipCount                                |"                                " %-39u |", create_info.mipCount);
 		reshade::log::message(reshade::log::level::info, "  +-----------------------------------------+-----------------------------------------+");
+	}
+
+	if (data.swapchain_impl != nullptr)
+	{
+		// Add required usage flags to create info
+		create_info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT;
 	}
 
 	const XrResult result = trampoline(session, &create_info, pSwapchain);
