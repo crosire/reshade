@@ -10,6 +10,7 @@ namespace ReShade.Setup.Pages
 	public enum InstallOperation
 	{
 		Install,
+		InstallLayer,
 		Update,
 		UpdateWithEffects,
 		Uninstall,

@@ -67,6 +67,11 @@ namespace ReShade.Setup
 					continue;
 				}
 
+				if (args[i] == "--install-layer")
+				{
+					currentOperation = InstallOperation.InstallLayer;
+					continue;
+				}
 				if (args[i] == "--uninstall-layer")
 				{
 					currentOperation = InstallOperation.UninstallLayer;
@@ -125,9 +130,6 @@ namespace ReShade.Setup
 					{
 						switch (args[++i])
 						{
-							case "finished":
-								currentOperation = InstallOperation.Finished;
-								break;
 							case "update":
 								currentOperation = InstallOperation.Update;
 								break;
@@ -136,6 +138,9 @@ namespace ReShade.Setup
 								break;
 							case "uninstall":
 								currentOperation = InstallOperation.Uninstall;
+								break;
+							case "finished":
+								currentOperation = InstallOperation.Finished;
 								break;
 						}
 					}
@@ -148,11 +153,21 @@ namespace ReShade.Setup
 				}
 			}
 
+			if (currentOperation == InstallOperation.InstallLayer)
+			{
+				currentInfo.targetApi = Api.Vulkan;
+				currentInfo.targetOpenXR = true;
+
+				RunTaskWithExceptionHandling(InstallStep_InstallReShadeModule);
+				return;
+			}
 			if (currentOperation == InstallOperation.UninstallLayer)
 			{
 				RunTaskWithExceptionHandling(InstallStep_UninstallLayer);
+				return;
 			}
-			else if (currentInfo.targetPath != null)
+
+			if (currentInfo.targetPath != null)
 			{
 				if (currentOperation == InstallOperation.Finished)
 				{
@@ -463,8 +478,18 @@ namespace ReShade.Setup
 			{
 				Verb = "runas",
 				FileName = Assembly.GetExecutingAssembly().Location,
-				Arguments = $"\"{currentInfo.targetPath}\" --elevated --left {Left} --top {Top}"
+				Arguments = $"--elevated --left {Left} --top {Top}"
 			};
+
+			if (isHeadless)
+			{
+				startInfo.Arguments += " --headless";
+			}
+
+			if (!string.IsNullOrEmpty(currentInfo.targetPath))
+			{
+				startInfo.Arguments += $" \"{currentInfo.targetPath}\"";
+			}
 
 			switch (currentInfo.targetApi)
 			{
@@ -501,8 +526,8 @@ namespace ReShade.Setup
 
 			switch (currentOperation)
 			{
-				case InstallOperation.Finished:
-					startInfo.Arguments += " --state finished";
+				case InstallOperation.InstallLayer:
+					startInfo.Arguments += " --install-layer";
 					break;
 				case InstallOperation.Update:
 					startInfo.Arguments += " --state update";
@@ -515,6 +540,9 @@ namespace ReShade.Setup
 					break;
 				case InstallOperation.UninstallLayer:
 					startInfo.Arguments += " --uninstall-layer";
+					break;
+				case InstallOperation.Finished:
+					startInfo.Arguments += " --state finished";
 					break;
 			}
 
@@ -1005,25 +1033,6 @@ namespace ReShade.Setup
 				return;
 			}
 
-			string basePath = Path.GetDirectoryName(currentInfo.configPath);
-
-			// Delete any existing and conflicting ReShade installations first
-			foreach (string conflictingModulePath in moduleNames.Select(moduleName => Path.Combine(basePath, moduleName)))
-			{
-				try
-				{
-					if (GetModuleProductName(conflictingModulePath) == "ReShade")
-					{
-						File.Delete(conflictingModulePath);
-					}
-				}
-				catch (SystemException)
-				{
-					// Ignore errors
-					continue;
-				}
-			}
-
 			if (currentInfo.targetApi == Api.Vulkan || currentInfo.targetOpenXR)
 			{
 				if (!isElevated)
@@ -1032,7 +1041,7 @@ namespace ReShade.Setup
 					{
 						if (!RestartWithElevatedPrivileges())
 						{
-							UpdateStatusAndFinish(false, "Failed to acquire elevated privileges to install Vulkan layer.");
+							UpdateStatusAndFinish(false, "Failed to acquire elevated privileges to install Vulkan/OpenXR layer.");
 						}
 					});
 					return;
@@ -1090,6 +1099,12 @@ namespace ReShade.Setup
 					UpdateStatusAndFinish(false, "Failed to install Vulkan/OpenXR layer:\n" + ex.Message);
 					return;
 				}
+
+				if (currentInfo.configPath == null)
+				{
+					UpdateStatusAndFinish(true, "Successfully installed Vulkan/OpenXR layer." + (isHeadless ? string.Empty : "\nClick the \"Finish\" button to exit the setup tool."));
+					return;
+				}
 			}
 			else
 			{
@@ -1122,6 +1137,25 @@ In that event here are some steps you can try to resolve this:
 4) If none of the above helps, you can get support on the forums at https://reshade.me/forum. But search for your problem before
    creating a new topic, as somebody else may have already found a solution.
 ");
+			}
+
+			string basePath = Path.GetDirectoryName(currentInfo.configPath);
+
+			// Delete any existing and conflicting ReShade installations first
+			foreach (string conflictingModulePath in moduleNames.Select(moduleName => Path.Combine(basePath, moduleName)))
+			{
+				try
+				{
+					if (GetModuleProductName(conflictingModulePath) == "ReShade")
+					{
+						File.Delete(conflictingModulePath);
+					}
+				}
+				catch (SystemException)
+				{
+					// Ignore errors
+					continue;
+				}
 			}
 
 			// Copy potential pre-made configuration file to target
