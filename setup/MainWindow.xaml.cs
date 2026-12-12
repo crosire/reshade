@@ -151,6 +151,27 @@ namespace ReShade.Setup
 					currentInfo.targetPath = args[i];
 					currentInfo.targetName = Path.GetFileNameWithoutExtension(currentInfo.targetPath);
 				}
+				else
+				{
+					MessageBox.Show(this, Path.GetFileName(assembly.Location) + @" [options] <target executable>
+
+Options:
+  --headless
+      Hide window.
+  --install-layer
+      Install the ReShade Vulkan/OpenXR layer.
+  --uninstall-layer
+      Uninstall the ReShade Vulkan/OpenXR layer.
+  --api <value>
+      Specify the target API, can be:
+      d3d9, d3d10, d3d11, d3d12, dxgi, ddraw, opengl, vulkan, openxr
+  --state <value>
+      Override the installation step to start with, can be:
+      update, modify, uninstall", "Usage", MessageBoxButton.OK);
+
+					Close();
+					return;
+				}
 			}
 
 			if (currentOperation == InstallOperation.InstallLayer)
