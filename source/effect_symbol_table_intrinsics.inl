@@ -799,12 +799,114 @@ DEFINE_INTRINSIC(pow, 0, float2, float2, float2)
 DEFINE_INTRINSIC(pow, 0, float3, float3, float3)
 DEFINE_INTRINSIC(pow, 0, float4, float4, float4)
 IMPLEMENT_INTRINSIC_GLSL(pow, 0, {
+	// Expand constant integer exponents into multiplications, since 'pow' is undefined for negative bases (e.g. 'pow(a - b, 2)' would otherwise produce NaN)
+	int exponent = 0;
+	if (args[1].is_constant && args[1].constant.as_float[0] >= -512.0f && args[1].constant.as_float[0] <= 512.0f)
+		exponent = static_cast<int>(args[1].constant.as_float[0]);
+	for (unsigned int i = 0; i < args[1].type.components(); ++i)
+		if (args[1].constant.as_float[i] != static_cast<float>(exponent))
+			exponent = 0; // Not an integer or not the same in all components
+
+	unsigned int num_multiplications = 0;
+	for (unsigned int n = exponent < 0 ? -exponent : exponent; n > 1; n >>= 1)
+		num_multiplications += 1 + (n & 1);
+
+	// Try to match the behavior of the HLSL compiler and only expand when the total number of multiplications does not exceed a fixed limit
+	if (exponent != 0 && num_multiplications <= (exponent < 0 ? 5u : 9u))
+	{
+		std::string result;
+		std::string base = id_to_name(args[0].base);
+		for (unsigned int n = exponent < 0 ? -exponent : exponent; n != 0; n >>= 1)
+		{
+			if (n & 1)
+				result = result.empty() ? base : '(' + result + " * " + base + ')';
+			if (n > 1)
+				base = '(' + base + " * " + base + ')';
+		}
+
+		if (exponent < 0)
+			code += "1.0 / ";
+		code += result;
+		break;
+	}
+
 	code += "pow(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_HLSL(pow, 0, {
+	int exponent = 0;
+	if (args[1].is_constant && args[1].constant.as_float[0] >= -512.0f && args[1].constant.as_float[0] <= 512.0f)
+		exponent = static_cast<int>(args[1].constant.as_float[0]);
+	for (unsigned int i = 0; i < args[1].type.components(); ++i)
+		if (args[1].constant.as_float[i] != static_cast<float>(exponent))
+			exponent = 0;
+
+	unsigned int num_multiplications = 0;
+	for (unsigned int n = exponent < 0 ? -exponent : exponent; n > 1; n >>= 1)
+		num_multiplications += 1 + (n & 1);
+
+	if (exponent != 0 && num_multiplications <= (exponent < 0 ? 5u : 9u))
+	{
+		std::string result;
+		std::string base = id_to_name(args[0].base);
+		for (unsigned int n = exponent < 0 ? -exponent : exponent; n != 0; n >>= 1)
+		{
+			if (n & 1)
+				result = result.empty() ? base : '(' + result + " * " + base + ')';
+			if (n > 1)
+				base = '(' + base + " * " + base + ')';
+		}
+
+		if (exponent < 0)
+			code += "1.0 / ";
+		code += result;
+		break;
+	}
+
 	code += "pow(" + id_to_name(args[0].base) + ", " + id_to_name(args[1].base) + ')';
 	})
 IMPLEMENT_INTRINSIC_SPIRV(pow, 0, {
+	int exponent = 0;
+	if (args[1].is_constant && args[1].constant.as_float[0] >= -512.0f && args[1].constant.as_float[0] <= 512.0f)
+		exponent = static_cast<int>(args[1].constant.as_float[0]);
+	for (unsigned int i = 0; i < args[1].type.components(); ++i)
+		if (args[1].constant.as_float[i] != static_cast<float>(exponent))
+			exponent = 0;
+
+	unsigned int num_multiplications = 0;
+	for (unsigned int n = exponent < 0 ? -exponent : exponent; n > 1; n >>= 1)
+		num_multiplications += 1 + (n & 1);
+
+	if (exponent != 0 && num_multiplications <= (exponent < 0 ? 5u : 9u))
+	{
+		spv::Id result = 0;
+		spv::Id base = args[0].base;
+		for (unsigned int n = exponent < 0 ? -exponent : exponent; n != 0; n >>= 1)
+		{
+			if (n & 1)
+				result = (result == 0) ? base :
+					add_instruction(spv::OpFMul, convert_type(res_type))
+						.add(result)
+						.add(base);
+			if (n > 1)
+				base =
+					add_instruction(spv::OpFMul, convert_type(res_type))
+						.add(base)
+						.add(base);
+		}
+
+		if (exponent < 0)
+		{
+			const spv::Id constant_one = emit_constant(args[0].type, 1u);
+
+			result =
+				add_instruction(spv::OpFDiv, convert_type(res_type))
+					.add(constant_one)
+					.add(result);
+		}
+
+		return result;
+	}
+
 	return
 	add_instruction(spv::OpExtInst, convert_type(res_type))
 		.add(_glsl_ext)

@@ -1040,6 +1040,7 @@ bool reshadefx::parser::parse_expression_unary(expression &exp)
 					parameters[i].reset_to_rvalue(arguments[i].location, argument_value, param_type);
 
 					// Keep track of whether the parameter is a constant for code generation (this makes the expression invalid for all other uses)
+					parameters[i].constant = argument_exp.constant;
 					parameters[i].is_constant = argument_exp.is_constant;
 					continue;
 				}
