@@ -21,6 +21,7 @@ A quick overview of what some of the source code files contain:
 
 |File                                                                  |Description                                                            |
 |----------------------------------------------------------------------|-----------------------------------------------------------------------|
+|[addon_manager.cpp](source/addon_manager.cpp)                         |Add-on module loading and event callback registration                  |
 |[dll_log.cpp](source/dll_log.cpp)                                     |Simple file logger implementation                                      |
 |[dll_main.cpp](source/dll_main.cpp)                                   |Main entry point (and optional test application)                       |
 |[dll_resources.cpp](source/dll_resources.cpp)                         |Access to DLL resource data (e.g. built-in shaders)                    |
@@ -29,7 +30,6 @@ A quick overview of what some of the source code files contain:
 |[effect_preprocessor.cpp](source/effect_preprocessor.cpp)             |C-like preprocessor implementation                                     |
 |[hook.cpp](source/hook.cpp)                                           |Wrapper around MinHook which tracks associated function pointers       |
 |[hook_manager.cpp](source/hook_manager.cpp)                           |Automatic hook installation based on DLL exports                       |
-|[input.cpp](source/input.cpp)                                         |Keyboard and mouse input management                                    |
 |[runtime.cpp](source/runtime.cpp)                                     |Core ReShade runtime including effect and preset management            |
 |[runtime_gui.cpp](source/runtime_gui.cpp)                             |Overlay rendering and everything user interface related                |
 
