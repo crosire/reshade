@@ -93,6 +93,8 @@ std::filesystem::path get_module_path(HMODULE module)
 
 #ifndef RESHADE_TEST_APPLICATION
 
+static bool s_prefer_local_d3dcompiler = false;
+
 #ifndef NDEBUG
 #include <DbgHelp.h>
 
@@ -126,6 +128,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 			g_reshade_base_path = get_base_path(default_base_to_target_executable_path);
 
 			const reshade::ini_file &config = reshade::global_config();
+			s_prefer_local_d3dcompiler = config.get("GENERAL", "PreferLocalD3DCompiler");
 
 			// When ReShade is not loaded by proxy, only actually load when a configuration file exists for the target executable
 			// This e.g. prevents loading the implicit Vulkan layer when not explicitly enabled for an application
@@ -417,6 +420,14 @@ static FARPROC WINAPI DliNotifyHook2(unsigned dliNotify, PDelayLoadInfo pdli)
 {
 	if (dliNotify == dliNotePreLoadLibrary && _stricmp(pdli->szDll, "D3DCompiler_47.dll") == 0)
 	{
+		// Allow applications that hide Wine exports to supply their own compiler
+		if (s_prefer_local_d3dcompiler)
+		{
+			const std::filesystem::path local_path = g_target_executable_path.parent_path() / L"D3DCompiler_47.dll";
+			if (const HMODULE module = LoadLibraryExW(local_path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
+				return reinterpret_cast<FARPROC>(module);
+		}
+
 		// Prefer loading up-to-date system D3DCompiler DLL over local variants
 		// Do not check system path when running in Wine though, since the D3DCompiler DLL there does not support various features
 		if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") == nullptr)
