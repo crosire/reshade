@@ -491,8 +491,8 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 
 	// Synchronize immediate command list flush
 	{
-		temp_mem<VkPipelineStageFlags> wait_stages(present_info.waitSemaphoreCount);
-		std::fill_n(wait_stages.p, present_info.waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+		temp_mem<VkPipelineStageFlags> wait_stages(std::max(1u, present_info.waitSemaphoreCount));
+		std::fill_n(wait_stages.p, std::max(1u, present_info.waitSemaphoreCount), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
 
 		VkSubmitInfo submit_info { VK_STRUCTURE_TYPE_SUBMIT_INFO };
 		submit_info.waitSemaphoreCount = present_info.waitSemaphoreCount;
@@ -527,9 +527,10 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 			}
 			else
 #endif
-			if (submit_info.pWaitSemaphores == present_info.pWaitSemaphores)
+			if (submit_info.waitSemaphoreCount == 0 || submit_info.pWaitSemaphores == present_info.pWaitSemaphores)
 			{
 				// Games doing present from compute may process the swap chain image on the compute queue before presenting, so ensure this work has completed before executing work on the graphics queue
+				// Some games do so without passing any semaphores to wait on, relying on implicit ordering on the present queue instead, so always signal a semaphore there
 				queue_impl->wait_and_signal(&submit_info);
 			}
 

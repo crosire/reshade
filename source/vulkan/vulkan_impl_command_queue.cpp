@@ -187,8 +187,9 @@ bool reshade::vulkan::command_queue_impl::signal(api::fence fence, uint64_t valu
 
 void reshade::vulkan::command_queue_impl::wait_and_signal(VkSubmitInfo *wait_semaphore_info)
 {
-	assert(wait_semaphore_info != nullptr && wait_semaphore_info->waitSemaphoreCount != 0);
+	assert(wait_semaphore_info != nullptr);
 
+	// The wait semaphore list may be empty, in which case this submit only signals (the first synchronization scope of a semaphore signal operation includes all commands that occur earlier in submission order on this queue)
 	VkSubmitInfo submit_info { VK_STRUCTURE_TYPE_SUBMIT_INFO };
 	submit_info.waitSemaphoreCount = wait_semaphore_info->waitSemaphoreCount;
 	submit_info.pWaitSemaphores = wait_semaphore_info->pWaitSemaphores;
