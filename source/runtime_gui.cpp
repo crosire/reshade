@@ -869,14 +869,17 @@ void reshade::runtime::draw_gui()
 		ImGui::TableSetupColumn("###spinner", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableNextColumn();
 
-		imgui::spinner((_effects.size() - _reload_remaining_effects) / float(_effects.size()), 16.0f * ImGui::GetFontSize() / 13, 10.0f * ImGui::GetFontSize() / 13);
+		const float spinner_radius = 16.0f * ImGui::GetFontSize() / 13;
+		const float spinner_thickness = spinner_radius * 10.0f / 16.0f;
+		imgui::spinner((_effects.size() - _reload_remaining_effects) / float(_effects.size()), spinner_radius, spinner_thickness);
 
 		if (!show_spinner)
 		{
 			ImGui::TableNextColumn();
 			ImGui::SameLine(15.0f);
 			ImGui::BeginGroup();
-			ImGui::Spacing();
+
+			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (spinner_radius + spinner_thickness * 0.5f - (ImGui::GetTextLineHeightWithSpacing() * 2.0f + 1.0f) * 0.5f));
 
 			ImGui::TextUnformatted("ReShade " VERSION_STRING_PRODUCT);
 			ImGui::Separator();
