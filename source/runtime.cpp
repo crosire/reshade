@@ -4834,7 +4834,7 @@ void reshade::runtime::save_screenshot(const char *postfix_in)
 		if (!_screenshot_sound_path.empty())
 			utils::play_sound_async(g_reshade_base_path / _screenshot_sound_path);
 
-		_worker_threads.emplace_back([this, screenshot_count, screenshot_format, screenshot_path, postfix, pixels = std::move(pixels), include_preset]() mutable {
+		auto save_screenshot_to_file = [this, screenshot_count, screenshot_format, screenshot_path, postfix, pixels = std::move(pixels), include_preset]() mutable {
 			// Remove alpha channel
 			int comp = 4;
 			if (screenshot_format >= 4)
@@ -5029,10 +5029,6 @@ void reshade::runtime::save_screenshot(const char *postfix_in)
 					if (!std::filesystem::copy_file(_current_preset_path, screenshot_preset_path, std::filesystem::copy_options::overwrite_existing, ec))
 						log::message(log::level::error, "Failed to copy preset file for screenshot to '%s' with error code %d!", screenshot_preset_path.u8string().c_str(), ec.value());
 				}
-
-#if RESHADE_ADDON
-				invoke_addon_event<addon_event::reshade_screenshot>(this, screenshot_path.u8string().c_str());
-#endif
 			}
 			else
 			{
@@ -5045,7 +5041,21 @@ void reshade::runtime::save_screenshot(const char *postfix_in)
 				_last_screenshot_file = screenshot_path;
 				_last_screenshot_save_successful = save_success;
 			}
-		});
+
+			return save_success;
+		};
+
+#if RESHADE_ADDON
+		if (has_addon_event<addon_event::reshade_screenshot>())
+		{
+			// Execute event on the same thread, so that add-ons can use any device or effect runtime functionality
+			if (save_screenshot_to_file())
+				invoke_addon_event<addon_event::reshade_screenshot>(this, screenshot_path.u8string().c_str());
+			return;
+		}
+#endif
+
+		_worker_threads.emplace_back(save_screenshot_to_file);
 	}
 }
 bool reshade::runtime::execute_screenshot_post_save_command(const std::filesystem::path &screenshot_path, unsigned int screenshot_count, std::string_view postfix)

@@ -508,7 +508,6 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 			if (const auto present_config = find_in_structure_chain<VkSetPresentConfigNV>(
 					pPresentInfo, VK_STRUCTURE_TYPE_SET_PRESENT_CONFIG_NV))
 			{
-				assert(queue_impl->present_batch <= 1);
 				queue_impl->present_batch = present_config->numFramesPerBatch;
 			}
 			else if (queue_impl->present_batch > 1)
