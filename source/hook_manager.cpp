@@ -324,6 +324,10 @@ static void install_delayed_hooks(const std::filesystem::path &loaded_path, bool
 	}
 
 	const auto check_delayed_hook_path = [](const std::filesystem::path &path) -> HMODULE {
+		// Looking up a module by its full path is slow, so first check whether any module with the same file name is loaded at all (which is much faster)
+		if (path.has_parent_path() && !GetModuleHandleW(path.filename().c_str()))
+			return nullptr;
+
 		// Pin the module so it cannot be unloaded by the application and cause problems when ReShade tries to call into it afterwards
 		HMODULE delayed_handle = nullptr;
 		if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, path.c_str(), &delayed_handle) || delayed_handle == g_module_handle)
