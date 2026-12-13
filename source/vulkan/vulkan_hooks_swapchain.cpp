@@ -245,6 +245,31 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	// Ensure all swap chain images have their memory bound immediately, since default views are created for them below
 	create_info.flags &= ~VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_KHR;
 
+	reshade::vulkan::object_data<VK_OBJECT_TYPE_SWAPCHAIN_KHR> *swapchain_impl = nullptr;
+	if (create_info.oldSwapchain != VK_NULL_HANDLE)
+	{
+		swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR>(create_info.oldSwapchain);
+
+		// Reuse the existing effect runtime if this swap chain was not created from scratch, but reset it before initializing again below
+		reshade::reset_effect_runtime(swapchain_impl);
+
+#if RESHADE_ADDON
+		reshade::invoke_addon_event<reshade::addon_event::destroy_swapchain>(swapchain_impl, false);
+#endif
+
+		for (const VkImage image : swapchain_impl->_back_buffers)
+		{
+#if RESHADE_ADDON
+			destroy_default_view(device_impl, image);
+#endif
+
+			device_impl->unregister_object<VK_OBJECT_TYPE_IMAGE>(image);
+		}
+
+		// Unregister object from old swap chain so that a call to 'vkDestroySwapchainKHR' won't reset the effect runtime again
+		device_impl->unregister_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, false>(swapchain_impl->_orig);
+	}
+
 #ifdef _WIN32
 	assert(!g_in_dxgi_runtime);
 	g_in_dxgi_runtime = true;
@@ -256,13 +281,17 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	if (result < VK_SUCCESS)
 	{
 		reshade::log::message(reshade::log::level::warning, "vkCreateSwapchainKHR failed with error code %d.", static_cast<int>(result));
+
+		// The old swap chain was retired regardless and its images were already cleaned up above, so destroy the effect runtime that was associated with it too
+		if (swapchain_impl != nullptr)
+		{
+			reshade::destroy_effect_runtime(swapchain_impl);
+
+			delete swapchain_impl;
+		}
+
 		return result;
 	}
-
-	// Unregister object from old swap chain so that a call to 'vkDestroySwapchainKHR' won't reset the effect runtime again
-	reshade::vulkan::object_data<VK_OBJECT_TYPE_SWAPCHAIN_KHR> *swapchain_impl = nullptr;
-	if (create_info.oldSwapchain != VK_NULL_HANDLE)
-		swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR>(create_info.oldSwapchain);
 
 	if (nullptr == swapchain_impl)
 	{
@@ -272,16 +301,6 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	}
 	else
 	{
-		// Reuse the existing effect runtime if this swap chain was not created from scratch, but reset it before initializing again below
-		reshade::reset_effect_runtime(swapchain_impl);
-
-#if RESHADE_ADDON
-		reshade::invoke_addon_event<reshade::addon_event::destroy_swapchain>(swapchain_impl, false);
-#endif
-
-		// The back buffer images could still be used after the swap chain was retired, so they are only cleaned up in 'vkDestroySwapchainKHR'
-		device_impl->unregister_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, false>(swapchain_impl->_orig);
-
 		swapchain_impl->_orig = *pSwapchain;
 		swapchain_impl->_create_info = create_info;
 		swapchain_impl->_create_info.pNext = nullptr; // Clear out structure chain pointer, since it becomes invalid once leaving the current scope
@@ -371,22 +390,16 @@ void     VKAPI_CALL vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapch
 		reshade::invoke_addon_event<reshade::addon_event::destroy_swapchain>(swapchain_impl, false);
 #endif
 
-		reshade::destroy_effect_runtime(swapchain_impl);
-	}
-
-	// Get back buffer images of the old swap chain
-	uint32_t num_images = 0;
-	vk.GetSwapchainImagesKHR(device, swapchain, &num_images, nullptr);
-	std::vector<VkImage> swapchain_images(num_images);
-	vk.GetSwapchainImagesKHR(device, swapchain, &num_images, swapchain_images.data());
-
-	for (uint32_t i = 0; i < num_images; ++i)
-	{
+		for (const VkImage image : swapchain_impl->_back_buffers)
+		{
 #if RESHADE_ADDON
-		destroy_default_view(device_impl, swapchain_images[i]);
+			destroy_default_view(device_impl, image);
 #endif
 
-		device_impl->unregister_object<VK_OBJECT_TYPE_IMAGE>(swapchain_images[i]);
+			device_impl->unregister_object<VK_OBJECT_TYPE_IMAGE>(image);
+		}
+
+		reshade::destroy_effect_runtime(swapchain_impl);
 	}
 
 	device_impl->unregister_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, false>(swapchain);
