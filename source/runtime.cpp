@@ -444,29 +444,24 @@ bool reshade::runtime::on_init()
 				goto exit_failure;
 			}
 
-			api::sampler_desc sampler_desc = {};
-			sampler_desc.filter = api::filter_mode::min_mag_mip_point;
-			sampler_desc.address_u = api::texture_address_mode::clamp;
-			sampler_desc.address_v = api::texture_address_mode::clamp;
-			sampler_desc.address_w = api::texture_address_mode::clamp;
-
-			api::pipeline_layout_param layout_params[2];
-			layout_params[0] = api::descriptor_range { 0, 0, 0, 1, api::shader_stage::all, 1, api::descriptor_type::sampler };
-			layout_params[1] = api::descriptor_range { 0, 0, 0, 1, api::shader_stage::all, 1, api::descriptor_type::shader_resource_view };
-
-			const resources::data_resource vs = resources::load_data_resource(IDR_FULLSCREEN_VS);
-			const resources::data_resource ps = resources::load_data_resource(IDR_COPY_PS);
-
-			api::shader_desc vs_desc = { vs.data, vs.data_size };
-			api::shader_desc ps_desc = { ps.data, ps.data_size };
+			api::pipeline_layout_param layout_params[1];
+			layout_params[0] = api::descriptor_range { 0, 0, 0, 1, api::shader_stage::all, 1, api::descriptor_type::shader_resource_view };
 
 			std::vector<api::pipeline_subobject> subobjects;
+
+			const resources::data_resource vs = resources::load_data_resource(IDR_FULLSCREEN_VS);
+			api::shader_desc vs_desc = { vs.data, vs.data_size };
 			subobjects.push_back({ api::pipeline_subobject_type::vertex_shader, 1, &vs_desc });
+
+			const resources::data_resource ps = resources::load_data_resource(IDR_COPY_PS);
+			api::shader_desc ps_desc = { ps.data, ps.data_size };
 			subobjects.push_back({ api::pipeline_subobject_type::pixel_shader, 1, &ps_desc });
 
-			if (!_device->create_pipeline_layout(2, layout_params, &_copy_pipeline_layout) ||
-				!_device->create_pipeline(_copy_pipeline_layout, static_cast<uint32_t>(subobjects.size()), subobjects.data(), &_copy_pipeline) ||
-				!_device->create_sampler(sampler_desc, &_copy_sampler_state))
+			api::primitive_topology topology = api::primitive_topology::triangle_list;
+			subobjects.push_back({ api::pipeline_subobject_type::primitive_topology, 1, &topology });
+
+			if (!_device->create_pipeline_layout(1, layout_params, &_copy_pipeline_layout) ||
+				!_device->create_pipeline(_copy_pipeline_layout, static_cast<uint32_t>(subobjects.size()), subobjects.data(), &_copy_pipeline))
 			{
 				log::message(log::level::error, "Failed to create copy pipeline!");
 				goto exit_failure;
@@ -593,8 +588,6 @@ exit_failure:
 	_copy_pipeline = {};
 	_device->destroy_pipeline_layout(_copy_pipeline_layout);
 	_copy_pipeline_layout = {};
-	_device->destroy_sampler(_copy_sampler_state);
-	_copy_sampler_state = {};
 
 	_device->destroy_resource(_back_buffer_resolved);
 	_back_buffer_resolved = {};
@@ -648,8 +641,6 @@ void reshade::runtime::on_reset()
 	_copy_pipeline = {};
 	_device->destroy_pipeline_layout(_copy_pipeline_layout);
 	_copy_pipeline_layout = {};
-	_device->destroy_sampler(_copy_sampler_state);
-	_copy_sampler_state = {};
 
 	_device->destroy_resource(_back_buffer_resolved);
 	_back_buffer_resolved = {};
@@ -894,8 +885,7 @@ void reshade::runtime::on_present()
 
 			cmd_list->bind_pipeline(api::pipeline_stage::all_graphics, _copy_pipeline);
 
-			cmd_list->push_descriptors(api::shader_stage::pixel, _copy_pipeline_layout, 0, api::descriptor_table_update { {}, 0, 0, 1, api::descriptor_type::sampler, &_copy_sampler_state });
-			cmd_list->push_descriptors(api::shader_stage::pixel, _copy_pipeline_layout, 1, api::descriptor_table_update { {}, 0, 0, 1, api::descriptor_type::shader_resource_view, &_back_buffer_resolved_srv });
+			cmd_list->push_descriptors(api::shader_stage::pixel, _copy_pipeline_layout, 0, api::descriptor_table_update { {}, 0, 0, 1, api::descriptor_type::shader_resource_view, &_back_buffer_resolved_srv });
 
 			const api::viewport viewport = { 0.0f, 0.0f, static_cast<float>(_width), static_cast<float>(_height), 0.0f, 1.0f };
 			cmd_list->bind_viewports(0, 1, &viewport);
