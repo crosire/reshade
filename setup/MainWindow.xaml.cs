@@ -427,6 +427,7 @@ Options:
 
 		void ResetStatus()
 		{
+			appPage.FileName = "Search";
 			NextButton.IsEnabled = false;
 
 			currentInfo = new InstallInfo();
@@ -1162,9 +1163,14 @@ In that event here are some steps you can try to resolve this:
 
 			string basePath = Path.GetDirectoryName(currentInfo.configPath);
 
-			// Delete any existing and conflicting ReShade installations first
+			// Delete any conflicting ReShade installations
 			foreach (string conflictingModulePath in moduleNames.Select(moduleName => Path.Combine(basePath, moduleName)))
 			{
+				if (conflictingModulePath == currentInfo.modulePath)
+				{
+					continue;
+				}
+
 				try
 				{
 					if (GetModuleProductName(conflictingModulePath) == "ReShade")
