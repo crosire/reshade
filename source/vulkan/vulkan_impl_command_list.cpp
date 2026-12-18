@@ -905,8 +905,8 @@ void reshade::vulkan::command_list_impl::resolve_texture_region(api::resource sr
 			(VkImage)dst.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			1, &region);
 	}
-#if VK_KHR_maintenance10
-	else if (vk.KHR_maintenance10)
+#if VK_KHR_maintenance10 && VK_KHR_copy_commands2
+	else if (vk.KHR_maintenance10 && (_device->_api_version >= VK_API_VERSION_1_3 || vk.KHR_copy_commands2))
 	{
 		VkImageResolve2 region { VK_STRUCTURE_TYPE_IMAGE_RESOLVE_2 };
 		convert_subresource_box(src_subresource, src_box, src_data->create_info, region.srcSubresource, region.srcOffset, region.extent);

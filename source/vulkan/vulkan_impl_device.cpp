@@ -275,8 +275,8 @@ bool reshade::vulkan::device_impl::check_capability(api::device_caps capability)
 #endif
 	}
 	case api::device_caps::resolve_depth_stencil:
-#if VK_KHR_maintenance10
-		return vk.KHR_maintenance10;
+#if VK_KHR_maintenance10 && VK_KHR_copy_commands2
+		return vk.KHR_maintenance10 && (_api_version >= VK_API_VERSION_1_3 || vk.KHR_copy_commands2);
 #else
 		return false;
 #endif

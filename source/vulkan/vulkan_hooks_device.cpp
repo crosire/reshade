@@ -192,6 +192,7 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 		VkBool32 host_query_reset = VK_FALSE;
 		VkBool32 timeline_semaphore = VK_FALSE;
 		VkBool32 buffer_device_address = VK_FALSE;
+		VkBool32 copy_commands2 = VK_FALSE;
 		VkBool32 dynamic_rendering = VK_FALSE;
 		VkBool32 extended_dynamic_state = VK_FALSE;
 		VkBool32 maintenance5 = VK_FALSE;
@@ -275,6 +276,10 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 #endif
 				return VK_ERROR_EXTENSION_NOT_PRESENT;
 
+#if VK_KHR_copy_commands2
+			ext.copy_commands2 =
+				add_extension(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME, false);
+#endif
 #if VK_KHR_dynamic_rendering
 			ext.dynamic_rendering =
 				add_extension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, false) &&
@@ -562,6 +567,9 @@ VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevi
 #endif
 #if VK_KHR_buffer_device_address
 	vk.KHR_buffer_device_address &= ext.buffer_device_address;
+#endif
+#if VK_KHR_copy_commands2
+	vk.KHR_copy_commands2 &= ext.copy_commands2;
 #endif
 #if VK_KHR_dynamic_rendering
 	vk.KHR_dynamic_rendering &= ext.dynamic_rendering;
