@@ -143,6 +143,7 @@ namespace ReShade.Setup
 								currentOperation = InstallOperation.Finished;
 								break;
 						}
+						continue;
 					}
 				}
 
