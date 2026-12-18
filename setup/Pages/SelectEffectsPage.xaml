@@ -83,7 +83,9 @@
             <ListBox Grid.Row="2" Grid.Column="1" Margin="0,8" BorderThickness="0" Background="Transparent" ItemsSource="{Binding EffectFiles}" PreviewMouseWheel="OnEffectFileListBoxPreviewMouseWheel">
               <ListBox.ItemTemplate>
                 <DataTemplate>
-                  <CheckBox Content="{Binding FileName}" IsChecked="{Binding Selected}" />
+                  <CheckBox IsChecked="{Binding Selected}">
+                    <TextBlock Text="{Binding FileName}" />
+                  </CheckBox>
                 </DataTemplate>
               </ListBox.ItemTemplate>
               <ListBox.Style>
