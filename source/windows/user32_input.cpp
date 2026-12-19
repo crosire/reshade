@@ -7,10 +7,10 @@
 #include "hook_manager.hpp"
 #include "runtime.hpp"
 #include <atomic>
+#include <shared_mutex>
 #include <unordered_map>
-#include <concurrent_unordered_map.h>
 #include <cstring> // std::memset
-#include <algorithm> // std::any_of
+#include <algorithm> // std::any_of, std::find_if
 #include <Windows.h>
 
 extern bool is_uwp_app();
@@ -20,6 +20,8 @@ extern std::shared_mutex g_runtimes_mutex;
 extern std::vector<reshade::runtime *> g_runtimes;
 
 static std::unordered_map<HWND, unsigned int> s_raw_input_windows;
+static std::shared_mutex s_windows_hooks_mutex;
+static std::unordered_map<UINT64, std::pair<HHOOK, HOOKPROC>> s_windows_hooks;
 static RECT  s_last_clip_cursor = {};
 static POINT s_last_cursor_position = {};
 // Number of effect runtimes that are currently blocking the respective type of input, so that hooks can check for this without having to lock and iterate the list of effect runtimes
@@ -708,8 +710,6 @@ extern "C" UINT WINAPI HookGetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UIN
 	return result;
 }
 
-static concurrency::concurrent_unordered_map<UINT64, std::pair<HHOOK, HOOKPROC>> s_windows_hooks;
-
 template <DWORD hook_id, bool(*is_blocking_input)(HWND)>
 static LRESULT CALLBACK handle_windows_hook(int nCode, WPARAM wParam, LPARAM lParam)
 {
@@ -721,11 +721,17 @@ static LRESULT CALLBACK handle_windows_hook(int nCode, WPARAM wParam, LPARAM lPa
 		const UINT64 lookup_key = (is_low_level_hook ? 0 : GetCurrentThreadId()) | (static_cast<UINT64>(hook_id) << 32);
 
 		// Look up original hook function for the current thread and hook type
-		if (const auto it = s_windows_hooks.find(lookup_key);
-			it != s_windows_hooks.end() && it->second.second != nullptr)
+		HOOKPROC orig_hook_proc = nullptr;
 		{
-			const HOOKPROC orig_hook_proc = it->second.second;
+			const std::shared_lock<std::shared_mutex> lock(s_windows_hooks_mutex);
 
+			if (const auto it = s_windows_hooks.find(lookup_key);
+				it != s_windows_hooks.end())
+				orig_hook_proc = it->second.second;
+		}
+
+		if (orig_hook_proc != nullptr)
+		{
 			// A non-zero result value prevents the system from passing the message to the target window procedure
 			const LRESULT result = orig_hook_proc(nCode, wParam, lParam);
 			if (result == 0)
@@ -783,8 +789,9 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExA(int idHook, HOOKPROC lpfn, HINSTAN
 	HOOKPROC orig_hook_proc = lpfn;
 	const UINT64 lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
 
-	if (const auto it = s_windows_hooks.find(lookup_key);
-		it == s_windows_hooks.end() || it->second.first == nullptr)
+	const std::unique_lock<std::shared_mutex> lock(s_windows_hooks_mutex);
+
+	if (s_windows_hooks.find(lookup_key) == s_windows_hooks.end())
 	{
 		switch (idHook)
 		{
@@ -836,8 +843,9 @@ extern "C" HHOOK WINAPI HookSetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTAN
 	HOOKPROC orig_hook_proc = lpfn;
 	const UINT64 lookup_key = dwThreadId | (static_cast<UINT64>(idHook) << 32);
 
-	if (const auto it = s_windows_hooks.find(lookup_key);
-		it == s_windows_hooks.end() || it->second.first == nullptr)
+	const std::unique_lock<std::shared_mutex> lock(s_windows_hooks_mutex);
+
+	if (s_windows_hooks.find(lookup_key) == s_windows_hooks.end())
 	{
 		switch (idHook)
 		{
@@ -886,16 +894,19 @@ extern "C" BOOL  WINAPI HookUnhookWindowsHookEx(HHOOK hhk)
 	reshade::log::message(reshade::log::level::info, "Redirecting UnhookWindowsHookEx(hhk = %p) ...", hhk);
 #endif
 
-	for (const std::pair<UINT64, std::pair<HHOOK, HOOKPROC>> &hook : s_windows_hooks)
+	if (hhk != nullptr)
 	{
-		if (hook.second.first == hhk)
+		const std::unique_lock<std::shared_mutex> lock(s_windows_hooks_mutex);
+
+		if (const auto it = std::find_if(s_windows_hooks.begin(), s_windows_hooks.end(),
+				[hhk](const std::pair<const UINT64, std::pair<HHOOK, HOOKPROC>> &hook) { return hook.second.first == hhk; });
+			it != s_windows_hooks.end())
 		{
 #if RESHADE_VERBOSE_LOG
-			reshade::log::message(reshade::log::level::info, "Windows hook function of type %d unregistered for thread %lu.", static_cast<int>(hook.first >> 32), static_cast<DWORD>(hook.first & 0xFFFFFFFF));
+			reshade::log::message(reshade::log::level::info, "Windows hook function of type %d unregistered for thread %lu.", static_cast<int>(it->first >> 32), static_cast<DWORD>(it->first & 0xFFFFFFFF));
 #endif
 
-			s_windows_hooks[hook.first] = std::make_pair(nullptr, nullptr);
-			break;
+			s_windows_hooks.erase(it);
 		}
 	}
 
