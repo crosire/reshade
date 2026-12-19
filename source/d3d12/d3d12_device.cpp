@@ -245,6 +245,13 @@ ULONG   STDMETHODCALLTYPE D3D12Device::AddRef()
 }
 ULONG   STDMETHODCALLTYPE D3D12Device::Release()
 {
+	// Avoid locking when this does not yet release the last reference
+	if (LONG ref_prev = _ref, ref = ref_prev - 1; ref > 0 && InterlockedCompareExchange(&_ref, ref, ref_prev) == ref_prev)
+	{
+		_orig->Release();
+		return ref;
+	}
+
 	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
 
 	const ULONG ref = InterlockedDecrement(&_ref);
