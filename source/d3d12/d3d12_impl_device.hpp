@@ -9,7 +9,6 @@
 #include "reshade_api_object_impl.hpp"
 #include <map>
 #include <unordered_map>
-#include <concurrent_vector.h>
 
 namespace reshade::d3d12
 {
@@ -144,8 +143,8 @@ namespace reshade::d3d12
 		void register_resource_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, D3D12_CPU_DESCRIPTOR_HANDLE source_handle);
 
 #if RESHADE_ADDON >= 2
-		void register_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE *out_base_cpu_handle);
-		void unregister_descriptor_heap(ID3D12DescriptorHeap *heap);
+		bool register_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE *base_cpu_handle);
+		void unregister_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE base_cpu_handle);
 #endif
 
 	private:
@@ -160,8 +159,8 @@ namespace reshade::d3d12
 		mutable std::shared_mutex _resource_view_mutex;
 		std::unordered_map<SIZE_T, std::pair<ID3D12Resource *, api::resource_view_desc>> _views;
 #if RESHADE_ADDON >= 2
-		concurrency::concurrent_vector<ID3D12DescriptorHeap *> _descriptor_heaps;
-		mutable std::shared_mutex _heap_gpu_ranges_mutex;
+		mutable std::shared_mutex _descriptor_heaps_mutex;
+		std::vector<ID3D12DescriptorHeap *> _descriptor_heaps;
 		std::map<UINT64, std::pair<UINT64, ID3D12DescriptorHeap *>> _heap_gpu_ranges; // start -> { end, heap }
 		mutable std::shared_mutex _buffer_gpu_addresses_mutex;
 		std::map<D3D12_GPU_VIRTUAL_ADDRESS, std::tuple<UINT64, ID3D12Resource *, bool>> _buffer_gpu_addresses; // address -> { size, resource, acceleration_structure }

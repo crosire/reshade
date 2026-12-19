@@ -20,7 +20,7 @@ D3D12DescriptorHeap::D3D12DescriptorHeap(D3D12Device *device, ID3D12DescriptorHe
 }
 D3D12DescriptorHeap::~D3D12DescriptorHeap()
 {
-	_device->unregister_descriptor_heap(_orig);
+	_device->unregister_descriptor_heap(_orig, _internal_base_cpu_handle);
 }
 
 D3D12DescriptorHeap *D3D12DescriptorHeap::wrap(D3D12Device *device, IUnknown *original, REFIID riid)

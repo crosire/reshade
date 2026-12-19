@@ -449,6 +449,14 @@ HRESULT STDMETHODCALLTYPE D3D12Device::CreateDescriptorHeap(const D3D12_DESCRIPT
 		{
 			if (const auto descriptor_heap_proxy = D3D12DescriptorHeap::wrap(this, static_cast<IUnknown *>(*ppvHeap), riid))
 			{
+				// Fail creation when descriptor heap registration was not successful
+				if (descriptor_heap_proxy->GetCPUDescriptorHandleForHeapStart().ptr == 0)
+				{
+					descriptor_heap_proxy->Release();
+					*ppvHeap = nullptr;
+					return E_OUTOFMEMORY;
+				}
+
 				*ppvHeap = descriptor_heap_proxy;
 			}
 		}

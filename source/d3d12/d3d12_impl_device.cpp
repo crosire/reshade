@@ -75,8 +75,9 @@ reshade::d3d12::device_impl::device_impl(ID3D12Device *device) :
 		_descriptor_handle_size[type] = device->GetDescriptorHandleIncrementSize(static_cast<D3D12_DESCRIPTOR_HEAP_TYPE>(type));
 
 #if RESHADE_ADDON >= 2
-	// Make some space in the descriptor heap array, so that it is unlikely to need reallocation
-	_descriptor_heaps.reserve(4096);
+	// Maximum number of descriptor heaps that can exist at the same time (in 32-bit this is limited by the number of bits available for the heap index in descriptor handles)
+	constexpr size_t max_descriptor_heaps = std::min(size_t(4096), size_t(1) << (sizeof(SIZE_T) * 8 - heap_index_start));
+	_descriptor_heaps.resize(max_descriptor_heaps);
 #endif
 
 	// Create mipmap generation states used in 'command_list::generate_mipmaps' implementation
@@ -105,7 +106,7 @@ reshade::d3d12::device_impl::~device_impl()
 	assert(_queues.empty()); // All queues should have been unregistered and destroyed by the application at this point
 
 #if RESHADE_ADDON >= 2
-	assert(_descriptor_heaps.empty());
+	assert(_heap_gpu_ranges.empty() && std::all_of(_descriptor_heaps.cbegin(), _descriptor_heaps.cend(), [](ID3D12DescriptorHeap *heap) { return heap == nullptr; }));
 #endif
 }
 
@@ -1657,7 +1658,7 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 	const D3D12_GPU_DESCRIPTOR_HANDLE handle_gpu = { table.handle };
 
 #if RESHADE_ADDON >= 2
-	const std::shared_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_descriptor_heaps_mutex);
 
 	if (auto it = _heap_gpu_ranges.upper_bound(handle_gpu.ptr);
 		it != _heap_gpu_ranges.begin())
@@ -2259,9 +2260,43 @@ bool reshade::d3d12::device_impl::is_acceleration_structure_gpu_address(D3D12_GP
 	return resolve_gpu_addresses(1, &address, 0, &resource, &offset, &acceleration_structure) && acceleration_structure;
 }
 
-void reshade::d3d12::device_impl::register_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE *out_base_cpu_handle)
+bool reshade::d3d12::device_impl::register_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE *base_cpu_handle)
 {
-	const auto it = _descriptor_heaps.push_back(heap);
+	base_cpu_handle->ptr = 0;
+
+	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->GetDesc();
+
+#ifdef _WIN64
+	static_assert((D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2 * 32) < (1 << heap_index_start));
+#endif
+	if (_descriptor_handle_size[heap_desc.Type] < (1 << 3))
+	{
+		reshade::log::message(reshade::log::level::error, "Descriptor heap contains descriptors that are too small!");
+		return false;
+	}
+	if ((static_cast<UINT64>(heap_desc.NumDescriptors) * _descriptor_handle_size[heap_desc.Type]) >= (1 << heap_index_start))
+	{
+		reshade::log::message(reshade::log::level::error, "Descriptor heap contains too many descriptors to fit into handle!");
+		return false;
+	}
+
+	const UINT64 beg_gpu_handle = (heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0 ? heap->GetGPUDescriptorHandleForHeapStart().ptr : 0;
+	const UINT64 end_gpu_handle = beg_gpu_handle + static_cast<UINT64>(heap_desc.NumDescriptors) * _descriptor_handle_size[heap_desc.Type];
+
+	const std::unique_lock<std::shared_mutex> lock(_descriptor_heaps_mutex);
+
+	// Find a free slot (index zero is never used, so that no internal descriptor handle can be zero)
+	const auto it = std::find(_descriptor_heaps.begin() + 1, _descriptor_heaps.end(), nullptr);
+	if (it == _descriptor_heaps.end())
+	{
+		reshade::log::message(reshade::log::level::error, "Failed to register descriptor heap %p, because there are too many descriptor heaps!", heap);
+		return false;
+	}
+
+	*it = heap;
+
+	if (beg_gpu_handle != 0)
+		_heap_gpu_ranges[beg_gpu_handle] = { end_gpu_handle, heap };
 
 	// Generate a descriptor handle of the following format:
 	//   Bit  0 -  1: Heap type
@@ -2270,83 +2305,34 @@ void reshade::d3d12::device_impl::register_descriptor_heap(ID3D12DescriptorHeap 
 	//   Bit 28 - 55: Heap index
 	//   Bit 56 - 63: Extra data
 
-	out_base_cpu_handle->ptr = 0;
-
 	const size_t heap_index = std::distance(_descriptor_heaps.begin(), it);
 	assert(heap_index < (1ull << std::min(sizeof(SIZE_T) * 8 - heap_index_start, heap_index_start)));
-	out_base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_index) << heap_index_start;
+	base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_index) << heap_index_start;
 
-	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->GetDesc();
 	assert(heap_desc.Type <= 0x3);
-	out_base_cpu_handle->ptr |= heap_desc.Type;
+	base_cpu_handle->ptr |= heap_desc.Type;
 	assert(heap_desc.Flags <= 0x1);
-	out_base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_desc.Flags) << 2;
+	base_cpu_handle->ptr |= static_cast<SIZE_T>(heap_desc.Flags) << 2;
 
-#ifndef _WIN64
-	if (heap_index >= (1ull << std::min(sizeof(SIZE_T) * 8 - heap_index_start, heap_index_start)))
-	{
-		reshade::log::message(reshade::log::level::error, "Descriptor heap index is too big to fit into handle!");
-	}
-#else
-	static_assert((D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2 * 32) < (1 << heap_index_start));
-#endif
-	if (_descriptor_handle_size[heap_desc.Type] < (1 << 3))
-	{
-		assert(false);
-		reshade::log::message(reshade::log::level::error, "Descriptor heap contains descriptors that are too small!");
-	}
-	if ((heap_desc.NumDescriptors * _descriptor_handle_size[heap_desc.Type]) >= (1 << heap_index_start))
-	{
-		assert(false);
-		reshade::log::message(reshade::log::level::error, "Descriptor heap contains too many descriptors to fit into handle!");
-	}
-
-	if ((heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
-		return;
-
-	const UINT64 beg_gpu_handle = heap->GetGPUDescriptorHandleForHeapStart().ptr;
-	const UINT64 end_gpu_handle = beg_gpu_handle + static_cast<UINT64>(heap_desc.NumDescriptors) * _descriptor_handle_size[heap_desc.Type];
-
-	const std::unique_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
-
-	_heap_gpu_ranges[beg_gpu_handle] = { end_gpu_handle, heap };
+	return true;
 }
-void reshade::d3d12::device_impl::unregister_descriptor_heap(ID3D12DescriptorHeap *heap)
+void reshade::d3d12::device_impl::unregister_descriptor_heap(ID3D12DescriptorHeap *heap, D3D12_CPU_DESCRIPTOR_HANDLE base_cpu_handle)
 {
-	size_t num_heaps = _descriptor_heaps.size();
-
-	for (size_t heap_index = 0; heap_index < num_heaps; ++heap_index)
-	{
-		if (heap == _descriptor_heaps[heap_index])
-		{
-			_descriptor_heaps[heap_index] = nullptr;
-			break;
-		}
-	}
-
-	while (num_heaps != 0)
-	{
-		if (_descriptor_heaps[num_heaps - 1] == nullptr)
-			num_heaps--;
-		else
-			break;
-	}
-
-	_descriptor_heaps.resize(num_heaps);
-
-	const D3D12_DESCRIPTOR_HEAP_DESC heap_desc = heap->GetDesc();
-	if ((heap_desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
+	const size_t heap_index = (base_cpu_handle.ptr >> heap_index_start) & 0xFFFFFFF;
+	if (heap_index == 0)
 		return;
 
-	const UINT64 beg_gpu_handle = heap->GetGPUDescriptorHandleForHeapStart().ptr;
+	const UINT64 beg_gpu_handle = ((base_cpu_handle.ptr >> 2) & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0 ? heap->GetGPUDescriptorHandleForHeapStart().ptr : 0;
 
-	const std::unique_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
+	const std::unique_lock<std::shared_mutex> lock(_descriptor_heaps_mutex);
 
-	_heap_gpu_ranges.erase(beg_gpu_handle);
+	assert(heap_index < _descriptor_heaps.size() && _descriptor_heaps[heap_index] == heap);
+	_descriptor_heaps[heap_index] = nullptr;
+
+	if (beg_gpu_handle != 0)
+		_heap_gpu_ranges.erase(beg_gpu_handle);
 }
-#endif
 
-#if RESHADE_ADDON >= 2
 D3D12_CPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_cpu_descriptor_handle(D3D12_CPU_DESCRIPTOR_HANDLE handle) const
 {
 	const size_t heap_index = (handle.ptr >> heap_index_start) & 0xFFFFFFF;
@@ -2373,7 +2359,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_cpu
 	const D3D12_GPU_DESCRIPTOR_HANDLE handle_gpu = { table.handle };
 
 #if RESHADE_ADDON >= 2
-	const std::shared_lock<std::shared_mutex> lock(_heap_gpu_ranges_mutex);
+	const std::shared_lock<std::shared_mutex> lock(_descriptor_heaps_mutex);
 
 	if (auto it = _heap_gpu_ranges.upper_bound(handle_gpu.ptr);
 		it != _heap_gpu_ranges.begin())
