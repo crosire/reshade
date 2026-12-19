@@ -59,7 +59,7 @@ namespace reshade::d3d12
 			return false;
 		}
 
-		void free(D3D12_CPU_DESCRIPTOR_HANDLE handle)
+		bool free(D3D12_CPU_DESCRIPTOR_HANDLE handle)
 		{
 			const std::unique_lock<std::shared_mutex> lock(_mutex);
 
@@ -74,9 +74,11 @@ namespace reshade::d3d12
 
 					// Mark free slot in the descriptor heap
 					heap_info.state[index] = false;
-					break;
+					return true;
 				}
 			}
+
+			return false;
 		}
 
 	private:
@@ -191,13 +193,13 @@ namespace reshade::d3d12
 			return true;
 		}
 
-		void free(D3D12_GPU_DESCRIPTOR_HANDLE base_handle_gpu)
+		bool free(D3D12_GPU_DESCRIPTOR_HANDLE base_handle_gpu)
 		{
-			const std::unique_lock<std::shared_mutex> lock(_mutex);
-
 			// Ensure this handle falls into the static range of this heap
-			if (base_handle_gpu.ptr < _static_heap_base_gpu || base_handle_gpu.ptr >= _transient_heap_base_gpu)
-				return;
+			if (!contains(base_handle_gpu))
+				return false;
+
+			const std::unique_lock<std::shared_mutex> lock(_mutex);
 
 			UINT count = 1;
 
@@ -229,7 +231,7 @@ namespace reshade::d3d12
 							break;
 						}
 					}
-					return;
+					return true;
 				}
 				if (base_handle_gpu.ptr == (block->first - (count * _increment_size)))
 				{
@@ -245,12 +247,13 @@ namespace reshade::d3d12
 							break;
 						}
 					}
-					return;
+					return true;
 				}
 			}
 
 			// Otherwise add a new block to the free list
 			_free_list.emplace_back(base_handle_gpu.ptr, base_handle_gpu.ptr + count * _increment_size);
+			return true;
 		}
 
 		bool contains(D3D12_GPU_DESCRIPTOR_HANDLE handle_gpu) const
@@ -263,9 +266,7 @@ namespace reshade::d3d12
 
 		bool convert_handle(D3D12_GPU_DESCRIPTOR_HANDLE handle_gpu, D3D12_CPU_DESCRIPTOR_HANDLE &out_handle_cpu) const
 		{
-			const std::shared_lock<std::shared_mutex> lock(_mutex);
-
-			if (handle_gpu.ptr >= _static_heap_base_gpu && handle_gpu.ptr < _transient_heap_base_gpu)
+			if (contains(handle_gpu))
 			{
 				out_handle_cpu.ptr = _static_heap_base + static_cast<SIZE_T>(handle_gpu.ptr - _static_heap_base_gpu);
 				return true;
@@ -287,6 +288,8 @@ namespace reshade::d3d12
 
 			return _heap.get();
 		}
+
+		D3D12_GPU_DESCRIPTOR_HANDLE get_base_gpu_handle() const { return { _static_heap_base_gpu }; }
 
 	private:
 		bool allocate_heap()

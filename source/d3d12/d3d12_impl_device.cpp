@@ -546,12 +546,15 @@ void reshade::d3d12::device_impl::destroy_resource_view(api::resource_view view)
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
+	{
+		const std::unique_lock<std::shared_mutex> lock(_resource_view_mutex);
 
-	_views.erase(descriptor_handle.ptr);
+		_views.erase(descriptor_handle.ptr);
+	}
 
 	for (UINT i = 0; i < D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES; ++i)
-		_view_heaps[i].free(descriptor_handle);
+		if (_view_heaps[i].free(descriptor_handle))
+			break;
 }
 
 reshade::api::resource reshade::d3d12::device_impl::get_resource_from_view(api::resource_view view) const
@@ -560,12 +563,15 @@ reshade::api::resource reshade::d3d12::device_impl::get_resource_from_view(api::
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
+	{
+		const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
-	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
-		return to_handle(it->second.first);
-	else
-		return assert(false), api::resource { 0 };
+		if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
+			return to_handle(it->second.first);
+	}
+
+	assert(false);
+	return api::resource { 0 };
 }
 reshade::api::resource_view_desc reshade::d3d12::device_impl::get_resource_view_desc(api::resource_view view) const
 {
@@ -573,12 +579,15 @@ reshade::api::resource_view_desc reshade::d3d12::device_impl::get_resource_view_
 
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
+	{
+		const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
 
-	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
-		return it->second.second;
-	else
-		return assert(false), api::resource_view_desc();
+		if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
+			return it->second.second;
+	}
+
+	assert(false);
+	return api::resource_view_desc();
 }
 
 uint64_t reshade::d3d12::device_impl::get_resource_gpu_address(api::resource resource) const
@@ -592,25 +601,25 @@ uint64_t reshade::d3d12::device_impl::get_resource_gpu_address(api::resource_vie
 {
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptor_handle = { static_cast<SIZE_T>(view.handle) };
 
-	const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
-
-	if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 	{
-		switch (it->second.second.type)
+		const std::shared_lock<std::shared_mutex> lock(_resource_view_mutex);
+
+		if (const auto it = _views.find(descriptor_handle.ptr); it != _views.end())
 		{
-		case api::resource_view_type::buffer:
-			return it->second.first->GetGPUVirtualAddress() + it->second.second.buffer.offset;
-		case api::resource_view_type::acceleration_structure:
-			return view.handle;
-		default:
-			assert(false);
-			return 0;
+			switch (it->second.second.type)
+			{
+			case api::resource_view_type::buffer:
+				return it->second.first->GetGPUVirtualAddress() + it->second.second.buffer.offset;
+			case api::resource_view_type::acceleration_structure:
+				return view.handle;
+			default:
+				assert(false);
+				return 0;
+			}
 		}
 	}
-	else
-	{
-		return view.handle;
-	}
+
+	return view.handle;
 }
 
 bool reshade::d3d12::device_impl::map_buffer_region(api::resource resource, uint64_t offset, uint64_t, api::map_access access, void **out_data)
@@ -1677,7 +1686,7 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 			if (offset != nullptr)
 			{
 				const D3D12_DESCRIPTOR_HEAP_TYPE type = heap_object->GetDesc().Type;
-				*offset = static_cast<uint32_t>((handle_gpu.ptr - heap_object->GetGPUDescriptorHandleForHeapStart().ptr) / _descriptor_handle_size[type]) + binding;
+				*offset = static_cast<uint32_t>((handle_gpu.ptr - beg_gpu_handle) / _descriptor_handle_size[type]) + binding;
 			}
 			return;
 		}
@@ -1692,7 +1701,7 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 		if (offset != nullptr)
 		{
 			const D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-			*offset = static_cast<uint32_t>((handle_gpu.ptr - _gpu_view_heap.get()->GetGPUDescriptorHandleForHeapStart().ptr) / _descriptor_handle_size[type]) + binding;
+			*offset = static_cast<uint32_t>((handle_gpu.ptr - _gpu_view_heap.get_base_gpu_handle().ptr) / _descriptor_handle_size[type]) + binding;
 		}
 		return;
 	}
@@ -1703,7 +1712,7 @@ void reshade::d3d12::device_impl::get_descriptor_heap_offset(api::descriptor_tab
 		if (offset != nullptr)
 		{
 			const D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-			*offset = static_cast<uint32_t>((handle_gpu.ptr - _gpu_sampler_heap.get()->GetGPUDescriptorHandleForHeapStart().ptr) / _descriptor_handle_size[type]) + binding;
+			*offset = static_cast<uint32_t>((handle_gpu.ptr - _gpu_sampler_heap.get_base_gpu_handle().ptr) / _descriptor_handle_size[type]) + binding;
 		}
 		return;
 	}
@@ -2376,24 +2385,22 @@ D3D12_CPU_DESCRIPTOR_HANDLE reshade::d3d12::device_impl::convert_to_original_cpu
 			if (type != nullptr)
 				*type = heap_object->GetDesc().Type;
 
-			handle.ptr = heap_object->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(handle_gpu.ptr - heap_object->GetGPUDescriptorHandleForHeapStart().ptr);
+			handle.ptr = heap_object->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(handle_gpu.ptr - beg_gpu_handle);
 			return handle;
 		}
 	}
 #endif
 
 	// The descriptor heaps used for internal descriptor tables are not registered, so check those separately
-	if (_gpu_view_heap.contains(handle_gpu))
+	if (_gpu_view_heap.convert_handle(handle_gpu, handle))
 	{
 		if (type != nullptr)
 			*type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-		_gpu_view_heap.convert_handle(handle_gpu, handle);
 	}
-	else if (_gpu_sampler_heap.contains(handle_gpu))
+	else if (_gpu_sampler_heap.convert_handle(handle_gpu, handle))
 	{
 		if (type != nullptr)
 			*type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-		_gpu_sampler_heap.convert_handle(handle_gpu, handle);
 	}
 
 	assert(handle.ptr != 0);

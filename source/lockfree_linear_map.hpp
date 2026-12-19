@@ -249,15 +249,16 @@ public:
 		{
 			// Load and check before doing an expensive CAS
 			if (TKey test_key = _data[i].first.load(std::memory_order_relaxed);
-				test_key == key)
+				test_key == key &&
+				// Put entry into update mode first, so that no other thread can replace the pointer while it is read below
+				_data[i].first.compare_exchange_strong(test_key, update_value, std::memory_order_acquire))
 			{
 				// Get the value before freeing the entry up for other threads to fill again
 				const TValuePtr old_value = _data[i].second;
 
-				if (_data[i].first.compare_exchange_strong(test_key, no_value, std::memory_order_relaxed))
-				{
-					return old_value;
-				}
+				_data[i].first.store(no_value, std::memory_order_release);
+
+				return old_value;
 			}
 		}
 

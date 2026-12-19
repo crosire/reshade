@@ -19,9 +19,10 @@ extern HANDLE g_exit_event;
 extern std::shared_mutex g_runtimes_mutex;
 extern std::vector<reshade::runtime *> g_runtimes;
 
-static std::unordered_map<HWND, unsigned int> s_raw_input_windows;
 static std::shared_mutex s_windows_hooks_mutex;
 static std::unordered_map<UINT64, std::pair<HHOOK, HOOKPROC>> s_windows_hooks;
+static std::shared_mutex s_raw_input_windows_mutex;
+static std::unordered_map<HWND, unsigned int> s_raw_input_windows;
 static RECT  s_last_clip_cursor = {};
 static POINT s_last_cursor_position = {};
 // Number of effect runtimes that are currently blocking the respective type of input, so that hooks can check for this without having to lock and iterate the list of effect runtimes
@@ -40,6 +41,19 @@ static bool is_known_window(HWND hwnd)
 
 	return std::any_of(g_runtimes.cbegin(), g_runtimes.cend(),
 		[hwnd](const reshade::runtime *runtime) { return runtime->get_hwnd() == hwnd; });
+}
+
+static bool is_raw_input_window(HWND hwnd, unsigned int *no_legacy_flags = nullptr)
+{
+	const std::shared_lock<std::shared_mutex> lock(s_raw_input_windows_mutex);
+
+	if (const auto it = s_raw_input_windows.find(hwnd); it != s_raw_input_windows.end())
+	{
+		if (no_legacy_flags != nullptr)
+			*no_legacy_flags = it->second;
+		return true;
+	}
+	return false;
 }
 
 static bool handle_window_message(MSG details)
@@ -75,7 +89,7 @@ static bool handle_window_message(MSG details)
 	}
 	if (!is_known_window(target_hwnd))
 	{
-		if (s_raw_input_windows.find(details.hwnd) == s_raw_input_windows.end())
+		if (!is_raw_input_window(details.hwnd))
 			return false;
 
 		// Reroute this input message to the window with the most rendering
@@ -117,8 +131,8 @@ static bool handle_window_message(MSG details)
 		case RIM_TYPEMOUSE:
 			is_mouse_message = true;
 
-			if (const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
-				raw_input_window == s_raw_input_windows.end() || ((raw_input_window->second & 0x2) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
+			if (unsigned int no_legacy_flags = 0;
+				!is_raw_input_window(details.hwnd, &no_legacy_flags) || ((no_legacy_flags & 0x2) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
 				break; // Input is already handled (since legacy mouse messages are enabled), so nothing to do here
 
 			if (raw_data.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
@@ -156,8 +170,8 @@ static bool handle_window_message(MSG details)
 			if (runtime->is_blocking_keyboard_input() && (raw_data.data.keyboard.Flags & RI_KEY_BREAK) != 0 && raw_data.data.keyboard.VKey < 0xFF && (runtime->get_key_states()[raw_data.data.keyboard.VKey] & 0x04) == 0)
 				is_keyboard_message = false;
 
-			if (const auto raw_input_window = s_raw_input_windows.find(details.hwnd);
-				raw_input_window == s_raw_input_windows.end() || ((raw_input_window->second & 0x1) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
+			if (unsigned int no_legacy_flags = 0;
+				!is_raw_input_window(details.hwnd, &no_legacy_flags) || ((no_legacy_flags & 0x1) == 0 && GET_RAWINPUT_CODE_WPARAM(details.wParam) != RIM_INPUTSINK))
 				break; // Input is already handled by 'WM_KEYDOWN' and friends (since legacy keyboard messages are enabled), so nothing to do here
 
 			// Filter out prefix messages without a key code
@@ -545,7 +559,7 @@ extern "C" BOOL WINAPI HookRegisterRawInputDevices(PCRAWINPUTDEVICE pRawInputDev
 		if (is_uwp_app()) // UWP apps never use legacy input messages
 			mask = 0x3u, no_legacy = true;
 
-		const std::unique_lock<std::shared_mutex> lock(g_runtimes_mutex);
+		const std::unique_lock<std::shared_mutex> lock(s_raw_input_windows_mutex);
 
 		// A new registration for a device replaces the previous one (e.g. when the application toggles the 'RIDEV_NOLEGACY' flag)
 		unsigned int &no_legacy_flags = s_raw_input_windows[device.hwndTarget];
