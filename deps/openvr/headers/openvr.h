@@ -16,8 +16,8 @@
 namespace vr
 {
 	static const uint32_t k_nSteamVRVersionMajor = 2;
-	static const uint32_t k_nSteamVRVersionMinor = 12;
-	static const uint32_t k_nSteamVRVersionBuild = 14;
+	static const uint32_t k_nSteamVRVersionMinor = 18;
+	static const uint32_t k_nSteamVRVersionBuild = 4;
 } // namespace vr
 
 // public_vrtypes.h
@@ -112,6 +112,9 @@ struct VREyeTrackingData_t
 
 	vr::HmdVector3_t vGazeOrigin;  // Ray origin
 	vr::HmdVector3_t vGazeTarget;  // Gaze target (fixation point)
+
+	float flEyeOpenness[ 2 ];  // Indexed by EVREye. 0.0 = fully closed, 1.0 = fully open
+	bool bEyeOpennessValid;    // True if flEyeOpenness contains valid data. May transiently change depending on driver.
 };
 
 /** Used to return the post-distortion UVs for each color channel.
@@ -193,6 +196,22 @@ struct VRTextureWithPoseAndDepth_t : public VRTextureWithPose_t
 	VRTextureDepthInfo_t depth;
 };
 
+struct VRTextureMotionInfo_t
+{
+	void *handle; // See ETextureType definition above
+	// Incremental application-applied transform, if any, since the previous frame that affects the view (smooth locomotion,
+	// turning, vehicles). Expressed as the previous frame's application space relative to the current frame's application
+	// space, in the tracking universe the poses are submitted in; e.g. moving the player 1m forward yields a translation of
+	// 1m backward. Note this is the inverse of OpenXR's XrFrameSynthesisInfoEXT::appSpaceDeltaPose. Identity when the
+	// application did not move its space (or teleported and does not want the jump interpolated).
+	HmdMatrix34_t mDeltaPose;
+};
+
+struct VRTextureWithMotion_t : VRTextureWithPoseAndDepth_t
+{
+	VRTextureMotionInfo_t motion;
+};
+
 // 64-bit types that are part of public structures
 // that are replicated in shared memory.
 #if defined(__linux__) || defined(__APPLE__)
@@ -209,7 +228,7 @@ struct DmabufPlane_t
 {
 	uint32_t unOffset;
 	uint32_t unStride;
-	int32_t nFd;
+	int32_t nFd; // This is not consumed, it is dup'ed.
 };
 
 struct DmabufAttributes_t
@@ -473,9 +492,13 @@ enum ETrackedDeviceProperty
 	Prop_IgnoreMotionForStandby_Bool			= 1053,
 	Prop_ActualTrackingSystemName_String		= 1054, // the literal local driver name in case someone is playing games with prop 1000
 	Prop_AllowCameraToggle_Bool					= 1055, // Shows the Enable/Disable camera option. Hide this for certain headsets if they have the camera tracking (since it's always on)
-	Prop_AllowLightSourceFrequency_Bool			= 1056, // Shows the Anti-Flicker option in camera settings.
+	Prop_AllowLightSourceFrequency_Bool			= 1056, // Shows the Anti-Flicker option in camera settings.  How is this different from Prop_CameraCompatibilityMode_Int32?
 	Prop_SteamRemoteClientID_Uint64				= 1057, // For vrlink
 	Prop_Reserved_1058							= 1058,
+	Prop_Reserved_1059							= 1059,
+	Prop_Reserved_1060							= 1060,
+	Prop_Reserved_1061							= 1061,
+	Prop_Reserved_1062							= 1062,
 
 	// Properties that are unique to TrackedDeviceClass_HMD
 	Prop_ReportsTimeSinceVSync_Bool				= 2000,
@@ -483,7 +506,7 @@ enum ETrackedDeviceProperty
 	Prop_DisplayFrequency_Float					= 2002,
 	Prop_UserIpdMeters_Float					= 2003,
 	Prop_CurrentUniverseId_Uint64				= 2004,
-	Prop_PreviousUniverseId_Uint64				= 2005,
+	Prop_PreviousUniverseId_Uint64_deprecated	= Prop_Invalid,
 	Prop_DisplayFirmwareVersion_Uint64			= 2006,
 	Prop_IsOnDesktop_Bool						= 2007,
 	Prop_DisplayMCType_Int32					= 2008,
@@ -554,7 +577,7 @@ enum ETrackedDeviceProperty
 	Prop_HmdTrackingStyle_Int32					= 2075, // one of EHmdTrackingStyle
 	Prop_DriverProvidedChaperoneVisibility_Bool = 2076,
 	Prop_HmdColumnCorrectionSettingPrefix_String = 2077,
-	Prop_CameraSupportsCompatibilityModes_Bool	= 2078,
+	Prop_CameraSupportsCompatibilityModes_Bool	= 2078, // todo rename camera supports framerate control
 	Prop_SupportsRoomViewDepthProjection_Bool	= 2079,
 	Prop_DisplayAvailableFrameRates_Float_Array = 2080, // populated by compositor from actual EDID list when available from GPU driver
 	Prop_DisplaySupportsMultipleFramerates_Bool = 2081, // if this is true but Prop_DisplayAvailableFrameRates_Float_Array is empty, explain to user
@@ -575,6 +598,7 @@ enum ETrackedDeviceProperty
 	Prop_ForceSystemLayerUseAppPoses_Bool		= 2096,
 	Prop_DashboardLinkSupport_Int32				= 2097,
 	Prop_DisplayMinUIAnalogGain_Float 			= 2098,
+	Prop_Hmd_BlankOnFramerateChange_Bool		= 2099,
 
 	Prop_IpdUIRangeMinMeters_Float 				= 2100,
 	Prop_IpdUIRangeMaxMeters_Float 				= 2101,
@@ -596,6 +620,13 @@ enum ETrackedDeviceProperty
 
 	Prop_Hmd_AllowsClientToControlTextureIndex  = 2116,
 	Prop_Reserved_2117							= 2117,
+
+	Prop_Hmd_RecommendedResolutionPixelsSteps_Int32		= 2118,
+	Prop_Reserved_2119									= 2119,
+	Prop_Hmd_AppPreferencesSectionName_String			= 2120,
+	Prop_Hmd_RecommendedResolutionIsPerApp_Bool			= 2121,
+	Prop_Hmd_CameraSettingsModel_Int32					= 2122, // one of ECameraSettingsModel
+	Prop_Hmd_MaxRefreshRateForAppRenderModels_Float		= 2123,
 
 	// Driver requested mura correction properties
 	Prop_DriverRequestedMuraCorrectionMode_Int32		= 2200,
@@ -623,6 +654,10 @@ enum ETrackedDeviceProperty
 	Prop_Audio_PipewirePlaybackNode_Int32					= 2400,
 	Prop_Audio_PipewireRecordingNode_Int32					= 2401,
 
+	// Additional Roomview and Chaperone Properties
+	Prop_Hmd_ForceRoomViewOutsideChaperone_Bool = 2500,
+	Prop_Hmd_AllowHeadCenterOffset_Bool = 2501,
+
 	// Properties that are unique to TrackedDeviceClass_Controller
 	Prop_AttachedDeviceId_String				= 3000,
 	Prop_SupportedButtons_Uint64				= 3001,
@@ -632,6 +667,7 @@ enum ETrackedDeviceProperty
 	Prop_Axis3Type_Int32						= 3005, // Return value is of type EVRControllerAxisType
 	Prop_Axis4Type_Int32						= 3006, // Return value is of type EVRControllerAxisType
 	Prop_ControllerRoleHint_Int32				= 3007, // Return value is of type ETrackedControllerRole
+	Prop_Reserved_3008							= 3008,
 
 	// Properties that are unique to TrackedDeviceClass_TrackingReference
 	Prop_FieldOfViewLeftDegrees_Float			= 4000,
@@ -675,6 +711,7 @@ enum ETrackedDeviceProperty
 	Prop_SupportsXrEyeGazeInteraction_Bool		= 6009,
 	Prop_DeviceHasNoIMU_Bool					= 6010,
 	Prop_UseAdvancedPrediction_Bool				= 6011,
+	Prop_Reserved_6012							= 6012,
 
 	// Properties that are set internally based on other information provided by drivers
 	Prop_ControllerType_String					= 7000,
@@ -729,6 +766,13 @@ enum EHmdTrackingStyle
 	HmdTrackingStyle_InsideOutCameras		= 3, // Cameras on HMD looking at the world
 };
 
+/** Used to drive certain text in the UI when talking about the camera system for the HMD */
+enum ECameraSettingsModel
+{
+	ECameraSettingsModel_Default			= 0,
+	ECameraSettingsModel_SteamFrame			= 1,
+};
+
 typedef uint64_t VRActionHandle_t;
 typedef uint64_t VRActionSetHandle_t;
 typedef uint64_t VRInputValueHandle_t;
@@ -765,6 +809,9 @@ enum EVRSubmitFlags
 	// This flag can be combined with Submit_TextureWithPose to pass a VRTextureWithPoseAndDepth_t.
 	Submit_TextureWithDepth = 0x10,
 
+	// Specified for convenience when passing a VRTextureWithPoseAndDepth_t.
+	Submit_TextureWithPoseAndDepth = Submit_TextureWithPose | Submit_TextureWithDepth,
+
 	// Set to indicate a discontinuity between this and the last frame.
 	// This will prevent motion smoothing from attempting to extrapolate using the pair.
 	Submit_FrameDiscontinuity = 0x20,
@@ -778,11 +825,17 @@ enum EVRSubmitFlags
 	// If the texture is an EGL texture and not an glX/wGL texture (Linux only, currently)
 	Submit_IsEgl = 0x100,
 
+	// Set to indicate that pTexture is a pointer to a VRTextureWithMotion_t.
+	Submit_TextureWithMotion = 0x200 | Submit_TextureWithPoseAndDepth,
+
 	// Do not use
 	Submit_Reserved2 = 0x08000,
 	Submit_Reserved3 = 0x10000,
 	Submit_Reserved4 = 0x20000,
 	Submit_Reserved5 = 0x40000,
+	Submit_Reserved6 = 0x80000,
+	Submit_Reserved7 = 0x100000,
+	Submit_Reserved8 = 0x200000,
 };
 
 /** Data required for passing Vulkan textures to IVRCompositor::Submit.
@@ -870,23 +923,29 @@ enum EVREventType
 	VREvent_MouseMove					= 300, // data is mouse
 	VREvent_MouseButtonDown				= 301, // data is mouse
 	VREvent_MouseButtonUp				= 302, // data is mouse
-	VREvent_FocusEnter					= 303, // data is overlay
-	VREvent_FocusLeave					= 304, // data is overlay
+	// VREvent_FocusEnter				= 303, // data is overlay - RENAMED to VREvent_MouseEnter (which is what it always indicated)
+	VREvent_MouseEnter					= 303, // data is overlay
+	// VREvent_FocusLeave				= 304, // data is overlay - RENAMED to VREvent_MouseLeave (which is what it always indicated)
+	VREvent_MouseLeave					= 304, // data is overlay
 	VREvent_ScrollDiscrete				= 305, // data is scroll
-	VREvent_TouchPadMove				= 306, // data is mouse
-	VREvent_OverlayFocusChanged			= 307, // data is overlay, global event
+	VREvent_TouchPadMove				= 306, // data is touchPadMove
+	// VREvent_OverlayFocusChanged		= 307, // data is overlay, global event - RENAMED to VREvent_OverlayMouseFocusChanged (which is what it always indicated)
+	VREvent_OverlayMouseFocusChanged	= 307, // data is overlay, global event
 	VREvent_ReloadOverlays				= 308,
 	VREvent_ScrollSmooth				= 309, // data is scroll
 	VREvent_LockMousePosition			= 310, // data is mouse
 	VREvent_UnlockMousePosition			= 311, // data is mouse
 
-	VREvent_InputFocusCaptured			= 400, // data is process DEPRECATED
-	VREvent_InputFocusReleased			= 401, // data is process DEPRECATED
+	// VREvent_InputFocusCaptured		= 400, // data is process - RENAMED to VREvent_VRInputFocusCaptured_DEPRECATED
+	VREvent_VRInputFocusCaptured_DEPRECATED	= 400, // data is process DEPRECATED - Sent to an app which has now lost VR Input, e.g. due to another app claiming it.
+	// VREvent_InputFocusReleased		= 401, // data is process - RENAMED to VREvent_VRInputFocusReleased_DEPRECATED
+	VREvent_VRInputFocusReleased_DEPRECATED	= 401, // data is process DEPRECATED - Sent to an app which has now acquired VR Input, e.g. due to another app releasing it, or due to it launching.
 	// VREvent_SceneFocusLost			= 402, // data is process
 	// VREvent_SceneFocusGained			= 403, // data is process
 	VREvent_SceneApplicationChanged		= 404, // data is process - The App actually drawing the scene changed (usually to or from the compositor)
 	// VREvent_SceneFocusChanged		= 405, // data is process - This is defunct and will not be called.
-	VREvent_InputFocusChanged			= 406, // data is process
+	// VREvent_InputFocusChanged		= 406, // data is process - RENAMED to VREvent_VRInputFocusChanged
+	VREvent_VRInputFocusChanged			= 406, // data is process - Sent to an app which has acquired or lost VR Input. If data.process.pid is 0, the recipient has VR Input.
 	// VREvent_SceneApplicationSecondaryRenderingStarted = 407,
 	VREvent_SceneApplicationUsingWrongGraphicsAdapter = 408, // data is process
 	VREvent_ActionBindingReloaded		 = 409, // data is process - The App that action binds reloaded for
@@ -912,15 +971,15 @@ enum EVREventType
 	VREvent_ImageLoaded					= 508, // Sent to overlays when a SetOverlayRaw or SetOverlayFromFile call finishes loading
 	VREvent_ShowKeyboard				= 509, // Sent to keyboard renderer in the dashboard to invoke it
 	VREvent_HideKeyboard				= 510, // Sent to keyboard renderer in the dashboard to hide it
-	VREvent_OverlayGamepadFocusGained	= 511, // Sent to an overlay when IVROverlay::SetFocusOverlay is called on it
-	VREvent_OverlayGamepadFocusLost		= 512, // Send to an overlay when it previously had focus and IVROverlay::SetFocusOverlay is called on something else
+	// VREvent_OverlayGamepadFocusGained	= 511, // DEPRECATED: Not sent.
+	// VREvent_OverlayGamepadFocusLost		= 512, // DEPRECATED: Not sent.
 	VREvent_OverlaySharedTextureChanged = 513,
 	//VREvent_DashboardGuideButtonDown	= 514, // These are no longer sent
 	//VREvent_DashboardGuideButtonUp		= 515,
 	VREvent_ScreenshotTriggered			= 516, // Screenshot button combo was pressed, Dashboard should request a screenshot
 	VREvent_ImageFailed					= 517, // Sent to overlays when a SetOverlayRaw or SetOverlayfromFail fails to load
 	VREvent_DashboardOverlayCreated		= 518,
-	VREvent_SwitchGamepadFocus			= 519,
+	// VREvent_SwitchGamepadFocus		= 519, // DEPRECATED: Not sent.
 
 	// Screenshot API
 	VREvent_RequestScreenshot				= 520, // Sent by vrclient application to compositor to take a screenshot
@@ -930,8 +989,8 @@ enum EVREventType
 	VREvent_ScreenshotProgressToDashboard	= 524, // Sent by compositor to the dashboard that a completed screenshot was submitted
 
 	VREvent_PrimaryDashboardDeviceChanged	= 525,
-	VREvent_RoomViewShown					= 526, // Sent by compositor whenever room-view is enabled
-	VREvent_RoomViewHidden					= 527, // Sent by compositor whenever room-view is disabled
+	VREvent_RoomViewShown					= 526, // Sent by compositor whenever room-view is enabled (for scene apps only - not for construct or transient bounds)
+	VREvent_RoomViewHidden					= 527, // Sent by compositor whenever room-view is disabled (for scene apps only - not for construct or transient bounds)
 	VREvent_ShowUI							= 528, // data is showUi
 	VREvent_ShowDevTools					= 529, // data is showDevTools
 	VREvent_DesktopViewUpdating				= 530,
@@ -939,22 +998,24 @@ enum EVREventType
 
 	VREvent_StartDashboard					= 532,
 	VREvent_ElevatePrism					= 533,
-	VREvent_OverlayClosed					= 534,
+	VREvent_OverlayClosed					= 534, // The overlay's close button is pressed.
 	VREvent_DashboardThumbChanged			= 535, // Sent when a dashboard thumbnail image changes
 	VREvent_DesktopMightBeVisible			= 536, // Sent when any known desktop related overlay is visible
 	VREvent_DesktopMightBeHidden			= 537, // Sent when all known desktop related overlays are hidden
-	VREvent_MutualSteamCapabilitiesChanged	= 538, // Sent when the set of capabilities common between both Steam and SteamVR have changed.
+	VREvent_CapabilitiesChanged				= 538, // Sent when any of the Steam/SteamVR (local or remote) capabilities have changed
 	VREvent_OverlayCreated					= 539, // An OpenVR overlay of any sort was created. Data is overlay.
 	VREvent_OverlayDestroyed				= 540, // An OpenVR overlay of any sort was destroyed. Data is overlay.
+	VREvent_OverlayNameChanged				= 544, // An OpenVR overlay's name changed. Data is overlay.
 
 	VREvent_TrackingRecordingStarted		= 541,
 	VREvent_TrackingRecordingStopped		= 542,
 	VREvent_SetTrackingRecordingPath		= 543,
 
-	VREvent_Reserved_0560  					= 560, // No data
-	VREvent_Reserved_0561  					= 561, // No data
+	//VREvent_Reserved_0560  				= 560, // DEPRECATED: No data
+	//VREvent_Reserved_0561  				= 561, // DEPRECATED: No data
 	VREvent_Reserved_0562					= 562, // No data
 	VREvent_Reserved_0563					= 563, // No data
+	VREvent_Reserved_0564					= 564,
 
 	VREvent_Notification_Shown				= 600,
 	VREvent_Notification_Hidden				= 601,
@@ -969,6 +1030,7 @@ enum EVREventType
 	VREvent_RestartRequested				= 705, // A driver or other component wants the user to restart SteamVR
 	VREvent_InvalidateSwapTextureSets		= 706,
 	VREvent_RequestDisconnectWirelessHMD	= 707, // vrserver asks vrlink to disconnect
+	VREvent_ReloadShaders					= 708,
 
 	VREvent_ChaperoneDataHasChanged			= 800, // this will never happen with the new chaperone system
 	VREvent_ChaperoneUniverseHasChanged		= 801,
@@ -982,8 +1044,19 @@ enum EVREventType
 	VREvent_Reserved_0809  					= 809,
 	VREvent_Reserved_0810  					= 810,
 	VREvent_Reserved_0811  					= 811,
+	VREvent_Reserved_0812  					= 812,
+	VREvent_Reserved_0813  					= 813,
+	VREvent_Reserved_0814  					= 814,
+	VREvent_Reserved_0815					= 815,
+	VREvent_Reserved_0816					= 816,
 
 	VREvent_AudioSettingsHaveChanged		= 820,
+
+	VREvent_Reserved_0825					= 825,
+
+	VREvent_Reserved_0830					= 830,
+	VREvent_Reserved_0831					= 831,
+
 
 	VREvent_BackgroundSettingHasChanged				= 850,
 	VREvent_CameraSettingsHaveChanged				= 851,
@@ -1008,6 +1081,8 @@ enum EVREventType
 	VREvent_WindowsMRSectionSettingChanged			= 870,
 	VREvent_OtherSectionSettingChanged				= 871,
 	VREvent_AnyDriverSettingsChanged				= 872,
+	VREvent_Reserved_0873							= 873,
+	VREvent_Reserved_0874							= 874,
 
 	VREvent_StatusUpdate					= 900,
 
@@ -1046,6 +1121,7 @@ enum EVREventType
 	VREvent_Compositor_DisplayModeNotSupported	= 1418, // k_pch_SteamVR_PreferredRefreshRate
 	VREvent_Compositor_StageOverrideReady		= 1419,
 	VREvent_Compositor_RequestDisconnectReconnect = 1420,
+	VREvent_Compositor_StageOverrideCleared		= 1421, // data is process
 
 	VREvent_TrackedCamera_StartVideoStream  = 1500,
 	VREvent_TrackedCamera_StopVideoStream   = 1501,
@@ -1259,7 +1335,7 @@ struct VREvent_Ipd_t
 
 struct VREvent_Chaperone_t
 {
-	uint64_t m_nPreviousUniverse;
+	uint64_t m_nPreviousUniverse_deprecated;
 	uint64_t m_nCurrentUniverse;
 };
 
@@ -1282,6 +1358,17 @@ struct VREvent_PerformanceTest_t
 struct VREvent_SeatedZeroPoseReset_t
 {
 	bool bResetBySystemMenu;
+
+	// Distinguishes whether the seated pose reset was triggered manually by the user or
+	// the system (i.e. from localization refinement).
+	bool bResetManually;
+};
+
+struct VREvent_StandingZeroPoseReset_t
+{
+	// Distinguishes whether the standing pose reset was triggered manually by the user or
+	// the system (i.e. from localization refinement).
+	bool bResetManually;
 };
 
 struct VREvent_Screenshot_t
@@ -1409,6 +1496,12 @@ struct VREvent_AudioMuteControl_t
 	bool bMute;
 };
 
+struct VREvent_Capabilities_t
+{
+	bool bLocalChanged;
+	bool bRemoteChanged;
+};
+
 typedef union
 {
 	VREvent_Reserved_t reserved;
@@ -1425,6 +1518,7 @@ typedef union
 	VREvent_PerformanceTest_t performanceTest;
 	VREvent_TouchPadMove_t touchPadMove;
 	VREvent_SeatedZeroPoseReset_t seatedZeroPoseReset;
+	VREvent_StandingZeroPoseReset_t standingZeroPoseReset;
 	VREvent_Screenshot_t screenshot;
 	VREvent_ScreenshotProgress_t screenshotProgress;
 	VREvent_ApplicationLaunch_t applicationLaunch;
@@ -1442,9 +1536,11 @@ typedef union
 	VREvent_HDCPError_t hdcpError;
 	VREvent_AudioVolumeControl_t audioVolumeControl;
 	VREvent_AudioMuteControl_t audioMuteControl;
+	VREvent_Capabilities_t capabilities;
 	/** NOTE!!! If you change this you MUST manually update openvr_interop.cs.py and openvr_api_flat.h.py */
 } VREvent_Data_t;
 
+static_assert( sizeof( VREvent_Data_t ) == 48, "VREvent_Data_t failed size check" );
 
 #if defined(__linux__) || defined(__APPLE__)
 // This structure was originally defined mis-packed on Linux, preserved for
@@ -1683,6 +1779,9 @@ enum EVRApplicationType
 	VRApplication_OpenXROverlay = 11, // reserved for openxr (started overlay session)
 	VRApplication_Prism = 12,		// reserved for the vrprismhost process
 	VRApplication_RoomView = 13,	// reserved for the RoomView process
+	VRApplication_RuntimeInformation = 14,	// Application will receive VRInitError_None regardless of if SteamVR is running.
+											// The application is then only able to query IVRRuntimeInformation if started with this app type.
+											// Attempting to get any other interface will result in an error.
 
 	VRApplication_Max
 };
@@ -1705,6 +1804,15 @@ inline bool BAppTypeSubmitsEyeBuffers( EVRApplicationType eType )
 		|| eType == VRApplication_OpenXRScene
 		|| eType == VRApplication_RoomView;
 }
+
+
+enum EVRPlatformFamily
+{
+	VRPlatform_Unknown = 0,
+	VRPlatform_Windows = 1,
+	VRPlatform_Linux = 2,
+	VRPlatform_Android = 3,
+};
 
 
 /** error codes for firmware */
@@ -1843,6 +1951,9 @@ enum EVRInitError
 	VRInitError_Init_VRDashboardTokenFailure		= 165,
 	VRInitError_Init_VRDashboardEnvironmentFailure	= 166,
 	VRInitError_Init_VRDashboardPathFailure			= 167,
+	VRInitError_Init_InstallationTooOld				= 168,
+	VRInitError_Init_ClientVersionAlreadyProvided	= 169,
+	VRInitError_Init_NotAvailableToRuntimeInformationApps = 171,
 
 	VRInitError_Driver_Failed						= 200,
 	VRInitError_Driver_Unknown						= 201,
@@ -1860,6 +1971,7 @@ enum EVRInitError
 	VRInitError_Driver_HmdDisplayNotFoundLaptop		= 213,
 	VRInitError_Driver_PeerDriverNotInstalled		= 214,
 	VRInitError_Driver_WirelessHmdNotConnected		= 215,
+	VRInitError_Driver_WirelessHmdNotConnectedAndNoSteam = 216,
 
 	// Never make error 259 because we return it from main and it would conflict with STILL_ACTIVE
 
@@ -1996,6 +2108,14 @@ enum EVRInitError
 	VRInitError_VendorSpecific_HmdFound_ConfigFailedSanityCheck		= 1113,
 	VRInitError_VendorSpecific_OculusRuntimeBadInstall				= 1114,
 	VRInitError_VendorSpecific_HmdFound_UnexpectedConfiguration_1	= 1115,
+
+	VRInitError_VendorSpecific_Oasis_UnlockRequired					= 1150,
+
+	VRInitError_VendorSpecific_VRLink_OutdatedDriverMESA			= 1200,
+	VRInitError_VendorSpecific_VRLink_OutdatedDriverNVIDIA			= 1201,
+	VRInitError_VendorSpecific_VRLink_NoVideoSupport				= 1202,
+	VRInitError_VendorSpecific_VRLink_NoAdapterFound				= 1203,
+	VRInitError_VendorSpecific_VRLink_NoEncoderSupport				= 1204,
 
 	VRInitError_Steam_SteamInstallationNotFound = 2000,
 
@@ -2221,6 +2341,22 @@ struct ImuSample_t
 	uint32_t unOffScaleFlags;
 };
 
+enum class EVRDistortionChannel : uint32_t
+{
+	Red = 0,		// given a coordinate in distorted panel space, returns the coordinate to sample in rectilinear render space for the red channel
+	Green,			// given a coordinate in distorted panel space, returns the coordinate to sample in rectilinear render space for the green channel
+	Blue,			// given a coordinate in distorted panel space, returns the coordinate to sample in rectilinear render space for the blue channel
+	InverseRed,		// given a coordinate in rectilinear render space, returns the corresponding coordinate in distorted panel space for the red channel
+	InverseGreen,	// given a coordinate in rectilinear render space, returns the corresponding coordinate in distorted panel space for the green channel
+	InverseBlue,	// given a coordinate in rectilinear render space, returns the corresponding coordinate in distorted panel space for the blue channel
+	Count
+};
+
+struct DistortionCoordinate_t
+{
+	float u, v; // 0..1
+};
+
 #pragma pack( pop )
 
 // figure out how to import from the VR API dll
@@ -2306,6 +2442,12 @@ public:
 	* the upper left of that eye's viewport and 1,1 in the lower right of that eye's viewport.
 	* Returns true for success. Otherwise, returns false, and distortion coordinates are not suitable. */
 	virtual bool ComputeDistortion( EVREye eEye, float fU, float fV, DistortionCoordinates_t *pDistortionCoordinates ) = 0;
+
+	/** Gets the result of the distortion functions for the specified eye and set of input UVs.
+	 * nNumCoordinates must be the number of elements of pInput and pOutput.
+	 * Returns true for success. Otherwise, returns false, and distortion coordinates are not suitable. */
+	virtual bool ComputeDistortionSet( EVREye eEye, EVRDistortionChannel eChannel, bool bAsNormalizedDeviceCoordinates,
+		uint32_t nNumCoordinates, const DistortionCoordinate_t *pInput, DistortionCoordinate_t *pOutput ) = 0;
 
 	/** Returns the transform from eye space to the head space. Eye space is the per-eye flavor of head
 	* space that provides stereo disparity. Instead of Model * View * Projection the sequence is Model * View * Eye^-1 * Projection.
@@ -2504,6 +2646,18 @@ public:
 	*/
 	virtual HiddenAreaMesh_t GetHiddenAreaMesh( EVREye eEye, EHiddenAreaMeshType type = k_eHiddenAreaMesh_Standard ) = 0;
 
+	/** Provides per-eye NDC foveation centers based on eye tracking, using the projection matrices accessible
+	* from IVRSystem::GetProjectionMatrix(...). Returns true if these NDC points are valid; false otherwise.
+	* This API will return false on systems that do not have an eye tracker, or may transiently return false if a
+	* system's eye tracker reports that eye tracking is invalid.
+	*/
+	virtual bool GetEyeTrackedFoveationCenter( HmdVector2_t *pNdcLeft, HmdVector2_t *pNdcRight ) = 0;
+
+	/** A variant of GetEyeTrackedFoveationCenter(...), where the caller specifies the projection matrix to use.
+	* Use this if you need a foveation center for a projection matrix other than what is returned from IVRSystem::GetProjectionMatrix(...).
+	*/
+	virtual bool GetEyeTrackedFoveationCenterForProjection( const HmdMatrix44_t *pProjMat, HmdVector2_t *pNdc ) = 0;
+
 	// ------------------------------------
 	// Controller methods
 	// ------------------------------------
@@ -2582,9 +2736,11 @@ public:
 	* presence information is provided by other APIs. */
 	virtual const char *GetRuntimeVersion() = 0;
 
+	/** Tells the SteamVR runtime which version of the SDK our client was compiled against. */
+	virtual vr::EVRInitError SetSDKVersion( uint32_t nVersionMajor, uint32_t nVersionMinor, uint32_t nVersionBuild ) = 0;
 };
 
-static const char * const IVRSystem_Version = "IVRSystem_023";
+static const char * const IVRSystem_Version = "IVRSystem_026";
 
 }
 
@@ -2611,10 +2767,11 @@ namespace vr
 		VRApplicationError_LaunchFailed = 109,			// the process didn't start
 		VRApplicationError_ApplicationAlreadyStarting = 110, // the system was already starting the same application
 		VRApplicationError_LaunchInProgress = 111,		// The system was already starting a different application
-		VRApplicationError_OldApplicationQuitting = 112,
+		VRApplicationError_OldApplicationQuitting = 112, // Caller should retry while PerformApplicationPrelaunchCheck is returing this
 		VRApplicationError_TransitionAborted = 113,
 		VRApplicationError_IsTemplate = 114, // error when you try to call LaunchApplication() on a template type app (use LaunchTemplateApplication)
 		VRApplicationError_SteamVRIsExiting = 115,
+		VRApplicationError_WaitingForChaperone = 116,   // Caller should retry while PerformApplicationPrelaunchCheck is returing this
 
 		VRApplicationError_BufferTooSmall = 200,		// The provided buffer was too small to fit the requested data
 		VRApplicationError_PropertyNotSet = 201,		// The requested property was not set
@@ -2653,6 +2810,7 @@ namespace vr
 		VRApplicationProperty_IsHidden_Bool				= 65,
 
 		VRApplicationProperty_LastLaunchTime_Uint64		= 70,
+		VRApplicationProperty_PlatformFamily_Uint64		= 71,
 	};
 
 	enum EVRSceneApplicationState
@@ -2778,6 +2936,7 @@ namespace vr
 		* What the caller should do about these failures depends on the failure:
 		*   VRApplicationError_OldApplicationQuitting - An existing application has been told to quit. Wait for a VREvent_ProcessQuit
 		*                                               and try again.
+		*   VRApplicationError_WaitingForChaperone    - Room setup is in progress. Wait for VREvent_ChaperoneRoomSetupCommitted and try again.
 		*   VRApplicationError_ApplicationAlreadyStarting - This application is already starting. This is a permanent failure.
 		*   VRApplicationError_LaunchInProgress	      - A different application is already starting. This is a permanent failure.
 		*   VRApplicationError_None                   - Go ahead and launch. Everything is clear.
@@ -2794,13 +2953,18 @@ namespace vr
 		* the working directory. */
 		virtual EVRApplicationError LaunchInternalProcess( const char *pchBinaryPath, const char *pchArguments, const char *pchWorkingDirectory ) = 0;
 
+		/** Registers a new subprocess launched by the calling application. This
+		 * suppresses all application transition UI and automatically identifies the new process
+		 * as part of the same application. On success the calling process should exit immediately. */
+		virtual EVRApplicationError RegisterSubprocess( uint32_t nPid ) = 0;
+
 		/** Returns the current scene process ID according to the application system. A scene process will get scene
 		* focus once it starts rendering, but it will appear here once it calls VR_Init with the Scene application
 		* type. */
 		virtual uint32_t GetCurrentSceneProcessId() = 0;
 	};
 
-	static const char * const IVRApplications_Version = "IVRApplications_007";
+	static const char * const IVRApplications_Version = "IVRApplications_008";
 
 } // namespace vr
 
@@ -2933,6 +3097,7 @@ namespace vr
 	//-----------------------------------------------------------------------------
 	// steamvr keys
 	static const char * const k_pch_SteamVR_Section = "steamvr";
+	static const char * const k_pch_SteamVR_Contrast_Float = "contrast";
 	static const char * const k_pch_SteamVR_RequireHmd_String = "requireHmd";
 	static const char * const k_pch_SteamVR_ForcedDriverKey_String = "forcedDriver";
 	static const char * const k_pch_SteamVR_ForcedHmdKey_String = "forcedHmd";
@@ -2943,6 +3108,7 @@ namespace vr
 	static const char * const k_pch_SteamVR_SendSystemButtonToAllApps_Bool= "sendSystemButtonToAllApps";
 	static const char * const k_pch_SteamVR_LogLevel_Int32 = "loglevel";
 	static const char * const k_pch_SteamVR_IPD_Float = "ipd";
+	static const char * const k_pch_SteamVR_DominantEye_Int32 = "dominantEye";
 	static const char * const k_pch_SteamVR_Background_String = "background";
 	static const char * const k_pch_SteamVR_BackgroundUseDomeProjection_Bool = "backgroundUseDomeProjection";
 	static const char * const k_pch_SteamVR_BackgroundCameraHeight_Float = "backgroundCameraHeight";
@@ -2950,6 +3116,7 @@ namespace vr
 	static const char * const k_pch_SteamVR_GridColor_String = "gridColor";
 	static const char * const k_pch_SteamVR_PlayAreaColor_String = "playAreaColor";
 	static const char * const k_pch_SteamVR_TrackingLossColor_String = "trackingLossColor";
+	static const char * const k_pch_SteamVR_StartColor_String = "startColor";
 	static const char * const k_pch_SteamVR_ShowStage_Bool = "showStage";
 	static const char * const k_pch_SteamVR_DrawTrackingReferences_Bool = "drawTrackingReferences";
 	static const char * const k_pch_SteamVR_ActivateMultipleDrivers_Bool = "activateMultipleDrivers";
@@ -2962,6 +3129,18 @@ namespace vr
 	static const char * const k_pch_SteamVR_MaxRecommendedResolution_Int32 = "maxRecommendedResolution";
 	static const char * const k_pch_SteamVR_MotionSmoothing_Bool = "motionSmoothing";
 	static const char * const k_pch_SteamVR_MotionSmoothingOverride_Int32 = "motionSmoothingOverride";
+	static const char * const k_pch_SteamVR_DepthReprojection_Bool = "depthReprojection";
+	static const char * const k_pch_SteamVR_DepthReprojectionOverride_Int32 = "depthReprojectionOverride";
+	static const char * const k_pch_SteamVR_DepthReprojectionMesh_Bool = "depthReprojectionMesh";
+	static const char * const k_pch_SteamVR_DepthReprojectionMeshScale_Float = "depthReprojectionMeshScale";
+	static const char * const k_pch_SteamVR_DepthReprojectionMeshGridResolution_Int32 = "depthReprojectionMeshGridResolution";
+	static const char * const k_pch_SteamVR_DepthReprojectionMeshIgnoreMotionVectors_Bool = "depthReprojectionMeshIgnoreMotionVectors";
+	static const char * const k_pch_SteamVR_WarpMeshWireframe_Bool = "warpMeshWireframe";
+	static const char * const k_pch_SteamVR_DisableMotionSmoothingReferenceAlign_Bool = "disableMotionSmoothingReferenceAlign";
+	static const char * const k_pch_SteamVR_SceneRotationOnlyReprojection_Bool = "sceneRotationOnlyReprojection";
+	static const char * const k_pch_SteamVR_AppMotionVectors_Bool = "appMotionVectors";
+	static const char * const k_pch_SteamVR_FoveatedSharpening_Bool = "sharpening";
+	static const char * const k_pch_SteamVR_FoveatedSharpeningOverride_Int32 = "sharpeningOverride";
 	static const char * const k_pch_SteamVR_FramesToThrottle_Int32 = "framesToThrottle";
 	static const char * const k_pch_SteamVR_AdditionalFramesToPredict_Int32 = "additionalFramesToPredict";
 	static const char * const k_pch_SteamVR_WorldScale_Float = "worldScale";
@@ -2999,6 +3178,8 @@ namespace vr
 	static const char * const k_pch_SteamVR_EnableSharedResourceJournaling = "enableSharedResourceJournaling";
 	static const char * const k_pch_SteamVR_EnableSafeMode = "enableSafeMode";
 	static const char * const k_pch_SteamVR_PreferredRefreshRate = "preferredRefreshRate";
+	static const char * const k_pch_SteamVR_DefaultPerAppRefreshRate = "defaultPerAppRefreshRate";
+	static const char * const k_pch_SteamVR_UnifiedPerAppRefreshRateAndThrottling = "unifiedPerAppRefreshRateAndThrottling";
 	static const char * const k_pch_SteamVR_LastVersionNotice = "lastVersionNotice";
 	static const char * const k_pch_SteamVR_LastVersionNoticeDate = "lastVersionNoticeDate";
 	static const char * const k_pch_SteamVR_HmdDisplayColorGainR_Float = "hmdDisplayColorGainR";
@@ -3016,6 +3197,11 @@ namespace vr
 	static const char * const k_pch_SteamVR_UsePrism_Bool = "usePrism";
 	static const char * const k_pch_SteamVR_AllowFallbackMirrorWindowLinux_Bool = "allowFallbackMirrorWindowLinux";
 	static const char * const k_pch_SteamVR_DisableKeyboardPrivacy_Bool = "disableKeyboardPrivacy";
+	static const char * const k_pch_SteamVR_EnvironmentMode_Int = "environmentMode";
+	static const char * const k_pch_SteamVR_PerformanceProfile_String = "performanceProfile";
+	static const char * const k_pch_SteamVR_LinuxPipewireForceRouting_Bool = "linuxPipewireForceRouting";
+	static const char * const k_pch_SteamVR_DisableLinuxWaitForPresent_Bool = "disableLinuxWaitForPresent";
+	static const char * const k_pch_SteamVR_ForceDisableLinuxVulkanAsync_Bool = "forceDisableLinuxVulkanAsync";
 
 	//-----------------------------------------------------------------------------
 	// openxr keys
@@ -3099,6 +3285,8 @@ namespace vr
 	static const char * const k_pch_Perf_TestData_Float = "perfTestData";
 	static const char * const k_pch_Perf_GPUProfiling_Bool = "GPUProfiling";
 	static const char * const k_pch_Perf_GpuBusMonitoring_Bool = "gpuBusMonitoring";
+	static const char * const k_pch_Perf_DrawPerfCriteriaOverlay_Bool = "drawPerfCriteriaOverlay";
+	static const char * const k_pch_Perf_DrawPerfCriteriaGameTextures_Int = "drawPerfCriteriaGameTextures";
 
 	//-----------------------------------------------------------------------------
 	// collision bounds keys
@@ -3128,6 +3316,7 @@ namespace vr
 	static const char * const k_pch_Camera_BoundsColorGammaA_Int32 = "cameraBoundsColorGammaA";
 	static const char * const k_pch_Camera_BoundsStrength_Int32 = "cameraBoundsStrength";
 	static const char * const k_pch_Camera_RoomViewStyle_Int32 = "roomViewStyle";
+	static const char * const k_pch_Camera_AllowBubbleInImmersiveApps = "AllowBubbleInImmersiveApps";
 
 	//-----------------------------------------------------------------------------
 	// audio keys
@@ -3150,6 +3339,9 @@ namespace vr
 	static const char * const k_pch_audio_VIVEHDMIGain = "viveHDMIGain";
 	static const char * const k_pch_audio_DualSpeakerAndJackOutput_Bool = "dualSpeakerAndJackOutput";
 	static const char * const k_pch_audio_MuteMicMonitor_Bool = "muteMicMonitor";
+	static const char * const k_pch_audio_SpatializeApp_Bool = "enableSpatialize";
+	static const char * const k_pch_audio_Spatialize_Bool = "enableSpatializeGlobal";
+	static const char * const k_pch_audio_SpatializeSurround_Bool = "enableSpatializeSurround";
 
 	//-----------------------------------------------------------------------------
 	// power management keys
@@ -3160,6 +3352,7 @@ namespace vr
 	static const char * const k_pch_Power_ReturnToWatchdogTimeout_Float = "returnToWatchdogTimeout";
 	static const char * const k_pch_Power_AutoLaunchSteamVROnButtonPress = "autoLaunchSteamVROnButtonPress";
 	static const char * const k_pch_Power_PauseCompositorOnStandby_Bool = "pauseCompositorOnStandby";
+	static const char * const k_pch_Power_OverrideWindowsPowerScheme_Bool = "overrideWindowsPowerScheme";
 
 	//-----------------------------------------------------------------------------
 	// dashboard keys
@@ -3167,14 +3360,13 @@ namespace vr
 	static const char * const k_pch_Dashboard_EnableDashboard_Bool = "enableDashboard";
 	static const char * const k_pch_Dashboard_ArcadeMode_Bool = "arcadeMode";
 	static const char * const k_pch_Dashboard_Position = "position";
-	static const char * const k_pch_Dashboard_DesktopScale = "desktopScale";
 	static const char * const k_pch_Dashboard_DashboardScale = "dashboardScale";
 	static const char * const k_pch_Dashboard_UseStandaloneSystemLayer = "standaloneSystemLayer";
 	static const char * const k_pch_Dashboard_AllowSteamOverlays_Bool = "allowSteamOverlays";
 	static const char * const k_pch_Dashboard_AllowVRGamepadUI_Bool = "allowVRGamepadUI";
-	static const char * const k_pch_Dashboard_AllowVRGamepadUIViaGamescope_Bool = "allowVRGamepadUIViaGamescope";
 	static const char * const k_pch_Dashboard_SteamMatchesHMDFramerate = "steamMatchesHMDFramerate";
 	static const char * const k_pch_Dashboard_GrabHandleAcceleration = "grabHandleAcceleration";
+	static const char * const k_pch_Dashboard_OverlayBacksideColor_String = "overlayBacksideColor";
 
 	//-----------------------------------------------------------------------------
 	// model skin keys
@@ -3214,6 +3406,7 @@ namespace vr
 	static const char* const k_pch_App_NeedToUpdateAutosaveSuffix_Bool = "NeedToUpdateAutosave";
 	static const char* const k_pch_App_DominantHand_Int32 = "DominantHand";
 	static const char* const k_pch_App_BlockOculusSDK_Bool = "blockOculusSDK";
+	static const char* const k_pch_App_DisableStageRecentering1_0_Bool = "disableStageRecentering1_0";
 
 	//-----------------------------------------------------------------------------
 	// configuration for trackers
@@ -3251,7 +3444,11 @@ namespace vr
 	// OpenXR Render Model Extension keys
 	static const char *const k_pch_XRRenderModelCache_Section = "XRRenderModelUuidCache";
 
-} // namespace vr
+	//-----------------------------------------------------------------------------
+	// OpenXR Stationary Reference Extension keys
+	static const char *const k_pch_XRStationaryReferenceCache_Section = "XRStationaryReferenceCache";
+
+	} // namespace vr
 
 // ivrchaperone.h
 
@@ -3363,9 +3560,30 @@ enum EChaperoneImportFlags
 class IVRChaperoneSetup
 {
 public:
+	/**
+	 * Differentiates between 'Standing' and 'SetupStanding' tracking spaces:
+	 * - Standing: The origin centered during user recentering.
+	 * - SetupStanding: The chaperone base point configured during room/chaperone setup.
+	 *
+	 * API Changes (v007+):
+	 * Functions that modify working copy quantities (e.g., GetWorkingPlayAreaRect, SetWorkingPlayAreaSize)
+	 * no longer internally flag CommitWorkingCopy/ExportLiveToBuffer to automatically overwrite
+	 * SetupStanding with Standing. SetupStanding must now be set explicitly using
+	 * SetWorkingSetupStandingZeroPoseToRawTrackingPose.
+	 *
+	 * Backward Compatibility:
+	 * CommitWorkingCopy/ExportLiveToBuffer now includes a `bSaveSetupStandingUsingStanding` boolean argument
+	 * to replicate legacy behavior and serve as a reminder of this API shift.
+	 *
+	 * Best Practice:
+	 * Avoid setting `bSaveSetupStandingUsingStanding = true`. Instead, explicitly call
+	 * SetWorkingSetupStandingZeroPoseToRawTrackingPose before committing or exporting the working copy.
+	 */
 
 	/** Saves the current working copy to disk */
-	virtual bool CommitWorkingCopy( EChaperoneConfigFile configFile ) = 0;
+	/* Avoid setting bSaveSetupStandingUsingStanding = true, and use SetWorkingSetupStandingZeroPoseToRawTrackingPose to
+	* set SetupStanding explicitly before committing the working copy*/
+	virtual bool CommitWorkingCopy( EChaperoneConfigFile configFile, bool bSaveSetupStandingUsingStanding ) = 0;
 
 	/** Reverts the working copy to match the live chaperone calibration.
 	* To modify existing data this MUST be do WHILE getting a non-error ChaperoneCalibrationStatus.
@@ -3405,7 +3623,7 @@ public:
 	virtual void SetWorkingCollisionBoundsInfo( VR_ARRAY_COUNT(unQuadsCount) HmdQuad_t *pQuadsBuffer, uint32_t unQuadsCount ) = 0;
 
 	/** Sets the Collision Bounds in the working copy. */
-	virtual void SetWorkingPerimeter( VR_ARRAY_COUNT( unPointCount ) HmdVector2_t *pPointBuffer, uint32_t unPointCount ) = 0;
+	virtual void SetWorkingPerimeter( VR_ARRAY_COUNT( unPointCount ) const HmdVector2_t *pPointBuffer, uint32_t unPointCount ) = 0;
 
 	/** Sets the preferred seated position in the working copy. */
 	virtual void SetWorkingSeatedZeroPoseToRawTrackingPose( const HmdMatrix34_t *pMatSeatedZeroPoseToRawTrackingPose ) = 0;
@@ -3413,13 +3631,21 @@ public:
 	/** Sets the preferred standing position in the working copy. */
 	virtual void SetWorkingStandingZeroPoseToRawTrackingPose( const HmdMatrix34_t *pMatStandingZeroPoseToRawTrackingPose ) = 0;
 
+	/** Sets the preferred setup standing position in the working copy. */
+	virtual void SetWorkingSetupStandingZeroPoseToRawTrackingPose( const HmdMatrix34_t *pMatSetupStandingZeroPoseToRawTrackingPose ) = 0;
+
 	/** Tear everything down and reload it from the file on disk */
 	virtual void ReloadFromDisk( EChaperoneConfigFile configFile ) = 0;
 
 	/** Returns the preferred seated position. */
 	virtual bool GetLiveSeatedZeroPoseToRawTrackingPose( HmdMatrix34_t *pmatSeatedZeroPoseToRawTrackingPose ) = 0;
 
-	virtual bool ExportLiveToBuffer( VR_OUT_STRING() char *pBuffer, uint32_t *pnBufferLength ) = 0;
+	/** Exports the current working copy to a buffer */
+	/* Avoid setting bSaveSetupStandingUsingStanding = true, and use SetWorkingSetupStandingZeroPoseToRawTrackingPose to
+	* set SetupStanding explicitly before exporting the working copy*/
+	virtual bool ExportLiveToBuffer( VR_OUT_STRING() char *pBuffer, uint32_t *pnBufferLength, bool bSaveSetupStandingUsingStanding ) = 0;
+
+	/** Imports from a buffer to the current working */
 	virtual bool ImportFromBufferToWorking( const char *pBuffer, uint32_t nImportFlags ) = 0;
 
 	/** Shows the chaperone data in the working set to preview in the compositor.*/
@@ -3434,7 +3660,7 @@ public:
 	virtual void RoomSetupStarting() = 0;
 };
 
-static const char * const IVRChaperoneSetup_Version = "IVRChaperoneSetup_006";
+static const char * const IVRChaperoneSetup_Version = "IVRChaperoneSetup_007";
 
 
 }
@@ -3781,7 +4007,9 @@ public:
 
 	/** Override the stage model used in the compositor to replace the grid.  RenderModelPath is a full path the an OBJ file to load.
 	* This file will be loaded asynchronously from disk and uploaded to the gpu by the runtime.  Once ready for rendering, the
-	* VREvent StageOverrideReady will be sent.  Use FadeToGrid to reveal.  Call ClearStageOverride to free the associated resources when finished. */
+	* VREvent StageOverrideReady will be sent.  Use FadeToGrid to reveal.  Call ClearStageOverride to free the associated resources when finished.
+	* If any scene app is running, this will only work if called by the scene app.
+	*/
 	virtual EVRCompositorError SetStageOverride_Async( const char *pchRenderModelPath, const HmdMatrix34_t *pTransform = 0,
 		const Compositor_StageRenderSettings *pRenderSettings = 0, uint32_t nSizeOfRenderSettings = 0 ) = 0;
 
@@ -3856,6 +4084,9 @@ namespace vr
 	static const char * const k_pchHeadsetViewOverlayKey = "system.HeadsetView";
 
 	static const char * const IVRHeadsetView_Version = "IVRHeadsetView_001";
+
+	/** Returns the current IVRHeadsetView pointer or NULL the interface could not be found. */
+	VR_INTERFACE vr::IVRHeadsetView *VR_CALLTYPE VRHeadsetView();
 
 } // namespace vr
 
@@ -3996,6 +4227,8 @@ namespace vr
 		// Set this flag on a dashboard overlay to prevent a tab from showing up for that overlay
 		VROverlayFlags_NoDashboardTab = 1 << 3,
 
+		VROverlayFlags_Reserved_4 = 1 << 4,
+
 		// When this is set the overlay will receive VREvent_ScrollDiscrete events like a mouse wheel.
 		// Requires mouse input mode.
 		VROverlayFlags_SendVRDiscreteScrollEvents = 1 << 6,
@@ -4072,6 +4305,16 @@ namespace vr
 		// If this is set, laser mouse pointer events may be sent for the secondary laser. These events will have
 		// cursorIndex set to 0 for the primary laser and 1 for the secondary.
 		VROverlayFlags_MultiCursor = 1 << 28,
+
+		// If this is set, the compositor won't draw any stylized backing when viewing the overlay from behind.
+		// NOTE: Overlays will only have a backside in the first place if build with OpenVR SDK 2.15.x and higher.
+		// NOTE: DashboardOverlays ignore this flag and the SDK version; they always have a backside unless the user
+		//       globally disables that.
+		VROverlayFlags_NoBackside = 1 << 29,
+
+		VROverlayFlags_Reserved_30 = 1 << 30,
+
+		// Do not use bit 31 (VROverlayFlags is signed, classicly)
 	};
 
 	enum VRMessageOverlayResponse
@@ -4352,8 +4595,15 @@ namespace vr
 
 		/** This function will block until the top of each frame, and can therefore be used to synchronize with the runtime's update rate.
 		* Note: In non-async mode, some signals may be dropped due to scene app performance, so passing a timeout of 1000/refresh rate
-		* may be useful depending on the overlay app's desired behavior. */
+		* may be useful depending on the overlay app's desired behavior.
+		* Returns VROverlayError_TimedOut if the wait time exceeds the specified timeout. */
 		virtual EVROverlayError WaitFrameSync( uint32_t nTimeoutMs ) = 0;
+
+		/** This function will block until overlay textures are latched for rendering for a given vsync interval.
+		 * Call GetOverlayLatchedTexture to query the actual texture used for the signaled frame.
+		 * Returns VROverlayError_TimedOut if the wait time exceeds the specified timeout.
+		 * Steam Frame only. */
+		virtual EVROverlayError WaitLatchSync( uint32_t nTimeoutMs ) = 0;
 
 		// ---------------------------------------------
 		// Overlay input methods
@@ -4444,6 +4694,9 @@ namespace vr
 		/** Get the size of the overlay texture */
 		virtual EVROverlayError GetOverlayTextureSize( VROverlayHandle_t ulOverlayHandle, uint32_t *pWidth, uint32_t *pHeight ) = 0;
 
+		/** Get the most recent latched texture for an overlay, use in conjunction with WaitLatchSync */
+		virtual EVROverlayError GetOverlayLatchedTexture( vr::VROverlayHandle_t ulOverlayHandle, vr::SharedTextureHandle_t *pSharedHandle ) = 0;
+
 		// ----------------------------------------------
 		// Dashboard Overlay Methods
 		// ----------------------------------------------
@@ -4507,7 +4760,7 @@ namespace vr
 		virtual void CloseMessageOverlay() = 0;
 	};
 
-	static const char * const IVROverlay_Version = "IVROverlay_028";
+	static const char * const IVROverlay_Version = "IVROverlay_029";
 
 } // namespace vr
 
@@ -4833,6 +5086,12 @@ namespace vr
 class IVRTrackedCamera
 {
 public:
+
+	// ------------------------------------
+	// IVRTrackedCamera is used by client applications to poll for camera frames, when available.
+	// This API has no relevance to driver writers adding camera support to a particular HMD.
+	// ------------------------------------
+
 	/** Returns a string for an error */
 	virtual const char *GetCameraErrorNameFromEnum( vr::EVRTrackedCameraError eCameraError ) = 0;
 
@@ -5306,6 +5565,14 @@ namespace vr
 		/** Sets the dominant hand for the user for this application. */
 		virtual EVRInputError SetDominantHand( ETrackedControllerRole eDominantHand ) = 0;
 
+		/** Reads the state of an eye tracking action given its handle for the number of seconds relative to now.
+		 * This will generally be called with negative times from the fUpdateTime fields in other actions. */
+		virtual EVRInputError GetEyeTrackingDataRelativeToNow( VRActionHandle_t action, vr::ETrackingUniverseOrigin eOrigin, float fPredictedSecondsFromNow, vr::VREyeTrackingData_t *pEyeTrackingData, uint32_t ulEyeTrackingDataSize ) = 0;
+
+		/** Reads the state of an eye tracking action given its handle. The returned data will be for the frame
+		 * predicted by last call to IVRCompositor::WaitGetPoses(). */
+		virtual EVRInputError GetEyeTrackingDataForNextFrame( VRActionHandle_t action, vr::ETrackingUniverseOrigin eOrigin, vr::VREyeTrackingData_t *pEyeTrackingData, uint32_t ulEyeTrackingDataSize ) = 0;
+
 		// ---------------  Static Skeletal Data ------------------- //
 
 		/** Reads the number of bones in skeleton associated with the given action */
@@ -5388,7 +5655,7 @@ namespace vr
 
 	};
 
-	static const char * const IVRInput_Version = "IVRInput_010";
+	static const char * const IVRInput_Version = "IVRInput_012";
 
 } // namespace vr
 
@@ -5558,7 +5825,20 @@ public:
 	 *
 	 * nImageFormat: in VkFormat
 	 */
-	virtual bool NewSharedVulkanImage( uint32_t nImageFormat, uint32_t nWidth, uint32_t nHeight, bool bRenderable, bool bMappable, bool bComputeAccess, uint32_t unMipLevels, uint32_t unArrayLayerCount, vr::SharedTextureHandle_t *pSharedHandle ) = 0;
+	virtual bool NewSharedVulkanImage(
+		uint32_t nImageFormat,
+		uint32_t nWidth,
+		uint32_t nHeight,
+		bool bRenderable,
+		bool bMappable,
+		bool bDepthStencil,
+		bool bComputeAccess,
+		bool bMutable,
+		uint32_t unMipLevels,
+		uint32_t unArrayLayerCount,
+		uint32_t unAdditionalVkCreateFlags,
+		uint32_t unAdditionalVkUsageFlags,
+		vr::SharedTextureHandle_t *pSharedHandle ) = 0;
 
 	/** Create a new tracked Vulkan Buffer */
 	virtual bool NewSharedVulkanBuffer( uint32_t nSize, uint32_t nUsageFlags, vr::SharedTextureHandle_t *pSharedHandle ) = 0;
@@ -5616,9 +5896,49 @@ protected:
 	virtual ~IVRIPCResourceManagerClient() {};
 };
 
-static const char *IVRIPCResourceManagerClient_Version = "IVRIPCResourceManagerClient_002";
+static const char *IVRIPCResourceManagerClient_Version = "IVRIPCResourceManagerClient_004";
 
 }
+
+// ivrruntimeinformation.h
+
+namespace vr
+{
+enum EVRVulkanInstanceRequirementType
+{
+	VulkanInstanceRequirementType_Required = 0,
+	VulkanInstanceRequirementType_RequiredIfAvailable = 1,
+};
+
+enum EVRVulkanDeviceRequirementType
+{
+	VulkanDeviceRequirementType_Required = 0,
+	VulkanDeviceRequirementType_RequiredIfAvailable = 1,
+};
+
+class IVRRuntimeInformation
+{
+public:
+	/*
+	Returns a set of Vulkan instance extensions SteamVR may need during a session, either as a requirement or
+	required if available.
+
+	When querying _RequiredIfAvailable, the runtime must check for itself whether the extension is avaialble, and
+	must enable it if so.
+
+	The set of extensions returned will be a superset of the extensions the compositor actually requires through
+	IVRCompositor::GetVulkanInstanceExtensionsRequired, but can be called before the physical device is known, and
+	without an active vrcompositor instance.
+	*/
+	virtual bool GetRequestedVulkanInstanceExtensions(
+		EVRVulkanInstanceRequirementType type, uint32_t unBufferSize, char *pchValue, uint32_t *unRequiredSize ) = 0;
+
+	virtual bool GetRequestedVulkanDeviceExtensions(
+		EVRVulkanDeviceRequirementType type, uint32_t unBufferSize, char *pchValue, uint32_t *unRequiredSize ) = 0;
+};
+
+static const char *const IVRRuntimeInformation_Version = "IVRRuntimeInformation_001";
+} // namespace vr
 // End
 
 #endif // _OPENVR_API
@@ -5942,6 +6262,17 @@ namespace vr
 			}
 			return m_pVRIPCResourceManagerClient;
 		}
+
+		IVRRuntimeInformation *VRRuntimeInformation()
+		{
+			CheckClear();
+			if( !m_pVRRuntimeInformation )
+			{
+				EVRInitError eError;
+				m_pVRRuntimeInformation = ( IVRRuntimeInformation * )VR_GetGenericInterface( IVRRuntimeInformation_Version, &eError );
+			}
+			return m_pVRRuntimeInformation;
+		}
 		
 	private:
 		IVRSystem			*m_pVRSystem;
@@ -5965,6 +6296,7 @@ namespace vr
 		IVRDebug			*m_pVRDebug;
 		IVRNotifications	*m_pVRNotifications;
 		IVRIPCResourceManagerClient *m_pVRIPCResourceManagerClient;
+		IVRRuntimeInformation *m_pVRRuntimeInformation;
 	};
 
 	inline COpenVRContext &OpenVRInternal_ModuleContext()
@@ -5994,6 +6326,7 @@ namespace vr
 	inline IVRNotifications *VR_CALLTYPE VRNotifications() { return OpenVRInternal_ModuleContext().VRNotifications(); }
 	inline IVRDebug *VR_CALLTYPE VRDebug() { return OpenVRInternal_ModuleContext().VRDebug(); }
 	inline IVRIPCResourceManagerClient *VR_CALLTYPE VRIPCResourceManager() { return OpenVRInternal_ModuleContext().VRIPCResourceManager(); }
+	inline IVRRuntimeInformation *VR_CALLTYPE VRRuntimeInformation() { return OpenVRInternal_ModuleContext().VRRuntimeInformation(); }
 
 	inline void COpenVRContext::Clear()
 	{
@@ -6018,6 +6351,7 @@ namespace vr
 		m_pVRNotifications = nullptr;
 		m_pVRDebug = nullptr;
 		m_pVRIPCResourceManagerClient = nullptr;
+		m_pVRRuntimeInformation = nullptr;
 	}
 	
 	VR_INTERFACE uint32_t VR_CALLTYPE VR_InitInternal2( EVRInitError *peError, EVRApplicationType eApplicationType, const char *pStartupInfo );
@@ -6033,17 +6367,25 @@ namespace vr
 		COpenVRContext &ctx = OpenVRInternal_ModuleContext();
 		ctx.Clear();
 
+		if ( eError == VRInitError_None && !VR_IsInterfaceVersionValid( IVRSystem_Version ) )
+		{
+			eError = VRInitError_Init_InterfaceNotFound;
+		}
+
 		if ( eError == VRInitError_None )
 		{
-			if ( VR_IsInterfaceVersionValid( IVRSystem_Version ) )
+			pVRSystem = VRSystem();
+			if ( pVRSystem )
 			{
-				pVRSystem = VRSystem();
+				eError =
+					pVRSystem->SetSDKVersion( k_nSteamVRVersionMajor, k_nSteamVRVersionMinor, k_nSteamVRVersionBuild );
 			}
-			else
-			{
-				VR_ShutdownInternal();
-				eError = VRInitError_Init_InterfaceNotFound;
-			}
+		}
+
+		if ( eError != VRInitError_None )
+		{
+			pVRSystem = nullptr;
+			VR_ShutdownInternal();
 		}
 
 		if ( peError )
