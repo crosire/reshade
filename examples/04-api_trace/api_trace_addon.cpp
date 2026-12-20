@@ -683,13 +683,13 @@ static bool on_dispatch_mesh(command_list *, uint32_t group_count_x, uint32_t gr
 
 	return false;
 }
-static bool on_dispatch_rays(command_list *, resource raygen, uint64_t raygen_offset, uint64_t raygen_size, resource miss, uint64_t miss_offset, uint64_t miss_size, uint64_t miss_stride, resource hit_group, uint64_t hit_group_offset, uint64_t hit_group_size, uint64_t hit_group_stride, resource callable, uint64_t callable_offset, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth)
+static bool on_dispatch_rays(command_list *, uint64_t raygen_gpu_address, uint64_t raygen_size, uint64_t miss_gpu_address, uint64_t miss_size, uint64_t miss_stride, uint64_t hit_group_gpu_address, uint64_t hit_group_size, uint64_t hit_group_stride, uint64_t callable_gpu_address, uint64_t callable_size, uint64_t callable_stride, uint32_t width, uint32_t height, uint32_t depth)
 {
 	if (!s_do_capture)
 		return false;
 
 	std::stringstream s;
-	s << "dispatch_rays(" << (void *)raygen.handle << ", " << raygen_offset << ", " << raygen_size << ", " << (void *)miss.handle << ", " << miss_offset << ", " << miss_size << ", " << miss_stride << (void *)hit_group.handle << ", " << hit_group_offset << ", " << hit_group_size << ", " << hit_group_stride << ", " << (void *)callable.handle << ", " << callable_offset << ", " << callable_size << ", " << callable_stride << ", " << width << ", " << height << ", " << depth << ")";
+	s << "dispatch_rays(" << raygen_gpu_address << ", " << raygen_size << ", " << miss_gpu_address << ", " << miss_size << ", " << miss_stride << ", " << hit_group_gpu_address << ", " << hit_group_size << ", " << hit_group_stride << ", " << callable_gpu_address << ", " << callable_size << ", " << callable_stride << ", " << width << ", " << height << ", " << depth << ")";
 
 	reshade::log::message(reshade::log::level::info, s.str().c_str());
 
