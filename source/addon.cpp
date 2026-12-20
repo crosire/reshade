@@ -12,6 +12,9 @@
 #include "ini_file.hpp"
 #include <cstring> // std::strlen
 
+extern std::shared_mutex g_runtimes_mutex;
+extern std::vector<reshade::runtime *> g_runtimes;
+
 void ReShadeLogMessage([[maybe_unused]] void *module, int level, const char *message)
 {
 #if RESHADE_ADDON
@@ -216,6 +219,13 @@ bool ReShadeCreateEffectRuntime(reshade::api::device_api api, void *opaque_devic
 	}
 
 	const auto runtime = new reshade::runtime(swapchain_impl, graphics_queue_impl, std::filesystem::u8path(config_path), false);
+
+	{
+		const std::unique_lock<std::shared_mutex> lock(g_runtimes_mutex);
+
+		g_runtimes.push_back(runtime);
+	}
+
 	if (!runtime->on_init())
 	{
 		ReShadeDestroyEffectRuntime(runtime);
@@ -236,6 +246,12 @@ void ReShadeDestroyEffectRuntime(reshade::api::effect_runtime *runtime)
 	reshade::api::command_queue *const graphics_queue = runtime->get_command_queue();
 
 	static_cast<reshade::runtime *>(runtime)->on_reset();
+
+	{
+		const std::unique_lock<std::shared_mutex> lock(g_runtimes_mutex);
+
+		g_runtimes.erase(std::remove(g_runtimes.begin(), g_runtimes.end(), runtime), g_runtimes.end());
+	}
 
 	delete static_cast<reshade::runtime *>(runtime);
 
