@@ -2277,12 +2277,43 @@ private:
 				return inst;
 			});
 	}
+	// A storage parameter has no image format, and a call needs its argument to have the parameter's
+	// exact type, so a storage that is passed to a function is declared without its format as well
+	void declare_storage_without_format(id variable, const type &storage_type)
+	{
+		const auto storage_it = _storage_lookup.find(variable);
+		if (storage_it == _storage_lookup.end() || storage_it->second.second == spv::ImageFormatUnknown)
+			return;
+		storage_it->second.second = spv::ImageFormatUnknown;
+
+		const spv::Id image_type = convert_type(storage_type, false, spv::StorageClassUniformConstant, spv::ImageFormatUnknown);
+		const spv::Id pointer_type = convert_type(storage_type, true, spv::StorageClassUniformConstant, spv::ImageFormatUnknown);
+
+		for (spirv_instruction &inst : _variables.instructions)
+			if (inst.op == spv::OpVariable && inst.result == variable)
+				inst.type = pointer_type;
+
+		const auto retype_loads = [variable, image_type](spirv_basic_block &block) {
+			for (spirv_instruction &inst : block.instructions)
+				if (inst.op == spv::OpLoad && inst.operands[0] == variable)
+					inst.type = image_type;
+		};
+		for (function_blocks &func : _functions_blocks)
+			retype_loads(func.definition);
+		for (std::pair<const id, spirv_basic_block> &block : _block_data)
+			retype_loads(block.second);
+	}
+
 	id   emit_call(const location &loc, id function, const type &res_type, const std::vector<expression> &args) override
 	{
 #ifndef NDEBUG
 		for (const expression &arg : args)
 			assert(arg.chain.empty() && arg.base != 0);
 #endif
+		for (const expression &arg : args)
+			if (arg.type.is_storage())
+				declare_storage_without_format(arg.base, arg.type);
+
 		add_location(loc, *_current_block_data);
 
 		// https://www.khronos.org/registry/spir-v/specs/unified1/SPIRV.html#OpFunctionCall
