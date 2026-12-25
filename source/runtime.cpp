@@ -1485,7 +1485,53 @@ bool reshade::runtime::switch_to_next_preset(std::filesystem::path filter_path, 
 	return true;
 }
 
-bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load, bool preprocess_required)
+reshade::runtime::effect_include_cache reshade::runtime::build_effect_include_cache(const std::filesystem::path &extra_include_path) const
+{
+	std::error_code ec;
+	std::set<std::filesystem::path> include_paths;
+	if (!extra_include_path.empty())
+		include_paths.emplace(extra_include_path);
+	for (std::filesystem::path include_path : _effect_search_paths)
+	{
+		const bool recursive_search = include_path.filename() == L"**";
+		if (recursive_search)
+			include_path.remove_filename();
+
+		if (resolve_path(include_path, ec))
+		{
+			include_paths.emplace(include_path);
+
+			if (recursive_search)
+			{
+				for (const std::filesystem::directory_entry &entry : std::filesystem::recursive_directory_iterator(include_path, std::filesystem::directory_options::skip_permission_denied, ec))
+					if (entry.is_directory(ec))
+						include_paths.emplace(entry);
+			}
+		}
+	}
+
+	effect_include_cache cache;
+	cache.include_paths.assign(include_paths.begin(), include_paths.end());
+
+	// The actual included files are not known at this point, so detect changes to any ".fxh" files in the search paths
+	for (const std::filesystem::path &include_path : cache.include_paths)
+	{
+		for (const std::filesystem::directory_entry &entry : std::filesystem::directory_iterator(include_path, std::filesystem::directory_options::skip_permission_denied, ec))
+		{
+			if (entry.path().extension() == L".fxh")
+			{
+				cache.header_attributes += entry.path().filename().u8string();
+				cache.header_attributes += '?';
+				cache.header_attributes += std::to_string(entry.last_write_time(ec).time_since_epoch().count());
+				cache.header_attributes += ';';
+			}
+		}
+	}
+
+	return cache;
+}
+
+bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load, bool preprocess_required, const effect_include_cache *include_cache)
 {
 	const std::chrono::high_resolution_clock::time_point time_load_started = std::chrono::high_resolution_clock::now();
 
@@ -1535,47 +1581,19 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		attributes += definition.first + '=' + definition.second + ';';
 
 	std::error_code ec;
-	std::set<std::filesystem::path> include_paths;
-	if (source_file.is_absolute())
-		include_paths.emplace(source_file.parent_path());
-	for (std::filesystem::path include_path : _effect_search_paths)
+	effect_include_cache local_include_cache;
+	if (include_cache == nullptr ||
+		(source_file.is_absolute() && !std::binary_search(include_cache->include_paths.cbegin(), include_cache->include_paths.cend(), source_file.parent_path())))
 	{
-		const bool recursive_search = include_path.filename() == L"**";
-		if (recursive_search)
-			include_path.remove_filename();
-
-		if (resolve_path(include_path, ec))
-		{
-			include_paths.emplace(include_path);
-
-			if (recursive_search)
-			{
-				for (const std::filesystem::directory_entry &entry : std::filesystem::recursive_directory_iterator(include_path, std::filesystem::directory_options::skip_permission_denied, ec))
-					if (entry.is_directory(ec))
-						include_paths.emplace(entry);
-			}
-		}
+		local_include_cache = build_effect_include_cache(source_file.is_absolute() ? source_file.parent_path() : std::filesystem::path());
+		include_cache = &local_include_cache;
 	}
 
 	attributes += effect_name;
 	attributes += '?';
 	attributes += std::to_string(std::filesystem::last_write_time(source_file, ec).time_since_epoch().count());
 	attributes += ';';
-
-	// The actual included files are not known at this point, so detect changes to any ".fxh" files in the search paths
-	for (const std::filesystem::path &include_path : include_paths)
-	{
-		for (const std::filesystem::directory_entry &entry : std::filesystem::directory_iterator(include_path, std::filesystem::directory_options::skip_permission_denied, ec))
-		{
-			if (entry.path().extension() == L".fxh")
-			{
-				attributes += entry.path().filename().u8string();
-				attributes += '?';
-				attributes += std::to_string(entry.last_write_time(ec).time_since_epoch().count());
-				attributes += ';';
-			}
-		}
-	}
+	attributes += include_cache->header_attributes;
 
 	effect &effect = _effects[effect_index];
 
@@ -1657,7 +1675,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		}
 		preprocessor_definitions.clear(); // Clear before reusing for used preprocessor definitions below
 
-		for (const std::filesystem::path &include_path : include_paths)
+		for (const std::filesystem::path &include_path : include_cache->include_paths)
 			pp.add_include_path(include_path);
 
 		// Add some conversion macros for compatibility with older versions of ReShade
@@ -1947,7 +1965,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		{
 			assert(!preprocess_required);
 
-			return load_effect(source_file, preset, effect_index, permutation_index, force_load, true);
+			return load_effect(source_file, preset, effect_index, permutation_index, force_load, true, include_cache);
 		}
 
 		permutation.generated_code = codegen->finalize_code();
@@ -3428,13 +3446,16 @@ void reshade::runtime::load_effects(bool force_load_all)
 	num_splits = std::min(num_splits, static_cast<size_t>(4));
 #endif
 
+	// Precompute resolved include directories and header timestamps once for all worker threads
+	const auto include_cache = std::make_shared<const effect_include_cache>(build_effect_include_cache());
+
 	// Keep track of the spawned threads, so the runtime cannot be destroyed while they are still running
 	for (size_t n = 0; n < num_splits; ++n)
-		_worker_threads.emplace_back([this, effect_files, offset, num_splits, n, &preset, force_load_all]() {
+		_worker_threads.emplace_back([this, effect_files, offset, num_splits, n, &preset, force_load_all, include_cache]() {
 			// Abort loading when initialization state changes (indicating that 'on_reset' was called in the meantime)
 			for (size_t i = 0; i < effect_files.size() && _is_initialized; ++i)
 				if (i * num_splits / effect_files.size() == n)
-					load_effect(effect_files[i], preset, offset + i, 0, force_load_all || effect_files[i].extension() == L".addonfx");
+					load_effect(effect_files[i], preset, offset + i, 0, force_load_all || effect_files[i].extension() == L".addonfx", false, include_cache.get());
 		});
 }
 bool reshade::runtime::reload_effect(size_t effect_index)

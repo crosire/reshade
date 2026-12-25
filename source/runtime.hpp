@@ -208,7 +208,15 @@ namespace reshade
 
 		bool switch_to_next_preset(std::filesystem::path filter_path, bool reversed = false);
 
-		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load = false, bool preprocess_required = false);
+		struct effect_include_cache
+		{
+			std::vector<std::filesystem::path> include_paths;
+			std::string header_attributes;
+		};
+
+		effect_include_cache build_effect_include_cache(const std::filesystem::path &extra_include_path = {}) const;
+
+		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load = false, bool preprocess_required = false, const effect_include_cache *include_cache = nullptr);
 		bool create_effect(size_t effect_index, size_t permutation_index);
 		void destroy_effect(size_t effect_index, bool unload = true);
 
