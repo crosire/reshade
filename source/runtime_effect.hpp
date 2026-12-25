@@ -238,6 +238,7 @@ namespace reshade
 
 		struct permutation
 		{
+			size_t source_hash = 0;
 			reshadefx::effect::effect_module module;
 			std::string generated_code;
 			std::unordered_map<std::string, std::string> cso;

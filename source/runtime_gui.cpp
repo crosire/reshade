@@ -4388,9 +4388,26 @@ void reshade::runtime::open_code_editor(editor_instance &instance) const
 		const effect::permutation &permutation = effect.permutations[instance.permutation_index];
 
 		if (instance.entry_point_name.empty())
+		{
 			instance.editor.set_text(permutation.generated_code);
-		else
-			instance.editor.set_text(permutation.assembly.at(instance.entry_point_name));
+		}
+		else if (const auto assembly_it = permutation.assembly.find(instance.entry_point_name);
+			assembly_it != permutation.assembly.end())
+		{
+			if (!assembly_it->second.empty())
+			{
+				instance.editor.set_text(assembly_it->second);
+			}
+			else if (std::string assembly;
+				load_effect_cache(effect.source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(permutation.source_hash) + '-' + instance.entry_point_name, "asm", assembly))
+			{
+				instance.editor.set_text(assembly);
+			}
+			else
+			{
+				instance.editor.clear_text();
+			}
+		}
 		instance.editor.set_readonly(true);
 		return; // Errors only apply to the effect source, not generated code
 	}

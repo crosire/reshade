@@ -1973,6 +1973,8 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 
 	if ((preprocessed || source_cached) && compiled)
 	{
+		permutation.source_hash = source_hash;
+
 		if (permutation.cso.empty())
 		{
 			// Compile shader modules
@@ -1990,8 +1992,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 
 				const std::string cache_id = source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash) + '-' + entry_point.first;
 
-				if (load_effect_cache(cache_id, "cso", cso) &&
-					load_effect_cache(cache_id, "asm", assembly))
+				if (load_effect_cache(cache_id, "cso", cso))
 				{
 					continue;
 				}
