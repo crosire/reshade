@@ -5205,6 +5205,18 @@ bool reshade::runtime::get_texture_data(api::resource resource, api::resource_us
 					continue;
 				}
 			}
+			else if (quantization_format == api::format::b8g8r8a8_unorm && intermediate_format == api::format::r8g8b8a8_unorm)
+			{
+				// Format is RGBA, but output should be BGRA, so flip channels
+				for (size_t x = 0; x < pixels_row_pitch; x += 4)
+				{
+					pixels[x + 0] = mapped_pixels[x + 2];
+					pixels[x + 1] = mapped_pixels[x + 1];
+					pixels[x + 2] = mapped_pixels[x + 0];
+					pixels[x + 3] = mapped_pixels[x + 3];
+				}
+				continue;
+			}
 			else if (quantization_format == api::format::r16g16b16_unorm)
 			{
 				switch (intermediate_format)
