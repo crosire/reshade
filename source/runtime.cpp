@@ -16,6 +16,10 @@
 #include "platform_utils.hpp"
 #include "reshade_api_object_impl.hpp"
 #include <set>
+#include <deque>
+#include <mutex>
+#include <unordered_map>
+#include <Windows.h>
 #include <cmath> // std::abs, std::fmod
 #include <cctype> // std::toupper
 #include <cwctype> // std::towlower
@@ -1485,7 +1489,348 @@ bool reshade::runtime::switch_to_next_preset(std::filesystem::path filter_path, 
 	return true;
 }
 
-bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load, bool preprocess_required)
+namespace reshade
+{
+	// Everything a compile job needs, captured by value so it can run without access to the runtime
+	struct effect_compile_inputs
+	{
+		std::filesystem::path source_file;
+		std::vector<std::pair<std::string, std::string>> macros; // Built-in macros first, then user definitions ('add_macro_definition' keeps the first)
+		std::set<std::filesystem::path> include_paths;
+		std::filesystem::path cache_path; // Empty when the effect cache is disabled
+		std::string cache_id;
+		uint32_t renderer_id = 0;
+		unsigned int shader_model = 0;
+		bool debug_info = false;
+		bool performance_mode = false;
+		bool compute_shaders = false;
+		bool preprocess_required = false;
+	};
+
+	struct effect_compile_result
+	{
+		bool preprocessed = false;
+		bool ran_preprocessor = false;
+		bool source_cached = false;
+		bool parsed = false;
+		bool compiled = false;
+		std::string errors;
+		std::vector<std::pair<std::string, std::string>> definitions;
+		std::vector<std::filesystem::path> included_files;
+		reshadefx::effect::effect_module module;
+		std::string generated_code;
+		std::unordered_map<std::string, std::string> cso;
+		std::unordered_map<std::string, std::string> assembly;
+	};
+
+	struct effect_compile_job
+	{
+		size_t key = 0;
+		effect_compile_inputs inputs;
+		std::atomic<bool> done = false;
+		std::shared_ptr<const effect_compile_result> result; // Set before 'done'
+	};
+}
+
+static bool load_effect_cache(const std::filesystem::path &cache_path, const std::string &id, const std::string &type, std::string &data)
+{
+	if (cache_path.empty())
+		return false;
+
+	const std::filesystem::path path = cache_path / std::filesystem::u8path("reshade-" + id + '.' + type);
+
+	FILE *const file = _wfsopen(path.c_str(), L"rb", SH_DENYNO);
+	if (file == nullptr)
+		return false;
+
+	fseek(file, 0, SEEK_END);
+	const size_t file_size = ftell(file);
+	fseek(file, 0, SEEK_SET);
+
+	data.resize(file_size, '\0');
+	const size_t file_size_read = fread(data.data(), 1, data.size(), file);
+	fclose(file);
+	return file_size_read == data.size();
+}
+static bool save_effect_cache(const std::filesystem::path &cache_path, const std::string &id, const std::string &type, const std::string &data)
+{
+	if (cache_path.empty())
+		return false;
+
+	const std::filesystem::path path = cache_path / std::filesystem::u8path("reshade-" + id + '.' + type);
+
+	FILE *const file = _wfsopen(path.c_str(), L"wb", SH_DENYNO);
+	if (file == nullptr)
+		return false;
+
+	const size_t file_size_written = fwrite(data.data(), 1, data.size(), file);
+	fclose(file);
+	return file_size_written == data.size();
+}
+
+// Preprocess, parse and assemble one effect permutation (runs on any thread, touches no runtime state)
+static void compile_effect_permutation(const reshade::effect_compile_inputs &inputs, reshade::effect_compile_result &result)
+{
+	std::string source;
+
+	if (inputs.preprocess_required || (result.source_cached = load_effect_cache(inputs.cache_path, inputs.cache_id, "i", source)) == false)
+	{
+		reshadefx::preprocessor pp;
+		for (const std::pair<std::string, std::string> &definition : inputs.macros)
+			pp.add_macro_definition(definition.first, definition.second);
+
+		for (const std::filesystem::path &include_path : inputs.include_paths)
+			pp.add_include_path(include_path);
+
+		// Add some conversion macros for compatibility with older versions of ReShade
+		pp.append_string(
+			"#define tex2Doffset(s, coords, offset) tex2D(s, coords, offset)\n"
+			"#define tex2Dlodoffset(s, coords, offset) tex2Dlod(s, coords, offset)\n"
+			"#define tex2Dgather(s, t, c) tex2Dgather##c(s, t)\n"
+			"#define tex2Dgatheroffset(s, t, o, c) tex2Dgather##c(s, t, o)\n"
+			"#define tex2Dgather0 tex2DgatherR\n"
+			"#define tex2Dgather1 tex2DgatherG\n"
+			"#define tex2Dgather2 tex2DgatherB\n"
+			"#define tex2Dgather3 tex2DgatherA\n");
+
+		// Load and preprocess the source file
+		result.ran_preprocessor = true;
+		result.preprocessed = pp.append_file(inputs.source_file);
+
+		// Append preprocessor errors to the error list
+		result.errors += pp.errors();
+
+		if (result.preprocessed)
+		{
+			source = pp.output();
+
+			// Keep track of used preprocessor definitions (so they can be displayed in the overlay)
+			for (const std::pair<std::string, std::string> &definition : pp.used_macro_definitions())
+			{
+				if (definition.first.size() < 8 ||
+					definition.first[0] == '_' ||
+					definition.first.compare(0, 7, "BUFFER_") == 0 ||
+					definition.first.compare(0, 8, "RESHADE_") == 0 ||
+					definition.first.find("INCLUDE_") != std::string::npos)
+					continue;
+
+				result.definitions.emplace_back(definition.first, trim(definition.second));
+
+				// Write used preprocessor definitions to the cached source
+				source = "// " + definition.first + '=' + definition.second + '\n' + source;
+			}
+
+			result.source_cached = save_effect_cache(inputs.cache_path, inputs.cache_id, "i", source);
+		}
+
+		// Keep track of included files
+		result.included_files = pp.included_files();
+	}
+	else
+	{
+		// Read used preprocessor definitions from the cached source
+		for (size_t offset = 0, next; source.compare(offset, 3, "// ") == 0; offset = next + 1)
+		{
+			offset += 3;
+			next = source.find('\n', offset);
+			if (next == std::string::npos)
+				break;
+
+			if (const size_t equals_index = source.find('=', offset);
+				equals_index != std::string::npos)
+			{
+				result.definitions.emplace_back(
+					source.substr(offset, equals_index - offset),
+					source.substr(equals_index + 1, next - (equals_index + 1)));
+			}
+		}
+	}
+
+	if (source.empty())
+		return;
+
+	reshadefx::parser parser;
+
+	if ((inputs.renderer_id & 0xF0000) == 0)
+		parser.set_codegen_dxbc(inputs.shader_model, inputs.debug_info, inputs.performance_mode ? 3 : 1);
+	else if (inputs.renderer_id < 0x20000)
+		parser.set_codegen_glsl(false, inputs.debug_info, inputs.performance_mode, false, true);
+	else // Vulkan uses SPIR-V input
+		parser.set_codegen_spirv(true, inputs.debug_info, inputs.performance_mode, false, false);
+
+	// Compile the pre-processed source code (try the compile even if the preprocessor step failed to get additional error information)
+	result.compiled = result.parsed = parser.parse(std::move(source));
+
+	// Append parser errors to the error list
+	result.errors += parser.errors();
+
+	if (!result.parsed && !result.preprocessed && !inputs.preprocess_required)
+	{
+		// The cached source may be stale, so try again with a fresh preprocessor run
+		reshade::effect_compile_inputs retry_inputs = inputs;
+		retry_inputs.preprocess_required = true;
+		result = {};
+		compile_effect_permutation(retry_inputs, result);
+		return;
+	}
+
+	const std::unique_ptr<reshadefx::codegen> codegen(parser.output_release());
+	result.module = codegen->module();
+	result.generated_code = codegen->finalize_code();
+
+	if (!result.compiled || !(result.preprocessed || result.source_cached))
+		return;
+
+	// Compile shader modules
+	for (const std::pair<std::string, reshadefx::shader_type> &entry_point : result.module.entry_points)
+	{
+		if (entry_point.second == reshadefx::shader_type::compute && !inputs.compute_shaders)
+		{
+			result.errors += "error: " + entry_point.first + ": compute shaders are not supported in D3D9/D3D10\n";
+			result.compiled = false;
+			break;
+		}
+
+		std::string &cso = result.cso[entry_point.first];
+		std::string &assembly = result.assembly[entry_point.first];
+
+		const std::string cache_id = inputs.cache_id + '-' + entry_point.first;
+
+		if (load_effect_cache(inputs.cache_path, cache_id, "cso", cso) &&
+			load_effect_cache(inputs.cache_path, cache_id, "asm", assembly))
+			continue;
+
+		cso.clear();
+		assembly.clear();
+
+		if (!codegen->assemble_code_for_entry_point(entry_point.first, cso, assembly, result.errors))
+		{
+			result.compiled = false;
+			break;
+		}
+
+		save_effect_cache(inputs.cache_path, cache_id, "cso", cso);
+		save_effect_cache(inputs.cache_path, cache_id, "asm", assembly);
+	}
+}
+
+// Process-wide pool that compiles effects in the background, so a resize or a runtime re-creation never waits for a compile
+class effect_compile_service
+{
+public:
+	static effect_compile_service &instance()
+	{
+		// Leaked on purpose: workers may still be running at process exit
+		static effect_compile_service *const s_instance = new effect_compile_service();
+		return *s_instance;
+	}
+
+	// Returns the job compiling these inputs, joining one already in flight
+	std::shared_ptr<reshade::effect_compile_job> schedule(size_t key, reshade::effect_compile_inputs &&inputs)
+	{
+		std::unique_lock<std::mutex> lock(_mutex);
+
+		if (const auto it = _in_flight.find(key); it != _in_flight.end())
+			if (std::shared_ptr<reshade::effect_compile_job> job = it->second.lock())
+				return job;
+
+		const auto job = std::make_shared<reshade::effect_compile_job>();
+		job->key = key;
+		job->inputs = std::move(inputs);
+
+		_in_flight[key] = job;
+		_queue.emplace_back(key, job);
+
+		const size_t max_threads = std::max(std::thread::hardware_concurrency(), 2u) - 1;
+		if (_num_threads < max_threads)
+		{
+			_num_threads++;
+			lock.unlock();
+
+			// Workers hold a reference to the module, so that it cannot be unloaded while they are still running
+			HMODULE module = nullptr;
+			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&worker_thread), &module);
+
+			if (const HANDLE thread = CreateThread(nullptr, 0, &worker_thread, module, 0, nullptr))
+			{
+				CloseHandle(thread);
+			}
+			else
+			{
+				// Compile on the calling thread instead, so that the job is always finished
+				work();
+				FreeLibrary(module);
+			}
+		}
+
+		return job;
+	}
+
+private:
+	static DWORD WINAPI worker_thread(LPVOID module)
+	{
+		instance().work();
+		FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
+	}
+
+	// Runs jobs until there are none left that can be started
+	void work()
+	{
+		for (;;)
+		{
+			std::shared_ptr<reshade::effect_compile_job> job;
+			{
+				const std::lock_guard<std::mutex> lock(_mutex);
+				for (auto queue_it = _queue.begin(); queue_it != _queue.end();)
+				{
+					job = queue_it->second.lock();
+					if (job == nullptr)
+					{
+						// Nobody waits for this effect anymore, for example because the size changed again
+						if (const auto it = _in_flight.find(queue_it->first); it != _in_flight.end() && it->second.expired())
+							_in_flight.erase(it);
+						queue_it = _queue.erase(queue_it);
+						continue;
+					}
+					// Never compile the same effect multiple times at once, since that can need a lot of memory (the thread that is compiling it will continue with this one)
+					if (_compiling.insert(job->inputs.source_file).second)
+					{
+						_queue.erase(queue_it);
+						break;
+					}
+					job.reset();
+					++queue_it;
+				}
+				if (job == nullptr)
+				{
+					_num_threads--;
+					return;
+				}
+			}
+
+			const auto result = std::make_shared<reshade::effect_compile_result>();
+			compile_effect_permutation(job->inputs, *result);
+
+			{
+				const std::lock_guard<std::mutex> lock(_mutex);
+				_in_flight.erase(job->key);
+				_compiling.erase(job->inputs.source_file);
+				job->result = result;
+			}
+
+			job->done.store(true, std::memory_order_release);
+		}
+	}
+
+	std::mutex _mutex;
+	// Jobs are owned by the runtime waiting for them and the thread compiling them, so queued ones expire when no longer needed
+	std::deque<std::pair<size_t, std::weak_ptr<reshade::effect_compile_job>>> _queue;
+	std::unordered_map<size_t, std::weak_ptr<reshade::effect_compile_job>> _in_flight;
+	std::set<std::filesystem::path> _compiling;
+	size_t _num_threads = 0;
+};
+
+bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load, bool preprocess_required, bool allow_async)
 {
 	const std::chrono::high_resolution_clock::time_point time_load_started = std::chrono::high_resolution_clock::now();
 
@@ -1621,159 +1966,119 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 	}
 
 	assert(permutation_index < effect.permutations.size());
+	// An effect that was destroyed without being reset keeps its compiled data, so it only needs to be registered again
+	if (permutation_index == 0 && (effect.preprocessed || effect.compiled))
+		return finish_load_effect(effect_index, permutation_index, preset, nullptr, time_load_started);
+
+	effect_compile_inputs inputs;
+	inputs.source_file = source_file;
+	inputs.macros = {
+		{ "__RESHADE__", std::to_string(VERSION_MAJOR * 10000 + VERSION_MINOR * 100 + VERSION_REVISION) },
+		{ "__RESHADE_PERMUTATION__", permutation_index != 0 ? "1" : "0" },
+		{ "__RESHADE_PERFORMANCE_MODE__", _performance_mode ? "1" : "0" },
+		{ "__VENDOR__", std::to_string(_vendor_id) },
+		{ "__DEVICE__", std::to_string(_device_id) },
+		{ "__RENDERER__", std::to_string(_renderer_id) },
+		{ "__APPLICATION__", std::to_string( // Truncate hash to 32-bit, since lexer currently only supports 32-bit numbers anyway
+			std::hash<std::string>()(g_target_executable_path.stem().u8string()) & 0xFFFFFFFF) },
+		{ "BUFFER_WIDTH", std::to_string(_effect_permutations[permutation_index].width) },
+		{ "BUFFER_HEIGHT", std::to_string(_effect_permutations[permutation_index].height) },
+		{ "BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)" },
+		{ "BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)" },
+		{ "BUFFER_COLOR_SPACE", std::to_string(static_cast<uint32_t>(_effect_permutations[permutation_index].color_space)) },
+		{ "BUFFER_COLOR_FORMAT", std::to_string(static_cast<uint32_t>(_effect_permutations[permutation_index].color_format)) },
+		{ "BUFFER_COLOR_BIT_DEPTH", std::to_string(api::format_bit_depth(_effect_permutations[permutation_index].color_format)) },
+	};
+	for (const std::pair<std::string, std::string> &definition : preprocessor_definitions)
+	{
+		if (definition.first.empty())
+			continue; // Skip invalid definitions
+
+		inputs.macros.emplace_back(definition.first, definition.second.empty() ? "1" : definition.second);
+	}
+	inputs.include_paths = std::move(include_paths);
+	if (!_no_effect_cache)
+		inputs.cache_path = g_reshade_base_path / _effect_cache_path;
+	inputs.cache_id = source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash);
+	inputs.renderer_id = _renderer_id;
+	if (_renderer_id == 0x9000)
+		inputs.shader_model = 30; // D3D9
+	else if (_renderer_id < 0xa100)
+		inputs.shader_model = 40; // D3D10 (including feature level 9)
+	else if (_renderer_id < 0xb000 || _device->get_api() == api::device_api::d3d10)
+		inputs.shader_model = 41; // D3D10.1
+	else if (_renderer_id < 0xc000 || _device->get_api() == api::device_api::d3d11)
+		inputs.shader_model = 50; // D3D11
+	else
+		inputs.shader_model = 51; // D3D12
+	inputs.debug_info = !_no_debug_info;
+	inputs.performance_mode = _performance_mode;
+	inputs.compute_shaders = _device->check_capability(api::device_caps::compute_shader);
+	inputs.preprocess_required = preprocess_required;
+
+	const size_t key = std::hash<std::string>()(attributes +
+		"renderer=" + std::to_string(inputs.renderer_id) +
+		";shader_model=" + std::to_string(inputs.shader_model) +
+		";debug=" + (inputs.debug_info ? '1' : '0') +
+		";permutation=" + (permutation_index != 0 ? '1' : '0') +
+		";compute=" + (inputs.compute_shaders ? '1' : '0'));
+
+#ifdef _WIN64 // Address space is too limited in 32-bit to keep compiling while the application creates its new resources, so wait there
+	if (allow_async)
+	{
+		const std::lock_guard<std::mutex> lock(_pending_compiles_mutex);
+		_pending_compiles.push_back({ effect_index, permutation_index, effect_compile_service::instance().schedule(key, std::move(inputs)), time_load_started });
+		return false; // Finished in 'update_effects' once the job is done, '_reload_remaining_effects' is reduced then
+	}
+#endif
+
+	effect_compile_result result;
+	compile_effect_permutation(inputs, result);
+
+	return finish_load_effect(effect_index, permutation_index, preset, &result, time_load_started);
+}
+bool reshade::runtime::finish_load_effect(size_t effect_index, size_t permutation_index, const ini_file &preset, const effect_compile_result *result, std::chrono::high_resolution_clock::time_point time_load_started)
+{
+	effect &effect = _effects[effect_index];
 	effect::permutation &permutation = effect.permutations[permutation_index];
 
+	const std::filesystem::path source_file = effect.source_file;
+	const std::string effect_name = source_file.filename().u8string();
+
+	// Without a result the effect kept its data from a previous load (see 'load_effect')
 	bool preprocessed = effect.preprocessed && permutation_index == 0;
 	bool compiled = effect.compiled && permutation_index == 0;
-	bool source_cached = false;
-	std::string source;
+	bool source_cached = compiled;
 	std::string errors;
 
-	if (!preprocessed && (preprocess_required || (source_cached = load_effect_cache(source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash), "i", source)) == false))
+	if (result != nullptr)
 	{
-		reshadefx::preprocessor pp;
-		pp.add_macro_definition("__RESHADE__", std::to_string(VERSION_MAJOR * 10000 + VERSION_MINOR * 100 + VERSION_REVISION));
-		pp.add_macro_definition("__RESHADE_PERMUTATION__", permutation_index != 0 ? "1" : "0");
-		pp.add_macro_definition("__RESHADE_PERFORMANCE_MODE__", _performance_mode ? "1" : "0");
-		pp.add_macro_definition("__VENDOR__", std::to_string(_vendor_id));
-		pp.add_macro_definition("__DEVICE__", std::to_string(_device_id));
-		pp.add_macro_definition("__RENDERER__", std::to_string(_renderer_id));
-		pp.add_macro_definition("__APPLICATION__", std::to_string( // Truncate hash to 32-bit, since lexer currently only supports 32-bit numbers anyway
-			std::hash<std::string>()(g_target_executable_path.stem().u8string()) & 0xFFFFFFFF));
-		pp.add_macro_definition("BUFFER_WIDTH", std::to_string(_effect_permutations[permutation_index].width));
-		pp.add_macro_definition("BUFFER_HEIGHT", std::to_string(_effect_permutations[permutation_index].height));
-		pp.add_macro_definition("BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)");
-		pp.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
-		pp.add_macro_definition("BUFFER_COLOR_SPACE", std::to_string(static_cast<uint32_t>(_effect_permutations[permutation_index].color_space)));
-		pp.add_macro_definition("BUFFER_COLOR_FORMAT", std::to_string(static_cast<uint32_t>(_effect_permutations[permutation_index].color_format)));
-		pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", std::to_string(api::format_bit_depth(_effect_permutations[permutation_index].color_format)));
+		preprocessed = result->preprocessed;
+		source_cached = result->source_cached;
+		compiled = result->compiled;
+		errors = result->errors;
 
-		for (const std::pair<std::string, std::string> &definition : preprocessor_definitions)
+		if (permutation_index == 0 && (result->ran_preprocessor || result->source_cached))
 		{
-			if (definition.first.empty())
-				continue; // Skip invalid definitions
-
-			pp.add_macro_definition(definition.first, definition.second.empty() ? "1" : definition.second);
-		}
-		preprocessor_definitions.clear(); // Clear before reusing for used preprocessor definitions below
-
-		for (const std::filesystem::path &include_path : include_paths)
-			pp.add_include_path(include_path);
-
-		// Add some conversion macros for compatibility with older versions of ReShade
-		pp.append_string(
-			"#define tex2Doffset(s, coords, offset) tex2D(s, coords, offset)\n"
-			"#define tex2Dlodoffset(s, coords, offset) tex2Dlod(s, coords, offset)\n"
-			"#define tex2Dgather(s, t, c) tex2Dgather##c(s, t)\n"
-			"#define tex2Dgatheroffset(s, t, o, c) tex2Dgather##c(s, t, o)\n"
-			"#define tex2Dgather0 tex2DgatherR\n"
-			"#define tex2Dgather1 tex2DgatherG\n"
-			"#define tex2Dgather2 tex2DgatherB\n"
-			"#define tex2Dgather3 tex2DgatherA\n");
-
-		// Load and preprocess the source file
-		preprocessed = pp.append_file(source_file);
-
-		// Append preprocessor errors to the error list
-		errors += pp.errors();
-
-		if (preprocessed)
-		{
-			source = pp.output();
-
-			// Keep track of used preprocessor definitions (so they can be displayed in the overlay)
-			for (const std::pair<std::string, std::string> &definition : pp.used_macro_definitions())
-			{
-				if (definition.first.size() < 8 ||
-					definition.first[0] == '_' ||
-					definition.first.compare(0, 7, "BUFFER_") == 0 ||
-					definition.first.compare(0, 8, "RESHADE_") == 0 ||
-					definition.first.find("INCLUDE_") != std::string::npos)
-					continue;
-
-				preprocessor_definitions.emplace_back(definition.first, trim(definition.second));
-
-				// Write used preprocessor definitions to the cached source
-				source = "// " + definition.first + '=' + definition.second + '\n' + source;
-			}
-
-			source_cached = save_effect_cache(source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash), "i", source);
-		}
-
-		if (permutation_index == 0)
-		{
-			effect.definitions = std::move(preprocessor_definitions);
+			effect.definitions = result->definitions;
 			std::sort(effect.definitions.begin(), effect.definitions.end());
 
-			// Keep track of included files
-			effect.included_files = pp.included_files();
-			std::sort(effect.included_files.begin(), effect.included_files.end()); // Sort file names alphabetically
-
-			effect.preprocessed = preprocessed;
-		}
-	}
-	else
-	{
-		if (permutation_index == 0 && !source.empty())
-		{
-			effect.definitions.clear();
-
-			// Read used preprocessor definitions from the cached source
-			for (size_t offset = 0, next; source.compare(offset, 3, "// ") == 0; offset = next + 1)
+			if (result->ran_preprocessor)
 			{
-				offset += 3;
-				next = source.find('\n', offset);
-				if (next == std::string::npos)
-					break;
+				effect.included_files = result->included_files;
+				std::sort(effect.included_files.begin(), effect.included_files.end()); // Sort file names alphabetically
 
-				if (const size_t equals_index = source.find('=', offset);
-					equals_index != std::string::npos)
-				{
-					effect.definitions.emplace_back(
-						source.substr(offset, equals_index - offset),
-						source.substr(equals_index + 1, next - (equals_index + 1)));
-				}
+				effect.preprocessed = result->preprocessed;
 			}
-
-			std::sort(effect.definitions.begin(), effect.definitions.end());
 		}
-	}
-
-	std::unique_ptr<reshadefx::codegen> codegen;
-	if (!compiled && !source.empty())
-	{
-		unsigned shader_model;
-		if (_renderer_id == 0x9000)
-			shader_model = 30; // D3D9
-		else if (_renderer_id < 0xa100)
-			shader_model = 40; // D3D10 (including feature level 9)
-		else if (_renderer_id < 0xb000 || _device->get_api() == api::device_api::d3d10)
-			shader_model = 41; // D3D10.1
-		else if (_renderer_id < 0xc000 || _device->get_api() == api::device_api::d3d11)
-			shader_model = 50; // D3D11
-		else
-			shader_model = 51; // D3D12
-
-		reshadefx::parser parser;
-
-		if ((_renderer_id & 0xF0000) == 0)
-			parser.set_codegen_dxbc(shader_model, !_no_debug_info, _performance_mode ? 3 : 1);
-		else if (_renderer_id < 0x20000)
-			parser.set_codegen_glsl(false, !_no_debug_info, _performance_mode, false, true);
-		else // Vulkan uses SPIR-V input
-			parser.set_codegen_spirv(true, !_no_debug_info, _performance_mode, false, false);
-
-		// Compile the pre-processed source code (try the compile even if the preprocessor step failed to get additional error information)
-		compiled = parser.parse(std::move(source));
-
-		// Append parser errors to the error list
-		errors  += parser.errors();
 
 		// Write result to effect module
-		codegen.reset(parser.output_release());
-		permutation.module = codegen->module();
+		permutation.module = result->module;
+		permutation.generated_code = result->generated_code;
+		permutation.cso = result->cso;
+		permutation.assembly = result->assembly;
 
-		if (compiled)
+		if (result->parsed)
 		{
 			if (permutation_index == 0)
 			{
@@ -1943,57 +2248,10 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 				}
 			}
 		}
-		else if (!preprocessed)
-		{
-			assert(!preprocess_required);
-
-			return load_effect(source_file, preset, effect_index, permutation_index, force_load, true);
-		}
-
-		permutation.generated_code = codegen->finalize_code();
 	}
 
 	if ((preprocessed || source_cached) && compiled)
 	{
-		if (permutation.cso.empty())
-		{
-			// Compile shader modules
-			for (const std::pair<std::string, reshadefx::shader_type> &entry_point : permutation.module.entry_points)
-			{
-				if (entry_point.second == reshadefx::shader_type::compute && !_device->check_capability(api::device_caps::compute_shader))
-				{
-					errors += "error: " + entry_point.first + ": compute shaders are not supported in D3D9/D3D10\n";
-					compiled = false;
-					break;
-				}
-
-				std::string &cso = permutation.cso[entry_point.first];
-				std::string &assembly = permutation.assembly[entry_point.first];
-
-				const std::string cache_id = source_file.stem().u8string() + '-' + std::to_string(_renderer_id) + '-' + std::to_string(source_hash) + '-' + entry_point.first;
-
-				if (load_effect_cache(cache_id, "cso", cso) &&
-					load_effect_cache(cache_id, "asm", assembly))
-				{
-					continue;
-				}
-				else
-				{
-					cso.clear();
-					assembly.clear();
-
-					if (!codegen->assemble_code_for_entry_point(entry_point.first, cso, assembly, errors))
-					{
-						compiled = false;
-						break;
-					}
-
-					save_effect_cache(cache_id, "cso", cso);
-					save_effect_cache(cache_id, "asm", assembly);
-				}
-			}
-		}
-
 		const std::unique_lock<std::shared_mutex> lock(_reload_mutex);
 
 		for (texture new_texture : permutation.module.textures)
@@ -3434,7 +3692,7 @@ void reshade::runtime::load_effects(bool force_load_all)
 			// Abort loading when initialization state changes (indicating that 'on_reset' was called in the meantime)
 			for (size_t i = 0; i < effect_files.size() && _is_initialized; ++i)
 				if (i * num_splits / effect_files.size() == n)
-					load_effect(effect_files[i], preset, offset + i, 0, force_load_all || effect_files[i].extension() == L".addonfx");
+					load_effect(effect_files[i], preset, offset + i, 0, force_load_all || effect_files[i].extension() == L".addonfx", false, true);
 		});
 }
 bool reshade::runtime::reload_effect(size_t effect_index)
@@ -3488,6 +3746,12 @@ void reshade::runtime::destroy_effects()
 			thread.join();
 	_worker_threads.clear();
 
+	// Compiles already running finish and end up in the effect cache, those still queued are skipped
+	{
+		const std::lock_guard<std::mutex> lock(_pending_compiles_mutex);
+		_pending_compiles.clear();
+	}
+
 #if RESHADE_GUI
 	_effect_filter[0] = '\0';
 	_preview_texture = std::numeric_limits<size_t>::max();
@@ -3517,43 +3781,6 @@ void reshade::runtime::destroy_effects()
 	assert(_techniques.empty() && _technique_sorting.empty());
 }
 
-bool reshade::runtime::load_effect_cache(const std::string &id, const std::string &type, std::string &data) const
-{
-	if (_no_effect_cache)
-		return false;
-
-	std::filesystem::path path = g_reshade_base_path / _effect_cache_path;
-	path /= std::filesystem::u8path("reshade-" + id + '.' + type);
-
-	FILE *const file = _wfsopen(path.c_str(), L"rb", SH_DENYNO);
-	if (file == nullptr)
-		return false;
-
-	fseek(file, 0, SEEK_END);
-	const size_t file_size = ftell(file);
-	fseek(file, 0, SEEK_SET);
-
-	data.resize(file_size, '\0');
-	const size_t file_size_read = fread(data.data(), 1, data.size(), file);
-	fclose(file);
-	return file_size_read == data.size();
-}
-bool reshade::runtime::save_effect_cache(const std::string &id, const std::string &type, const std::string &data) const
-{
-	if (_no_effect_cache)
-		return false;
-
-	std::filesystem::path path = g_reshade_base_path / _effect_cache_path;
-	path /= std::filesystem::u8path("reshade-" + id + '.' + type);
-
-	FILE *const file = _wfsopen(path.c_str(), L"wb", SH_DENYNO);
-	if (file == nullptr)
-		return false;
-
-	const size_t file_size_written = fwrite(data.data(), 1, data.size(), file);
-	fclose(file);
-	return file_size_written == data.size();
-}
 void reshade::runtime::clear_effect_cache()
 {
 	std::error_code ec;
@@ -3651,6 +3878,22 @@ void reshade::runtime::update_effects()
 	if (_frame_count == 0 && !_no_reload_on_init)
 		reload_effects();
 
+	// Finish loading the effects whose background compile jobs are done
+	std::vector<pending_effect_compile> finished_compiles;
+	{
+		const std::lock_guard<std::mutex> lock(_pending_compiles_mutex);
+		const auto done_begin = std::partition(_pending_compiles.begin(), _pending_compiles.end(),
+			[](const pending_effect_compile &pending) { return !pending.job->done.load(std::memory_order_acquire); });
+		std::move(done_begin, _pending_compiles.end(), std::back_inserter(finished_compiles));
+		_pending_compiles.erase(done_begin, _pending_compiles.end());
+	}
+	if (!finished_compiles.empty())
+	{
+		const ini_file &preset = ini_file::load_cache(_current_preset_path);
+		for (const pending_effect_compile &pending : finished_compiles)
+			finish_load_effect(pending.effect_index, pending.permutation_index, preset, pending.job->result.get(), pending.time_load_started);
+	}
+
 	if (!is_loading() && !_is_in_preset_transition && !_reload_required_effects.empty())
 	{
 		_reload_remaining_effects = 0;
@@ -3686,7 +3929,7 @@ void reshade::runtime::update_effects()
 				_reload_remaining_effects += 1;
 
 				_worker_threads.emplace_back([this, effect_index, permutation_index]() {
-						load_effect(_effects[effect_index].source_file, ini_file::load_cache(_current_preset_path), effect_index, permutation_index, true);
+						load_effect(_effects[effect_index].source_file, ini_file::load_cache(_current_preset_path), effect_index, permutation_index, true, false, true);
 					});
 			}
 

@@ -19,6 +19,8 @@
 namespace reshade
 {
 	struct effect;
+	struct effect_compile_job;
+	struct effect_compile_result;
 	struct uniform;
 	struct texture;
 	struct technique;
@@ -208,7 +210,8 @@ namespace reshade
 
 		bool switch_to_next_preset(std::filesystem::path filter_path, bool reversed = false);
 
-		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load = false, bool preprocess_required = false);
+		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load = false, bool preprocess_required = false, bool allow_async = false);
+		bool finish_load_effect(size_t effect_index, size_t permutation_index, const class ini_file &preset, const effect_compile_result *result, std::chrono::high_resolution_clock::time_point time_load_started);
 		bool create_effect(size_t effect_index, size_t permutation_index);
 		void destroy_effect(size_t effect_index, bool unload = true);
 
@@ -226,8 +229,6 @@ namespace reshade
 		void reload_effects(bool force_load_all = false);
 		void destroy_effects();
 
-		bool load_effect_cache(const std::string &id, const std::string &type, std::string &data) const;
-		bool save_effect_cache(const std::string &id, const std::string &type, const std::string &data) const;
 		void clear_effect_cache();
 
 		auto add_effect_permutation(uint32_t width, uint32_t height, api::format color_format, api::color_space color_space) -> size_t;
@@ -339,6 +340,17 @@ namespace reshade
 		std::vector<size_t> _technique_sorting;
 
 		std::vector<std::thread> _worker_threads;
+
+		// Effects waiting for a background compile job (see 'load_effect'), finished in 'update_effects'
+		struct pending_effect_compile
+		{
+			size_t effect_index;
+			size_t permutation_index;
+			std::shared_ptr<effect_compile_job> job;
+			std::chrono::high_resolution_clock::time_point time_load_started;
+		};
+		std::mutex _pending_compiles_mutex;
+		std::vector<pending_effect_compile> _pending_compiles;
 		std::chrono::high_resolution_clock::time_point _last_reload_time;
 		#pragma endregion
 
