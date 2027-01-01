@@ -3,7 +3,7 @@
 	url = https://github.com/ocornut/imgui.git
 [submodule "minhook"]
 	path = deps/minhook
-	url = https://github.com/TsudaKageyu/minhook.git
+	url = https://github.com/pmnoxx/minhook.git
 [submodule "stb"]
 	path = deps/stb
 	url = https://github.com/nothings/stb.git
