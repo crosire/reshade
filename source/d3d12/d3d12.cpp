@@ -15,6 +15,58 @@ std::recursive_mutex g_dxgi_adapter_mutex;
 
 extern thread_local bool g_in_dxgi_runtime;
 
+extern bool is_windows7();
+
+static bool is_warp_adapter (IUnknown *pAdapter)
+{
+	if (pAdapter == nullptr)
+		return false;
+
+	static LUID warp_luid {};
+
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
+	if (warp_luid.HighPart == 0x0 && warp_luid.LowPart == warp_luid.HighPart)
+	{
+		com_ptr<IDXGIFactory4> factory;
+		com_ptr<IDXGIAdapter1> warp_adapter;
+
+		auto CreateDXGIFactory2_orig = reinterpret_cast<decltype(&CreateDXGIFactory2)>(GetProcAddress(GetModuleHandleW(L"dxgi.dll"), "CreateDXGIFactory2"));
+		if (reshade::hooks::is_hooked(CreateDXGIFactory2_orig))
+			CreateDXGIFactory2_orig = reshade::hooks::call<decltype(&CreateDXGIFactory2)>(nullptr, CreateDXGIFactory2_orig);
+		assert(CreateDXGIFactory2_orig != nullptr || is_windows7());
+
+		if (com_ptr<IDXGIFactory4> factory4;
+			CreateDXGIFactory2_orig != nullptr && SUCCEEDED(CreateDXGIFactory2_orig(0, IID_PPV_ARGS(&factory4))) &&
+			                                      SUCCEEDED(factory4->EnumWarpAdapter(IID_PPV_ARGS(&warp_adapter))))
+		{
+			DXGI_ADAPTER_DESC1 desc1 {};
+			warp_adapter->GetDesc1(&desc1);
+
+			warp_luid = desc1.AdapterLuid;
+		}
+
+		else
+		{
+			// Unknown Warp LUID, assume everything is hardware
+			warp_luid.HighPart = -1;
+			warp_luid.LowPart  = -1;
+		}   
+	}
+
+	com_ptr<IDXGIAdapter1> adapter;
+	if (SUCCEEDED(pAdapter->QueryInterface(&adapter)))
+	{
+		DXGI_ADAPTER_DESC1 desc1 {};
+		adapter->GetDesc1(&desc1);
+
+		return std::memcmp(&warp_luid, &desc1.AdapterLuid, sizeof(LUID)) == 0;
+	}
+
+	// Not a Warp adapter if it does not implement IDXGIAdapter1
+	return false;
+}
+
 extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, REFIID riid, void **ppDevice)
 {
 	const auto trampoline = reshade::hooks::call(D3D12CreateDevice);
@@ -22,6 +74,14 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
 	// Pass on unmodified in case this called from within 'Direct3DCreate9', which indicates that the D3D9 runtime is trying to create an internal device for D3D9on12, which should not be hooked
 	if (g_in_dxgi_runtime)
 		return trampoline(pAdapter, MinimumFeatureLevel, riid, ppDevice);
+
+	// Create device proxy unless this is a software adapter
+	if (is_warp_adapter(pAdapter))
+	{
+		reshade::log::message(reshade::log::level::warning, "Skipping device because the d3d12 adapter type is Warp.");
+
+		return trampoline(pAdapter, MinimumFeatureLevel, riid, ppDevice);
+	}
 
 	// Need to lock during device creation to ensure an existing device proxy cannot be destroyed before it may be returned again (since Direct3D 12 devices are singletons per adapter)
 	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
