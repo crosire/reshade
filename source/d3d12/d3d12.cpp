@@ -24,6 +24,8 @@ static bool is_warp_adapter (IUnknown *pAdapter)
 
 	static LUID warp_luid {};
 
+	const std::unique_lock<std::recursive_mutex> lock(g_dxgi_adapter_mutex);
+
 	if (warp_luid.HighPart == 0x0 && warp_luid.LowPart == warp_luid.HighPart)
 	{
 		com_ptr<IDXGIFactory4> factory;
