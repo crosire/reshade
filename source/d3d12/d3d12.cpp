@@ -15,6 +15,8 @@ std::recursive_mutex g_dxgi_adapter_mutex;
 
 extern thread_local bool g_in_dxgi_runtime;
 
+extern bool is_windows7();
+
 static bool is_warp_adapter (IUnknown *pAdapter)
 {
 	if (pAdapter == nullptr)
